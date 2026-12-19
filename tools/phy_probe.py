@@ -153,12 +153,29 @@ def ident(radios, pc):
         print("ID from PC sent")
 
 
+def measure_baud(x):
+    """Mean bit rate of the probe frames in a recording (least-squares fit of bit transitions)."""
+    soft = M.Demodulator()._soft(x)
+    periods = []
+    for d, start in M.decode_audio(x, raw=True, raw_len=12):
+        if d[2:14] != PATTERN:
+            continue
+        # whole burst: 16-byte preamble, sync, 32 data bytes (about 400 bits)
+        seg = soft[max(0, start - 16 * 8 * M.SPB): start + (32 + 32 * 8) * M.SPB]
+        z = np.nonzero(np.diff(np.sign(seg)))[0].astype(float)
+        k = np.round((z - z[0]) / M.SPB)
+        periods.append(np.polyfit(k, z, 1)[0])
+    return (M.FS / np.mean(periods), len(periods)) if periods else (float("nan"), 0)
+
+
 def matches(hexline, want=PATTERN):
+    """!PRX from a chip receiver: FC 1D (<= 2 bit errors, the chip syncs on 1A CF) then data."""
     try:
         got = bytes.fromhex(hexline.split()[1])
     except (IndexError, ValueError):
         return False
-    return got[:len(want)] == want
+    errs = bin(int.from_bytes(got[:2], "big") ^ 0xFC1D).count("1")
+    return errs <= 2 and got[2:2 + len(want)] == want
 
 
 def cmd_r2pc(a):

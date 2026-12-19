@@ -18,14 +18,18 @@ significant bit of a byte.
 - FM voice channel, wide (25 kHz) setting. FFSK, 1200 baud, tones 1200 Hz and 1800 Hz,
   continuous phase.
 - A transmission is: lead-in, preamble, sync, coded bytes, fill.
-  - Lead-in: `TXD` ms (default 300, range 100–1000). Radios with the chip modem send
-    unmodulated carrier; soundcard/ESP32 modems send alternating bits.
-  - Preamble: 16 bytes of alternating bits (chip-generated).
-  - Sync: 4 bytes `1A CF FC 1D`.
-  - Fill: 0–7 bytes after the frame so that the number of bytes after sync is a multiple
-    of 8. Fill bytes are `00` whitened with the PN9 sequence continued from the frame
-    (section 2). Receivers ignore them. Reason: chip modems read their receive FIFO in
-    4-word (8-byte) groups and would otherwise never see the last bytes of a frame.
+  - Lead-in: `TXD` ms (default 300, range 100–1000) of unmodulated carrier (transmitter
+    keyed, no audio). Alternating bits here make the BK4829 receiver miss about one frame
+    in four (`spec/phy-measurements.md`).
+  - Preamble: 16 bytes `55`.
+  - Sync: 4 bytes `1A CF FC 1D`, always transmitted in full. Receivers should tolerate bit
+    errors in it. The reference chip receivers synchronise on `1A CF` and accept `FC 1D`
+    with at most 2 bit errors; the soundcard receiver accepts at most 4 of 32 bits wrong.
+  - Fill: 0–7 bytes after the frame so that 2 + frame + fill is a multiple of 8. Fill
+    bytes are `00` whitened with the PN9 sequence continued from the frame (section 2).
+    Receivers ignore them. Reason: chip receivers read `FC 1D` and the frame from their
+    receive FIFO in 4-word (8-byte) groups and would otherwise never see the last bytes.
+- Deviation: 2.0 kHz peak (±0.3 kHz). The BK4829 FFSK receiver loses the sync at 2.8 kHz.
 - Bit mapping (measured on air from a BK4819 and a BK4829 with `REG_58=0x3F03` and the
   `REG_59` inversion bits clear; `spec/phy-measurements.md`):
   - bit 1 = 1200 Hz, bit 0 = 1800 Hz;

@@ -42,8 +42,10 @@ def main():
         rec = P.Recorder("sdr")
         dst.drain()
         ok = 0
+        replies = {}
         for i in range(n):
-            src.cmd("!PTX " + P.PROBE32.hex().upper())
+            r = src.cmd("!PTX " + P.PROBE32.hex().upper())
+            replies[r] = replies.get(r, 0) + 1
             time.sleep(1.1)
             ok += any(P.matches(g) for g in dst.drain())
             maybe_ident([src])
@@ -51,6 +53,8 @@ def main():
         found = M.decode_audio(x, raw=True, raw_len=12)
         res[f"{src.name}->PC"] = int(sum(d[2:14] == P.PATTERN for d, _ in found))
         res[f"{src.name}->{dst.name}"] = int(ok)
+        res[f"{src.name} !PTX replies"] = replies
+        print(f"{src.name} !PTX replies: {replies}", flush=True)
         show(f"{src.name}->PC")
         show(f"{src.name}->{dst.name}")
         P.ident([src], None)

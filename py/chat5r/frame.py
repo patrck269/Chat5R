@@ -73,7 +73,7 @@ def pn9(n: int) -> bytes:
     return bytes(out)
 
 
-_PN9 = pn9(MAX_FRAME)
+_PN9 = pn9(MAX_FRAME + 8)
 
 
 def whiten(data: bytes, offset: int = 0) -> bytes:
@@ -175,8 +175,8 @@ class Header:
 
 
 def pad_tx(data: bytes) -> bytes:
-    """Frame + tail fill: whitened zeros up to a multiple of 8 bytes after sync."""
-    n = (-len(data)) % 8
+    """Frame + tail fill: whitened zeros so that 2 + frame + fill is a multiple of 8."""
+    n = (-(len(data) + 2)) % 8
     return data + whiten(bytes(n), len(data))
 
 

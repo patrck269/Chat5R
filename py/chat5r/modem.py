@@ -44,19 +44,19 @@ def modulate_bits(bits, phy=DEFAULT_PHY, level=0.5, phase=0.0) -> np.ndarray:
     return (level * np.sin(ph)).astype(np.float32)
 
 
-def tx_bits(after_sync: bytes, txd_ms=300, phy=DEFAULT_PHY, raw_sync=F.SYNC) -> np.ndarray:
-    """Bit stream for one transmission: lead-in, preamble, sync, frame, 10 ms tail."""
-    lead_bits = int(round(txd_ms * BAUD / 1000))
+def tx_bits(after_sync: bytes, phy=DEFAULT_PHY, raw_sync=F.SYNC) -> np.ndarray:
+    """Modulated part of a transmission: preamble, sync, frame, 10 ms tail."""
     alt = bytes_to_bits(bytes((phy.preamble_byte,)), phy.msb_first)
-    lead = np.resize(alt, lead_bits)
     pre = bytes_to_bits(bytes((phy.preamble_byte,)) * 16, phy.msb_first)
     body = bytes_to_bits(raw_sync + after_sync, phy.msb_first)
     tail = np.resize(alt, int(round(0.010 * BAUD)))
-    return np.concatenate([lead, pre, body, tail])
+    return np.concatenate([pre, body, tail])
 
 
 def modulate(after_sync: bytes, txd_ms=300, phy=DEFAULT_PHY, level=0.5, raw_sync=F.SYNC) -> np.ndarray:
-    return modulate_bits(tx_bits(after_sync, txd_ms, phy, raw_sync), phy, level)
+    """Audio for one transmission: txd_ms of silence (unmodulated carrier lead-in), then data."""
+    lead = np.zeros(int(round(txd_ms * FS / 1000)), dtype=np.float32)
+    return np.concatenate([lead, modulate_bits(tx_bits(after_sync, phy, raw_sync), phy, level)])
 
 
 def airtime_s(after_sync_len: int, txd_ms=0) -> float:

@@ -22,7 +22,7 @@ uint16_t c5r_txd_ms = 300;
 static uint32_t now;
 static uint8_t next_id;
 static uint8_t tx_active;
-static uint8_t txbuf[C5R_MAX_FRAME];
+static uint8_t txbuf[C5R_MAX_FRAME + 6];   /* frame + fill */
 
 static struct {
     uint8_t state, tries;

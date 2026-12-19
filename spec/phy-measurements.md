@@ -1,0 +1,106 @@
+# Chat5R physical-layer measurements
+
+On-air characterisation for `spec/PROTOCOL.md` section 1, 2026-12-19, N0CALL.
+
+## Setup
+
+- 146.580 MHz simplex, wide FM, lowest power, radios a few metres apart.
+- UV-K5 V1 (BK4819, F4HWN v4.3 + Chat5R probe build) on COM8; UV-K1 (BK4829, F4HWN Fusion
+  v7.0.0 + Chat5R probe build) on COM7. Probe builds add `!PTX <hex>` (send raw bytes after
+  the sync, no coding) and print `!PRX <hex>` for every received sync.
+- PC receive: RTL-SDR (R820T) through `rtl_fm -M fm -s 48000`, no de-emphasis, into the
+  Chat5R soundcard demodulator (`py/chat5r/sdr.py`).
+- PC transmit: Digirig (CM108 audio, PTT on RTS) into a QYT KT-8900D.
+- Probe pattern `00 FF 55 AA 01 02 04 08 10 20 40 80` (+20 zero bytes).
+- Tools: `tools/phy_probe.py`, `tools/phy_matrix.py`; raw results in `spec/phy-results.json`.
+  Every run ended with a Chat5R `CQ DE N0CALL` frame from each transmitter it used.
+
+## Bit conventions (both chips, `REG_58` TX mode FFSK 1200/1800, `REG_59` inversion bits clear)
+
+| Item | Result |
+|---|---|
+| Tone for bit 1 | 1200 Hz (bit 0 = 1800 Hz) |
+| Bit order | most significant bit first |
+| Byte order in `REG_5F` words | low byte first, both directions |
+| Preamble | `55` bytes; the bit before the sync is 1 |
+| `REG_5D` length | `(n-1)<<8` sends all n bytes; the chip then idles on `0` bits |
+| Bit rate with `REG_72=0x3065` | 1200.0 baud on both chips (SDR, 400-bit fit: K5 1199.98, K1 1200.08, PC 1200.02) |
+
+## Deviation (`REG_40<11:0>`, not linear; same on both chips)
+
+| `REG_40` | Peak deviation | K5 receives |
+|---|---|---|
+| 800 | 0.7 kHz | 0/8 |
+| 950 | 1.1 kHz | 8/8 |
+| 1100 | 1.7 kHz | 8/8 |
+| 1150 | 1.9 kHz | 6/6 |
+| 1200 | 2.2 kHz | 6/6 |
+| 1250 | 2.4 kHz | 6/6 |
+| 1300 | 2.8 kHz | 8/8 |
+
+The K1 (BK4829) lost most syncs at 2.8 kHz (the value inherited from the kamilsss655
+messenger) and decoded 2.1 kHz reliably. Chat5R transmitters use `REG_40=1150` (1.9 kHz);
+the spec says 2.0 kHz ±0.3 kHz.
+
+## BK4829 receive settings
+
+With the BK4819 settings (`REG_58=0x3F03`, RX `REG_59=0x0008`) the K1 found the sync in about
+15% of transmissions while its registers read back correctly. Sweeps (PC and K5 as sources):
+
+| Change | Effect on the K1 |
+|---|---|
+| RX invert, RX gain 0–2, RX bandwidth, AF filters (`REG_2B`) | no improvement |
+| RX `REG_59` preamble field 0 → 15 (4-byte sync) | 1/8 → 6/8 |
+| `REG_58` bits 7:6 = 01 (undocumented), 4-byte sync | 20/20 from the PC |
+| 2-byte sync, RX `REG_59` preamble field 0xF | K5→K1 6–12/25 |
+| 2-byte sync, RX `REG_59` preamble field 0x7 / 0x9 / 0xB | K5→K1 25/25, 19/20, 20/20 |
+
+The BK4829 receiver is also sensitive to bit-rate mismatch: from the PC, 19/20 at 1200 baud,
+16/20 at +0.2%, 1/20 at +0.4%, 8/20 at −0.3%.
+
+Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`, RX
+`REG_59=0x0090`. Both: `REG_70=0x00E0`, `REG_72=0x3065`, `REG_5A/5B=1ACF/FC1D`,
+`REG_5C=0x5625`, `REG_5E=(64<<3)|4`.
+
+## Firmware interactions found
+
+- Every beep (`AUDIO_PlayBeep`) ends with `REG_70=0`, which switches TONE2 and the FFSK modem
+  off until the next `RADIO_SetupRegisters`. The Chat5R RF layer re-checks `REG_70`, `REG_58`
+  and the `REG_3F` FSK bits every 100 ms and re-arms.
+- Dual watch on the K1 made it miss frames (it alternates VFOs); `!RADIO` turns it off.
+- Lead-in: with 300 ms of alternating bits before the preamble (the first soundcard modem),
+  PC→K1 was 38/50; with a silent (unmodulated carrier) lead-in, like the chips send, 50/50.
+  The spec now requires an unmodulated lead-in.
+
+## Sync tolerance
+
+With a 4-byte chip sync, a single flipped sync bit made both chips miss the frame (0/50).
+Chip receivers now synchronise on `1A CF` and check `FC 1D` in software with up to 2 bit
+errors (spec section 1). K1 with errors placed in `FC 1D`: 29/30 clean, 25/30 one bit,
+27/30 two bits.
+
+## Acceptance matrix (50 frames each, final firmware settings)
+
+| Direction | Intact |
+|---|---|
+| K5 → PC (SDR) | 50/50 |
+| K5 → K1 | 48/50 |
+| K1 → PC (SDR) | 50/50 |
+| K1 → K5 | 49/50 |
+| PC → K5 | 50/50 |
+| PC → K1 | 50/50 |
+
+All 100 `!PTX` commands returned `!OK`. Pass criterion (≥ 48/50 in each direction) met.
+
+PC transmissions with sync bits inverted at random positions anywhere in the 32 bits (so
+about half of the single-bit cases hit `1A CF`, which the chips must match exactly):
+
+| Bits inverted | K5 | K1 |
+|---|---|---|
+| 1 | 20/50 | 22/50 |
+| 2 | 12/50 | 13/50 |
+| 3 | 0/50 | 0/50 |
+
+One earlier matrix run measured K1 → PC and K1 → K5 at 0/50 (the K1 sent nothing
+decodable) and could not be reproduced; replies to `!PTX` are now logged to tell a refused
+transmission from a bad one.

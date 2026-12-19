@@ -40,7 +40,7 @@ static int test_vectors(void)
     for (i = 0; i < NVECTORS; i++) {
         const vec_t *v = &VECTORS[i];
         c5r_hdr_t h, hp;
-        uint8_t out[C5R_MAX_FRAME], frame[C5R_MAX_FRAME], hb[12], payload[100], enc, pl[100], fail[9];
+        uint8_t out[C5R_MAX_FRAME + 6], frame[C5R_MAX_FRAME], hb[12], payload[100], enc, pl[100], fail[9];
         uint16_t words[C5R_MAX_WORDS];
         char text[128];
         int good = 1;

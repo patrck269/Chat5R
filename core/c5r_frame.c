@@ -218,7 +218,7 @@ uint16_t c5r_build(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out)
 
 uint16_t c5r_tx_pad(uint8_t *buf, uint16_t n)
 {
-    uint16_t m = (uint16_t)((n + 7) & ~7u);
+    uint16_t m = (uint16_t)(((n + 2u + 7u) & ~7u) - 2u);   /* 2 + frame + fill = 8k */
     memset(buf + n, 0, m - n);
     whiten(buf + n, m - n, n);
     return m;
