@@ -68,6 +68,14 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   off until the next `RADIO_SetupRegisters`. The Chat5R RF layer re-checks `REG_70`, `REG_58`
   and the `REG_3F` FSK bits every 100 ms and re-arms.
 - Dual watch on the K1 made it miss frames (it alternates VFOs); `!RADIO` turns it off.
+- BK4829 TX FIFO: it works in pairs of 16-bit words. After a transmission that loaded an odd
+  number of words (every link frame: 2 + frame + fill is a multiple of 8, so the bytes after
+  the sync are 6 mod 8), the next transmission began with a stray word `F8 00` (the `REG_59`
+  value) and failed: every other K1 transmission was lost and only link retries got messages
+  through (4/10 first-try deliveries). The firmware now always loads whole word pairs;
+  `REG_5D` still limits the transmission to the frame. Since then: 30/30 messages delivered
+  on the first try between K1 and K5 (`tools/msg_trace.py`), ACK received about 2.3 s after
+  sending.
 - Lead-in: with 300 ms of alternating bits before the preamble (the first soundcard modem),
   PC→K1 was 38/50; with a silent (unmodulated carrier) lead-in, like the chips send, 50/50.
   The spec now requires an unmodulated lead-in.
