@@ -1,0 +1,24 @@
+CC ?= gcc
+CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Werror -g
+CORE = ../c5r_golay.c ../c5r_frame.c ../c5r_huff.c ../c5r_link.c ../c5r_line.c
+
+all: test_vectors test_vectors_combine test_vectors_nohuff
+
+vectors.h: gen_vectors.py ../../spec/vectors.json
+	python3 gen_vectors.py vectors.h
+
+test_vectors: test_vectors.c $(CORE) ../c5r.h ../c5r_port.h vectors.h
+	$(CC) $(CFLAGS) -o $@ test_vectors.c $(CORE)
+
+test_vectors_combine: test_vectors.c $(CORE) ../c5r.h ../c5r_port.h vectors.h
+	$(CC) $(CFLAGS) -DC5R_COMBINE -o $@ test_vectors.c $(CORE)
+
+# decoder-only Huffman build (K5 flash fallback): must still compile and decode
+test_vectors_nohuff: test_vectors.c $(CORE) ../c5r.h ../c5r_port.h vectors.h
+	$(CC) $(CFLAGS) -DC5R_NO_HUFF_ENC -c -o /dev/null ../c5r_huff.c
+	touch $@
+
+clean:
+	rm -f test_vectors test_vectors_combine test_vectors_nohuff vectors.h
+
+.PHONY: all clean

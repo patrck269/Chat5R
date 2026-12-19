@@ -1,0 +1,173 @@
+# Chat5R protocol, version 0
+
+Chat5R is a text-chat protocol for FM voice radios. It is publicly documented so that any
+station can decode it. It carries no encryption: every field below is sent in the clear and
+the scrambling step (whitening) is a fixed, published sequence used only to keep the bit
+stream balanced.
+
+Target: a 44-character ASCII message in under 1 s of airtime.
+
+Test vectors: `spec/vectors.json` (complete frames). Reference implementations: `py/chat5r`
+(Python) and `core/` (C).
+
+Notation: byte values are hexadecimal; multi-byte integers are big-endian; bit 7 is the most
+significant bit of a byte.
+
+## 1. Physical layer
+
+- FM voice channel, wide (25 kHz) setting. FFSK, 1200 baud, tones 1200 Hz and 1800 Hz,
+  continuous phase.
+- A transmission is: lead-in, preamble, sync, coded bytes.
+  - Lead-in: `TXD` ms (default 300, range 100–1000). Radios with the chip modem send
+    unmodulated carrier; soundcard/ESP32 modems send alternating bits.
+  - Preamble: 16 bytes of alternating bits (chip-generated).
+  - Sync: 4 bytes `1A CF FC 1D`.
+- Tone-to-bit mapping, bit order within a byte, and preamble phase are "as transmitted by a
+  BK4819 with `REG_58=0x3F03` and `REG_59` inversion bits clear". These are being measured
+  on air (`spec/phy-measurements.md`); until the measurement is recorded here, soundcard
+  implementations use: bit 1 = 1200 Hz, bit 0 = 1800 Hz, most significant bit first.
+
+## 2. Frame (after sync)
+
+```
+[ header block: 27 coded bytes ][ filler 00 ][ payload block: 0 or 2*N3 coded bytes ]
+```
+
+All bytes after sync, including the filler, are XORed with the PN9 whitening sequence:
+a 9-bit LFSR, initial value `1FF`; for each byte, output the low 8 bits of the register,
+then shift 8 times, each time computing `new = bit0 XOR bit5`, shifting right by one and
+inserting `new` at bit 8. The first 16 bytes are
+`FF E1 1D 9A ED 85 33 24 EA 7A D2 39 70 97 57 0A`. The sequence restarts for every frame
+(it starts at the first header byte).
+
+### 2.1 Header (12 bytes)
+
+| Byte | Bits | Field |
+|---|---|---|
+| 0 | 7–6 | version = 0 |
+| 0 | 5–3 | type: 0 TEXT, 1 ACK, 2 PING, 3 PONG |
+| 0 | 2–1 | text encoding: 0 raw 8-bit, 1 packed 7-bit, 2 Huffman v1, 3 reserved |
+| 0 | 0 | ack requested |
+| 1 | 7 | reserved = 0 |
+| 1 | 6–0 | payload length in bytes, 0–100 (before CRC) |
+| 2 | | message id (0–255, per-station counter) |
+| 3–6 | | source callsign, base-40, uint32 big-endian |
+| 7 | 7–4 / 3–0 | source SSID / destination SSID (0–14; 15 as destination = any SSID) |
+| 8–11 | | destination callsign, base-40 |
+
+- Base-40 alphabet, index 0–39: space, `A`–`Z`, `0`–`9`, `-`, `/`, `.`. A callsign is
+  right-padded with spaces to 6 characters; value = Σ index(cᵢ)·40^(5−i).
+  `N0CALL` = `5994A62C`, `CQ` = `14E79000`. Destination callsign `CQ` = broadcast.
+- Header check = low 12 bits of CRC-16/CCITT-FALSE (poly `1021`, init `FFFF`, no
+  reflection, no final XOR; `"123456789"` → `29B1`) over the 12 header bytes.
+- Header information = 12 bytes + 12-bit check = 9 twelve-bit words: the 12 bytes form
+  words 0–7 (see 2.2 for the byte-to-word rule), the check is word 8.
+  Example: header `05 05 2A 59 94 A6 2C 15 59 94 A6 2C` has check `276`.
+- A receiver rejects a header whose check fails, whose version is not 0, whose byte 1 bit 7
+  is set, or whose length exceeds 100.
+
+### 2.2 Payload block
+
+Absent when length = 0 (ACK, PING and PONG always have length 0).
+
+information = payload ‖ CRC-16/CCITT-FALSE(header 12 bytes ‖ payload), big-endian ‖ zero
+padding to a multiple of 3 bytes (call that size N3).
+
+Every 3 bytes `b0 b1 b2` form two 12-bit words: `w0 = b0<<4 | b1>>4`,
+`w1 = (b1&0xF)<<8 | b2`.
+
+### 2.3 Golay(24,12)
+
+Generator polynomial `C75` (x¹¹+x¹⁰+x⁶+x⁵+x⁴+x²+1).
+`cw23 = (d<<11) | (d<<11 mod C75)`; `cw24 = (cw23<<1) | parity(cw23)` (even overall parity).
+Each codeword is sent as 3 bytes, most significant bit first (before interleaving).
+
+| data | codeword |
+|---|---|
+| `001` | `0018EB` |
+| `800` | `800C75` |
+| `ABC` | `ABC23C` |
+| `4B4` | `4B4ADC` |
+| `FFF` | `FFFFFF` |
+
+A decoder corrects up to 3 bit errors per codeword and reports the word as failed otherwise.
+
+### 2.4 Interleaver
+
+Per block of W codewords: coded bit `k = w*24 + b` (word w, bit b, b = 0 is the codeword's
+most significant bit) is transmitted at position `p = b*W + w`; position p is bit
+`7 − (p mod 8)` of byte `p div 8`. Header block W = 9 (27 bytes). Payload block
+W = 2·N3/3 (2·N3 bytes).
+
+Maximum frame after sync: 28 + 204 = 232 bytes.
+
+## 3. Text encodings
+
+- 0: bytes as is.
+- 1: 7-bit characters packed most significant bit first, zero padded to a byte; a trailing
+  NUL character is dropped on decode.
+- 2: canonical Huffman v1 over 96 symbols: index 0–94 = ASCII `20`–`7E`, index 95 = END.
+  Codes are assigned in order of (length, index), counting up, most significant bit first
+  (the first code is all zeros; each next code is previous + 1, shifted left when the
+  length grows). The text is followed by END, then zero padding to a byte. Code lengths by
+  index:
+
+```
+3,8,9,11,13,13,11,8,10,9,11,10,7,8,6,8,8,8,8,7,8,8,8,7,8,8,8,11,12,11,12,7,
+10,8,9,8,8,7,9,9,8,8,9,9,8,8,8,8,9,9,8,8,7,8,9,9,9,9,9,12,12,12,12,11,
+12,4,7,6,5,4,6,6,5,4,10,8,5,6,5,4,6,11,5,5,4,6,7,6,10,6,11,12,12,12,12,5
+```
+
+| text | Huffman v1 |
+|---|---|
+| `hello` | `79 C2 0B 40` |
+| `CQ CQ de N0CALL` | `EA FA 0E AF A0 71 8F 0E 0E AE 9E EE EA 00` |
+| `Running late, be there in 10 min. 73` | `F2 C2 31 48 DA 20 4C 79 86 C3 0C F3 91 84 88 E1 E0 17 24 6A 1A 33 D0` |
+
+- A sender encodes with every encoding it supports and sends the shortest; ties go to the
+  lower number. Text is printable ASCII (`20`–`7E`), 1–100 characters, and the encoded
+  payload must be ≤ 100 bytes. Every device decodes all three encodings; a device may send
+  only encoding 1.
+
+## 4. Link layer
+
+- Accept a frame if destination callsign+SSID equals the station's own, or destination SSID
+  is 15 with the station's own callsign, or the destination callsign is `CQ`.
+- TEXT to a station sets "ack requested". The receiver sends ACK (same id, source and
+  destination swapped, length 0) 250 ms after the frame ends. The sender waits 2.5 s after
+  its own transmission ends; with no ACK it retries after a random 0.5–1.5 s, up to 3
+  retries, then reports failure. TEXT to `CQ` is sent once, without "ack requested", and is
+  not acknowledged.
+- PING is answered by PONG (same id) with the same timing; no retries.
+- Duplicate filter: the last 8 (callsign, SSID, id) received, each kept 60 s. A duplicate
+  TEXT is acknowledged again but not shown again.
+- Channel access: wait until the channel has been clear for 100 ms, then a random 0–7 slots
+  of 50 ms; if the channel is busy again, repeat. Give up after 10 s ("BUSY").
+- Retry combining (optional for receivers): when a TEXT arrives whose header matches a
+  previously failed TEXT (same source, SSID, id, length), each payload Golay word that
+  failed is replaced by the stored copy if that one decoded, before the CRC check.
+
+## 5. Host line protocol (serial, USB CDC, BLE)
+
+ASCII lines, each starting with `!`, ending with `\n` (`\r` ignored), at most 160 bytes.
+Bytes outside a line are ignored. Callsign form `CALL-ssid`.
+
+| Host → device | Immediate reply | Later |
+|---|---|---|
+| `!INFO` | `!INFO Chat5R 1 <K5V1\|K1\|ESP32\|PC> <version> <CALL-ssid>` | |
+| `!ME <CALL-ssid>` | `!OK` or `!ERR BADCALL` | |
+| `!TXD <ms>` | `!OK` | |
+| `!SEND <CALL-ssid> <text>` | `!QUEUED <id>` | `!ACK <id>` or `!FAIL <id> NOACK\|BUSY` |
+| `!CQ <text>` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
+| `!PING <CALL-ssid>` | `!QUEUED <id>` | `!PONG <id> <CALL-ssid>` or `!FAIL <id> NOACK\|BUSY` |
+
+Unsolicited: `!MSG <FROM-ssid> <TO-ssid or CQ> <id> <text>`.
+Errors: `!ERR BADCMD|BADCALL|TOOLONG|QFULL` (one outgoing message at a time).
+
+Default station addresses used by the reference build: PC/Digirig `N0CALL-0`, UV-K1
+`N0CALL-1`, ESP32 modem `N0CALL-3`, UV-K5 V1 `N0CALL-5`.
+
+## 6. Identification
+
+Chat5R does not carry a separate station identification. The source callsign is sent in the
+clear in every frame header and is decodable with this document.

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat5R</title>
+<style>
+  body { margin: 0; font: 15px system-ui, sans-serif; display: flex; height: 100vh; background: #f4f4f4; }
+  #side { width: 220px; background: #233; color: #eee; display: flex; flex-direction: column; }
+  #side h1 { font-size: 18px; margin: 12px; }
+  #me { margin: 0 12px 12px; font-size: 13px; opacity: .8; }
+  #peers { flex: 1; overflow-y: auto; }
+  .peer { padding: 10px 12px; cursor: pointer; display: flex; justify-content: space-between; }
+  .peer.active { background: #355; }
+  .peer .badge { background: #c63; border-radius: 9px; padding: 0 6px; font-size: 12px; }
+  #add { display: flex; margin: 8px; }
+  #add input { flex: 1; min-width: 0; }
+  #main { flex: 1; display: flex; flex-direction: column; }
+  #title { padding: 12px; background: #fff; border-bottom: 1px solid #ccc; font-weight: bold; }
+  #log { flex: 1; overflow-y: auto; padding: 12px; }
+  .m { max-width: 70%; margin: 6px 0; padding: 6px 10px; border-radius: 8px; background: #fff; clear: both; }
+  .m.out { float: right; background: #dfe; }
+  .m.in { float: left; }
+  .m .meta { font-size: 11px; color: #666; }
+  .m.fail { background: #fdd; }
+  #form { display: flex; padding: 8px; background: #fff; border-top: 1px solid #ccc; }
+  #text { flex: 1; font-size: 15px; padding: 6px; }
+  #count { padding: 0 8px; align-self: center; color: #666; font-size: 12px; }
+  #err { color: #b00; padding: 0 12px; min-height: 1em; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="side">
+  <h1>Chat5R</h1>
+  <div id="me">connecting…</div>
+  <div id="peers"></div>
+  <form id="add"><input id="newpeer" placeholder="CALL-ssid"><button>+</button></form>
+</div>
+<div id="main">
+  <div id="title">CQ</div>
+  <div id="log"></div>
+  <div id="err"></div>
+  <form id="form">
+    <input id="text" maxlength="100" autocomplete="off" placeholder="Message (printable ASCII, max 100)">
+    <span id="count">0/100</span>
+    <button id="ping" type="button">Ping</button>
+    <button>Send</button>
+  </form>
+</div>
+<script>
+"use strict";
+const convs = { CQ: [] };          // peer -> [{dir, text, id, status, from, time}]
+const unread = {};
+const outById = {};                // id -> message object (latest outgoing with that id)
+let current = "CQ";
+let me = "";
+let ws;
+
+function $(id) { return document.getElementById(id); }
+
+function conv(peer) {
+  if (!convs[peer]) convs[peer] = [];
+  return convs[peer];
+}
+
+function renderPeers() {
+  const box = $("peers");
+  box.textContent = "";
+  for (const p of Object.keys(convs)) {
+    const d = document.createElement("div");
+    d.className = "peer" + (p === current ? " active" : "");
+    d.textContent = p;
+    if (unread[p]) {
+      const b = document.createElement("span");
+      b.className = "badge";
+      b.textContent = unread[p];
+      d.appendChild(b);
+    }
+    d.onclick = () => { current = p; unread[p] = 0; render(); };
+    box.appendChild(d);
+  }
+}
+
+function renderLog() {
+  $("title").textContent = current === "CQ" ? "CQ (broadcast)" : current;
+  const log = $("log");
+  log.textContent = "";
+  for (const m of conv(current)) {
+    const d = document.createElement("div");
+    d.className = "m " + m.dir + (m.status && m.status.startsWith("FAIL") ? " fail" : "");
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = (m.dir === "in" ? m.from + " " : "") + m.time + (m.status ? " · " + m.status : "");
+    const t = document.createElement("div");
+    t.textContent = m.text;
+    d.appendChild(meta);
+    d.appendChild(t);
+    log.appendChild(d);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+function render() { renderPeers(); renderLog(); }
+
+function now() { return new Date().toLocaleTimeString(); }
+
+function onEvent(e) {
+  $("err").textContent = "";
+  switch (e.type) {
+    case "hello": me = e.me; $("me").textContent = "as " + me; break;
+    case "msg": {
+      const peer = e.to === "CQ" ? "CQ" : e.from;
+      conv(peer).push({ dir: "in", text: e.text, from: e.from, time: now() });
+      if (peer !== current) unread[peer] = (unread[peer] || 0) + 1;
+      break;
+    }
+    case "queued": {
+      const m = { dir: "out", text: e.text === undefined ? "(ping)" : e.text, id: e.id, status: "queued", time: now() };
+      conv(e.to).push(m);
+      outById[e.id] = m;
+      break;
+    }
+    case "ack": if (outById[e.id]) outById[e.id].status = "✓ delivered"; break;
+    case "sent": if (outById[e.id]) outById[e.id].status = "sent"; break;
+    case "pong": if (outById[e.id]) outById[e.id].status = "pong from " + e.from; break;
+    case "fail": if (outById[e.id]) outById[e.id].status = "FAIL " + e.reason; break;
+    case "error": $("err").textContent = "Error: " + e.text; return;
+    case "log": console.log(e.text); return;
+  }
+  render();
+}
+
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onmessage = ev => onEvent(JSON.parse(ev.data));
+  ws.onclose = () => { $("me").textContent = "disconnected, retrying…"; setTimeout(connect, 2000); };
+}
+
+$("form").onsubmit = ev => {
+  ev.preventDefault();
+  const text = $("text").value;
+  if (!text) return;
+  if (!/^[\x20-\x7e]+$/.test(text)) { $("err").textContent = "Printable ASCII only."; return; }
+  ws.send(JSON.stringify({ type: "send", to: current, text }));
+  $("text").value = "";
+  $("count").textContent = "0/100";
+};
+$("text").oninput = () => { $("count").textContent = $("text").value.length + "/100"; };
+$("ping").onclick = () => {
+  if (current === "CQ") { $("err").textContent = "Pick a station to ping."; return; }
+  ws.send(JSON.stringify({ type: "ping", to: current }));
+};
+$("add").onsubmit = ev => {
+  ev.preventDefault();
+  const p = $("newpeer").value.trim().toUpperCase();
+  if (!/^[A-Z0-9\/.]{1,6}(-\d{1,2})?$/.test(p)) { $("err").textContent = "Callsign form: CALL-ssid"; return; }
+  const peer = p.includes("-") ? p : p + "-0";
+  conv(peer);
+  current = peer;
+  $("newpeer").value = "";
+  render();
+};
+
+render();
+connect();
+</script>
+</body>
+</html>

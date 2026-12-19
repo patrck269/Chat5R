@@ -1,0 +1,69 @@
+"""Generate spec/vectors.json: complete frames for cross-implementation tests.
+
+Run: python -m chat5r.vectors ../spec/vectors.json
+"""
+import json
+import sys
+
+from . import frame as f
+from . import huff
+
+_CASES = [
+    # (type, src, src_ssid, dst, dst_ssid, id, text, forced encoding or None)
+    (f.T_TEXT, "N0CALL", 0, "N0CALL", 5, 1, "hello", None),
+    (f.T_TEXT, "N0CALL", 1, "CQ", 0, 2, "CQ CQ de N0CALL", None),
+    (f.T_TEXT, "N0CALL", 5, "N0CALL", 1, 3, "Running late, be there in 10 min. 73", None),
+    (f.T_TEXT, "N0CALL", 0, "N0CALL", 1, 4, "The quick brown fox jumps over the lazy dog.", None),
+    (f.T_TEXT, "N0CALL", 3, "N0CALL", 15, 5, "x", None),
+    (f.T_TEXT, "N0CALL", 0, "N0CALL", 0, 6, "~{|}^", None),
+    (f.T_TEXT, "N0CALL", 1, "N0CALL", 5, 7, "ABCDEFGH", 0),
+    (f.T_TEXT, "N0CALL", 1, "N0CALL", 5, 8, "ABCDEFGH", 1),
+    (f.T_TEXT, "N0CALL", 1, "N0CALL", 5, 9, "ABCDEFGH", 2),
+    (f.T_TEXT, "W1AW", 0, "N0CALL", 0, 10, "!@#$%^&*()_+-=[]{};':\",./<>?`~\\|", None),
+    (f.T_TEXT, "N0CALL", 0, "N0CALL", 5, 11, "Z" * 100, None),
+    (f.T_TEXT, "N0CALL", 0, "CQ", 0, 12, "0123456789" * 10, None),
+    (f.T_TEXT, "VE3/K1", 2, "N0CALL", 1, 13, "73 es gl", None),
+    (f.T_TEXT, "N0CALL", 14, "N0CALL", 0, 255, "Meet at the north gate at 14:30, bring the spare battery.", None),
+    (f.T_TEXT, "N0CALL", 5, "N0CALL", 1, 0, " ", None),
+    (f.T_ACK, "N0CALL", 5, "N0CALL", 0, 1, None, None),
+    (f.T_ACK, "N0CALL", 1, "N0CALL", 5, 3, None, None),
+    (f.T_PING, "N0CALL", 0, "N0CALL", 1, 40, None, None),
+    (f.T_PONG, "N0CALL", 1, "N0CALL", 0, 40, None, None),
+    (f.T_PING, "N0CALL", 3, "N0CALL", 15, 41, None, None),
+]
+
+
+def make():
+    out = []
+    for typ, src, ss, dst, ds, mid, text, forced in _CASES:
+        if text is None:
+            hdr, payload = f.Header(typ, 0, False, 0, mid, src, ss, dst, ds), b""
+        else:
+            allowed = (forced,) if forced is not None else (0, 1, 2)
+            hdr, payload = f.make_text(src, ss, dst, ds, mid, text, allowed)
+        data = f.build(hdr, payload)
+        out.append({
+            "type": f.TYPE_NAMES[typ],
+            "enc": hdr.enc,
+            "ack_req": hdr.ack_req,
+            "id": mid,
+            "src": src, "src_ssid": ss,
+            "dst": dst, "dst_ssid": ds,
+            "text": text,
+            "header": hdr.pack().hex().upper(),
+            "payload": payload.hex().upper(),
+            "frame": data.hex().upper(),
+        })
+    return out
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else "spec/vectors.json"
+    with open(path, "w", newline="\n") as fh:
+        json.dump(make(), fh, indent=1)
+        fh.write("\n")
+    print(f"wrote {path}")
+
+
+if __name__ == "__main__":
+    main()

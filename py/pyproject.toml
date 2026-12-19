@@ -1,0 +1,24 @@
+[project]
+name = "chat5r"
+version = "0.1.0"
+description = "Chat5R: text chat over FM handhelds (1200-baud FFSK, Golay FEC)"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pyserial", "sounddevice", "aiohttp"]
+
+[project.scripts]
+chat5r = "chat5r.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["chat5r*"]
+
+[tool.setuptools.package-data]
+chat5r = ["static/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
