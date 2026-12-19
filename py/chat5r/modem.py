@@ -14,11 +14,11 @@ SYNC_TOLERANCE = 4
 
 @dataclass
 class PhyConfig:
-    """Physical-layer conventions (spec section 1; set from the on-air measurement)."""
+    """Physical-layer conventions (spec section 1, measured on air from BK4819/BK4829)."""
     one_hz: float = 1200.0      # tone for bit 1
     zero_hz: float = 1800.0     # tone for bit 0
     msb_first: bool = True
-    preamble_byte: int = 0xAA
+    preamble_byte: int = 0x55
 
 
 DEFAULT_PHY = PhyConfig()

@@ -30,6 +30,7 @@ PROBE32 = PATTERN + bytes(20)
 RADIOS = {"K5": ("COM8", 38400), "K1": ("COM7", 115200)}
 AUDIO = "USB Audio Device"
 PTT = "COM9"
+FREQ = 146_580_000
 
 
 class Radio:
@@ -44,6 +45,8 @@ class Radio:
         self.lines = queue.Queue()
         self.running = True
         threading.Thread(target=self._reader, daemon=True).start()
+        # every run starts from known settings: simplex FREQ, wide, lowest power, squelch 3
+        print(f"{name}: {self.cmd(f'!RADIO {FREQ} W 1 3', ('!RADIO', '!ERR'))}")
 
     def _reader(self):
         buf = b""
@@ -84,17 +87,29 @@ class Radio:
 
 
 class Recorder:
-    def __init__(self):
-        import sounddevice as sd
+    """PC receive audio: the RTL-SDR on FREQ (default) or the Digirig input."""
+
+    def __init__(self, rx="sdr"):
         self.chunks = []
-        self.stream = sd.InputStream(device=find_audio_device(AUDIO, "input"), samplerate=M.FS,
-                                     channels=1, dtype="float32", blocksize=4800,
-                                     callback=lambda d, *_: self.chunks.append(d[:, 0].copy()))
-        self.stream.start()
+        if rx == "sdr":
+            from chat5r.sdr import SdrSource
+            self.src = SdrSource(FREQ, self.chunks.append)
+            time.sleep(1.5)  # tuner settles
+            self.chunks.clear()
+            self.stream = None
+        else:
+            import sounddevice as sd
+            self.stream = sd.InputStream(device=find_audio_device(AUDIO, "input"), samplerate=M.FS,
+                                         channels=1, dtype="float32", blocksize=4800,
+                                         callback=lambda d, *_: self.chunks.append(d[:, 0].copy()))
+            self.stream.start()
 
     def stop(self):
-        self.stream.stop()
-        self.stream.close()
+        if self.stream:
+            self.stream.stop()
+            self.stream.close()
+        else:
+            self.src.close()
         return np.concatenate(self.chunks) if self.chunks else np.zeros(0, np.float32)
 
 
@@ -148,7 +163,7 @@ def matches(hexline, want=PATTERN):
 
 def cmd_r2pc(a):
     radio = Radio(a.radio)
-    rec = Recorder()
+    rec = Recorder(a.rx)
     try:
         time.sleep(0.5)
         payload = PATTERN if a.exact else PROBE32
@@ -249,6 +264,7 @@ def main():
     p.add_argument("--radio", choices=RADIOS, required=True)
     p.add_argument("--exact", action="store_true", help="send exactly the 12-byte pattern (REG_5D length test)")
     p.add_argument("--save", help="save the recording as WAV")
+    p.add_argument("--rx", choices=["sdr", "digirig"], default="sdr")
     p.set_defaults(fn=cmd_r2pc)
 
     p = sub.add_parser("pc2r", parents=[common])

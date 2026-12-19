@@ -26,10 +26,11 @@ significant bit of a byte.
     of 8. Fill bytes are `00` whitened with the PN9 sequence continued from the frame
     (section 2). Receivers ignore them. Reason: chip modems read their receive FIFO in
     4-word (8-byte) groups and would otherwise never see the last bytes of a frame.
-- Tone-to-bit mapping, bit order within a byte, and preamble phase are "as transmitted by a
-  BK4819 with `REG_58=0x3F03` and `REG_59` inversion bits clear". These are being measured
-  on air (`spec/phy-measurements.md`); until the measurement is recorded here, soundcard
-  implementations use: bit 1 = 1200 Hz, bit 0 = 1800 Hz, most significant bit first.
+- Bit mapping (measured on air from a BK4819 and a BK4829 with `REG_58=0x3F03` and the
+  `REG_59` inversion bits clear; `spec/phy-measurements.md`):
+  - bit 1 = 1200 Hz, bit 0 = 1800 Hz;
+  - bytes are sent most significant bit first, in order;
+  - the preamble is `55` bytes (`01010101`), so the bit just before the sync is 1.
 
 ## 2. Frame (after sync)
 
