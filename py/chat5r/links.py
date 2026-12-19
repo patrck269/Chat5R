@@ -77,6 +77,15 @@ class SoundcardLink:
         self.stream = sd.InputStream(device=self.in_dev, samplerate=M.FS, channels=1, dtype="float32",
                                      blocksize=2400, callback=self._audio_cb)
         self.stream.start()
+        # Opened here because WASAPI streams can't be started from the TX worker thread
+        # (PortAudio host error). The callback plays self._play and silence between
+        # transmissions; the worker hands it a buffer and waits for _played.
+        self._play = None
+        self._pos = 0
+        self._played = threading.Event()
+        self.out = sd.OutputStream(device=self.out_dev, samplerate=M.FS, channels=1, dtype="float32",
+                                   callback=self._out_cb)
+        self.out.start()
         threading.Thread(target=self._rx_loop, daemon=True).start()
         threading.Thread(target=self._tick_loop, daemon=True).start()
 
@@ -86,6 +95,19 @@ class SoundcardLink:
 
     def _audio_cb(self, indata, frames, t, status):
         self.rxq.put(indata[:, 0].copy())
+
+    def _out_cb(self, outdata, frames, t, status):
+        p = self._play
+        if p is None:
+            outdata.fill(0)
+            return
+        n = min(frames, len(p) - self._pos)
+        outdata[:n, 0] = p[self._pos:self._pos + n]
+        outdata[n:] = 0
+        self._pos += n
+        if self._pos >= len(p):
+            self._play = None
+            self._played.set()
 
     def _rx_loop(self):
         while self.running:
@@ -116,7 +138,11 @@ class SoundcardLink:
             if self.ptt:
                 self.ptt.rts = True
             time.sleep(0.05)
-            self.sd.play(audio, M.FS, device=self.out_dev, blocking=True)
+            self._played.clear()
+            self._pos = 0
+            self._play = audio
+            self._played.wait(len(audio) / M.FS + 2)
+            time.sleep(self.out.latency + 0.02)     # let the last buffer leave the soundcard
         finally:
             if self.ptt:
                 self.ptt.rts = False
@@ -160,6 +186,8 @@ class SoundcardLink:
         self.running = False
         self.stream.stop()
         self.stream.close()
+        self.out.stop()
+        self.out.close()
         if self.ptt:
             self.ptt.rts = False
             self.ptt.close()
