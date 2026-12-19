@@ -17,11 +17,15 @@ significant bit of a byte.
 
 - FM voice channel, wide (25 kHz) setting. FFSK, 1200 baud, tones 1200 Hz and 1800 Hz,
   continuous phase.
-- A transmission is: lead-in, preamble, sync, coded bytes.
+- A transmission is: lead-in, preamble, sync, coded bytes, fill.
   - Lead-in: `TXD` ms (default 300, range 100–1000). Radios with the chip modem send
     unmodulated carrier; soundcard/ESP32 modems send alternating bits.
   - Preamble: 16 bytes of alternating bits (chip-generated).
   - Sync: 4 bytes `1A CF FC 1D`.
+  - Fill: 0–7 bytes after the frame so that the number of bytes after sync is a multiple
+    of 8. Fill bytes are `00` whitened with the PN9 sequence continued from the frame
+    (section 2). Receivers ignore them. Reason: chip modems read their receive FIFO in
+    4-word (8-byte) groups and would otherwise never see the last bytes of a frame.
 - Tone-to-bit mapping, bit order within a byte, and preamble phase are "as transmitted by a
   BK4819 with `REG_58=0x3F03` and `REG_59` inversion bits clear". These are being measured
   on air (`spec/phy-measurements.md`); until the measurement is recorded here, soundcard

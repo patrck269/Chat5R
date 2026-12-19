@@ -102,7 +102,7 @@ class Link:
         self._on_status(st, mid, call, ssid)
 
     def _transmit(self, which, hdr, payload):
-        data = F.build(hdr, payload)
+        data = F.pad_tx(F.build(hdr, payload))
         self.tx_active = which
         if which == "out":
             self.state = O_TX

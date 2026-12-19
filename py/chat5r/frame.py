@@ -174,6 +174,12 @@ class Header:
         )
 
 
+def pad_tx(data: bytes) -> bytes:
+    """Frame + tail fill: whitened zeros up to a multiple of 8 bytes after sync."""
+    n = (-len(data)) % 8
+    return data + whiten(bytes(n), len(data))
+
+
 def header_check(hb: bytes) -> int:
     return crc16(hb) & 0xFFF
 

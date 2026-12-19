@@ -1,0 +1,8 @@
+[submodule "fw-k5"]
+	path = fw-k5
+	url = ../uv-k5-firmware-custom.git
+	branch = chat5r
+[submodule "fw-k1"]
+	path = fw-k1
+	url = ../uv-k1-k5v3-firmware-custom.git
+	branch = chat5r

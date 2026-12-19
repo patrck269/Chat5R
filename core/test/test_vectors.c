@@ -49,6 +49,7 @@ static int test_vectors(void)
         hdr_from_bytes(v->header, &h);
         n = c5r_build(&h, v->payload, out);
         good &= n == v->flen && !memcmp(out, v->frame, n);
+        good &= c5r_tx_pad(out, n) == v->txlen && !memcmp(out, v->tx, v->txlen);
         good &= c5r_frame_len(h.len) == v->flen;
 
         memcpy(frame, v->frame, v->flen);

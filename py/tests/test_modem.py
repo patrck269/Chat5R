@@ -21,6 +21,7 @@ def _pad(x, rng, before=None):
 def test_airtime_44_chars():
     assert len(TEXT44) == 44
     _, _, data = _frame()
+    data = F.pad_tx(data)
     t = M.airtime_s(len(data))
     assert t < 1.0, t
     # and the modulated audio matches: everything except the lead-in and 10 ms tail

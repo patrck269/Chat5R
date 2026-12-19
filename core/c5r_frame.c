@@ -216,6 +216,14 @@ uint16_t c5r_build(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out)
     return n;
 }
 
+uint16_t c5r_tx_pad(uint8_t *buf, uint16_t n)
+{
+    uint16_t m = (uint16_t)((n + 7) & ~7u);
+    memset(buf + n, 0, m - n);
+    whiten(buf + n, m - n, n);
+    return m;
+}
+
 int c5r_parse_header(const uint8_t *in, c5r_hdr_t *h, uint8_t hb[12])
 {
     uint8_t raw[C5R_HDR_CODED], t[15], w;

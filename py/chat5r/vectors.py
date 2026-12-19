@@ -53,6 +53,7 @@ def make():
             "header": hdr.pack().hex().upper(),
             "payload": payload.hex().upper(),
             "frame": data.hex().upper(),
+            "tx": f.pad_tx(data).hex().upper(),
         })
     return out
 

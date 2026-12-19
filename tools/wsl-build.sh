@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Sync this checkout into ~/Chat5R (no spaces in the path; the K5 Makefile needs that) and build.
+# Usage (from Windows): wsl -d Ubuntu-22.04 --exec bash -lc '"/path/to/Chat5R/tools/wsl-build.sh" k5|k1|core|all'
+# Extra flags: K5_EXTRA="ENABLE_C5R_PROBE=1 TARGET=f4hwn.chat5r.probe"
+#              K1_EXTRA="-DENABLE_C5R_PROBE=ON -DTARGET=f4hwn.chat5r.probe"
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+DST="$HOME/Chat5R"
+export PATH=/opt/toolchain/bin:$PATH
+
+rsync -a --delete --exclude .git --exclude 'build/' --exclude '*.o' --exclude '*.d' \
+  --exclude 'esp32/.pio/' "$SRC/" "$DST/"
+
+K5_FLAGS=(ENABLE_CHAT5R=1 ENABLE_SPECTRUM=0 ENABLE_FMRADIO=0 ENABLE_VOX=0 ENABLE_AIRCOPY=0 ENABLE_NOAA=0
+  ENABLE_FEAT_F4HWN_GAME=0 ENABLE_FEAT_F4HWN_SCREENSHOT=0 ENABLE_FEAT_F4HWN_PMR=0
+  ENABLE_FEAT_F4HWN_GMRS_FRS_MURS=0 ENABLE_FEAT_F4HWN_RESCUE_OPS=0 EDITION_STRING=Chat5R TARGET=f4hwn.chat5r)
+
+build_core() {
+  make -C "$DST/core/test" -s && "$DST/core/test/test_vectors" && "$DST/core/test/test_vectors_combine"
+}
+
+build_k5() {
+  cd "$DST/fw-k5"
+  # clean with the same flags, or the Chat5R objects are not in OBJS and survive
+  make clean "${K5_FLAGS[@]}" ${K5_EXTRA:-} >/dev/null 2>&1 || true
+  make -j"$(nproc)" "${K5_FLAGS[@]}" ${K5_EXTRA:-}
+  mkdir -p "$SRC/build"
+  cp f4hwn.chat5r*.bin "$SRC/build/"
+}
+
+build_k1() {
+  cd "$DST/fw-k1"
+  cmake --preset Chat5R --fresh ${K1_EXTRA:-} >/dev/null
+  cmake --build --preset Chat5R
+  mkdir -p "$SRC/build"
+  find build/Chat5R -maxdepth 1 -name 'f4hwn.chat5r*.bin' -exec cp {} "$SRC/build/" \;
+}
+
+case "${1:-all}" in
+  core) build_core ;;
+  k5) build_k5 ;;
+  k1) build_k1 ;;
+  all) build_core; build_k5; build_k1 ;;
+  *) echo "usage: $0 core|k5|k1|all" >&2; exit 2 ;;
+esac

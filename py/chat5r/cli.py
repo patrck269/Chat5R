@@ -121,7 +121,7 @@ def cmd_wav_encode(a):
     else:
         dst, ds = F.parse_addr(a.dst)
     hdr, payload = F.make_text(src, ss, dst, ds, a.id, a.text)
-    data = F.build(hdr, payload)
+    data = F.pad_tx(F.build(hdr, payload))
     x = M.modulate(data, a.txd, level=a.level)
     if a.noise:
         x = x + np.random.default_rng(0).normal(0, a.noise, len(x)).astype(np.float32)

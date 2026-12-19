@@ -147,7 +147,7 @@ int c5r_link_ping(uint32_t dst, uint8_t dst_ssid)
 
 static void transmit(uint8_t which, const c5r_hdr_t *h, const uint8_t *payload)
 {
-    uint16_t n = c5r_build(h, payload, txbuf);
+    uint16_t n = c5r_tx_pad(txbuf, c5r_build(h, payload, txbuf));
     tx_active = which;
     if (which == TX_OUT)
         out.state = O_TX;

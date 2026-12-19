@@ -118,5 +118,7 @@ def test_vectors_file():
         assert hdr.pack().hex().upper() == v["header"]
         assert payload.hex().upper() == v["payload"]
         assert f.build(hdr, payload) == data
+        tx = bytes.fromhex(v["tx"])
+        assert len(tx) % 8 == 0 and tx[:len(data)] == data and f.pad_tx(data) == tx
         if v["text"] is not None:
             assert huff.decode(hdr.enc, payload) == v["text"]
