@@ -170,9 +170,11 @@ class SerialLink:
 
     def __init__(self, port, baud, on_event, call=None):
         self.on_event = on_event
-        self.ser = open_ptt(port)
-        self.ser.baudrate = baud
-        self.ser.timeout = 0.1
+        self.ser = serial.Serial()
+        self.ser.port, self.ser.baudrate, self.ser.timeout = port, baud, 0.1
+        self.ser.rts = False
+        self.ser.dtr = True  # the K1/ESP32 USB CDC only sends while DTR is set
+        self.ser.open()
         self.replies = queue.Queue()
         self.running = True
         self.me = "?"
