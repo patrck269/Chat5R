@@ -85,7 +85,8 @@ def cmd_chat(a):
     lk = make_link(a, show)
     peer = "CQ"
     print(f"Chat5R as {lk.me}. Type text to send to the current peer ({peer}).")
-    print("  /to CALL-ssid   change peer (CQ = broadcast)   /ping CALL-ssid   /quit")
+    print("  /to CALL-ssid [text]   change peer, optionally send (CQ = broadcast)")
+    print("  /ping CALL-ssid   /quit")
     try:
         for line in sys.stdin:
             line = line.rstrip("\r\n")
@@ -93,12 +94,16 @@ def cmd_chat(a):
                 continue
             try:
                 if line.startswith("/to "):
-                    peer = line[4:].strip().upper()
-                    if peer != "CQ":
-                        F.parse_addr(peer)
+                    arg, _, text = line[4:].strip().partition(" ")
+                    new = arg.strip("\"'").upper()
+                    if new != "CQ":
+                        F.parse_addr(new)
+                    peer = new
                     print(f"  peer = {peer}")
+                    if text.strip():
+                        lk.send(peer, text.strip())
                 elif line.startswith("/ping "):
-                    lk.ping(line[6:].strip())
+                    lk.ping(line[6:].strip().strip("\"'"))
                 elif line in ("/quit", "/q"):
                     break
                 else:
