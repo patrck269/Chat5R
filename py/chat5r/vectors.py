@@ -30,6 +30,8 @@ _CASES = [
     (f.T_PING, "N0CALL", 0, "N0CALL", 1, 40, None, None),
     (f.T_PONG, "N0CALL", 1, "N0CALL", 0, 40, None, None),
     (f.T_PING, "N0CALL", 3, "N0CALL", 15, 41, None, None),
+    (f.T_TEXT, "N0CALL-PC", 0, "ABCDEFGHIJ", 3, 42, "usernames up to 10", None),
+    (f.T_PONG, "ABCDEFGHIJ", 3, "N0CALL-PC", 0, 42, None, None),
 ]
 
 

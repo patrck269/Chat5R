@@ -162,8 +162,9 @@ $("ping").onclick = () => {   // on CQ: every station on the channel answers
 $("add").onsubmit = ev => {
   ev.preventDefault();
   const p = $("newpeer").value.trim().toUpperCase();
-  if (!/^[A-Z0-9\/.]{1,6}(-\d{1,2})?$/.test(p)) { $("err").textContent = "Callsign form: CALL-ssid"; return; }
-  const peer = p.includes("-") ? p : p + "-0";
+  // NAME (1-10 of A-Z 0-9 - / .), optional -ssid; a trailing "-<1-2 digits>" is the SSID
+  if (!/^[A-Z0-9\/.\-]{1,10}(-\d{1,2})?$/.test(p)) { $("err").textContent = "Name form: NAME-ssid (name up to 10 characters)"; return; }
+  const peer = /-\d{1,2}$/.test(p) ? p : p + "-0";
   conv(peer);
   current = peer;
   $("newpeer").value = "";

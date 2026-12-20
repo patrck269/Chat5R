@@ -30,9 +30,9 @@ static void o_num(uint16_t v)
         obuf[olen++] = t[--n];
 }
 
-static void o_addr(uint32_t call, uint8_t ssid)
+static void o_addr(c5r_call_t call, uint8_t ssid)
 {
-    char a[10];
+    char a[C5R_ADDR_MAX];
     c5r_addr_fmt(call, ssid, a);
     o_str(a);
 }
@@ -84,7 +84,7 @@ static uint8_t cmd_is(const char *cmd, const char *name)
 static void dispatch(char *line)
 {
     char *args = line;
-    uint32_t call;
+    c5r_call_t call;
     uint8_t ssid, used;
 
     while (*args && *args != ' ')
@@ -97,7 +97,7 @@ static void dispatch(char *line)
         o_addr(c5r_my_call, c5r_my_ssid);
         o_end();
     } else if (cmd_is(line, "ME")) {
-        if (c5r_addr_parse(args, &call, &ssid, &used) || args[used] || ssid > 14 || call == C5R_CALL_CQ) {
+        if (c5r_addr_parse(args, &call, &ssid, &used) || args[used] || ssid > 14 || c5r_call_eq(call, C5R_CALL_CQ)) {
             reply_err("BADCALL");
             return;
         }
@@ -120,7 +120,7 @@ static void dispatch(char *line)
         o_begin("!OK");
         o_end();
     } else if (cmd_is(line, "SEND")) {
-        if (c5r_addr_parse(args, &call, &ssid, &used) || args[used] != ' ' || call == C5R_CALL_CQ) {
+        if (c5r_addr_parse(args, &call, &ssid, &used) || args[used] != ' ' || c5r_call_eq(call, C5R_CALL_CQ)) {
             reply_err("BADCALL");
             return;
         }
@@ -188,7 +188,7 @@ void c5r_line_msg(const c5r_hdr_t *h, const char *text)
     o_begin("!MSG ");
     o_addr(h->src, h->src_ssid);
     o_str(" ");
-    if (h->dst == C5R_CALL_CQ)
+    if (c5r_call_eq(h->dst, C5R_CALL_CQ))
         o_str("CQ");
     else
         o_addr(h->dst, h->dst_ssid);
@@ -199,7 +199,7 @@ void c5r_line_msg(const c5r_hdr_t *h, const char *text)
     o_end();
 }
 
-void c5r_line_status(uint8_t st, uint8_t id, uint32_t call, uint8_t ssid)
+void c5r_line_status(uint8_t st, uint8_t id, c5r_call_t call, uint8_t ssid)
 {
     switch (st) {
     case C5R_ST_ACK: o_begin("!ACK "); break;

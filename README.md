@@ -31,6 +31,11 @@ the Windows program and tools use it as the default station address (`$CHAT5R_CA
 overrides it). `!ME CALL-ssid` on a device's serial port also changes it: until power-off on
 the radios, permanently on the ESP32 modem.
 
+A station name is up to 10 characters (`A`–`Z`, `0`–`9`, `-`, `/`, `.`, not case-sensitive):
+a callsign, a callsign with a tag such as `N0CALL-PC`, or a username on bands that need no
+callsign. On amateur bands the name must carry your callsign. A trailing `-` with 1–2 digits
+is the device number (`N0CALL-PC-3`); see `spec/PROTOCOL.md` section 2.1.1.
+
 ## Windows program
 
 ```

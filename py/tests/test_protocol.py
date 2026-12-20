@@ -19,14 +19,40 @@ def test_crc():
 
 
 def test_base40():
-    assert f.call_encode("N0CALL") == 0x5994A62C
-    assert f.call_encode("CQ") == 0x14E79000
-    for c in ("N0CALL", "CQ", "VE3/K1", "A", "9Z9-./"):
+    assert f.call_encode("N0CALL") == 0x11EA87A1D4C000
+    assert f.call_encode("CQ") == 0x42E5000000000
+    assert f.call_encode("n0call") == f.call_encode("N0CALL")
+    for c in ("N0CALL", "CQ", "VE3/K1", "A", "9Z9-./", "N0CALL-PC", "ABCDEFGHIJ", "R2-D2"):
         assert f.call_decode(f.call_encode(c)) == c
+    for bad in ("", "ABCDEFGHIJK", "A B", "BAD!", "BOB_1"):
+        with pytest.raises(ValueError):
+            f.call_encode(bad)
 
 
-def test_header_check():
-    assert f.header_check(bytes.fromhex("05052A5994A62C155994A62C")) == 0x276
+@pytest.mark.parametrize("text,addr", [
+    ("N0CALL-5", ("N0CALL", 5)), ("N0CALL", ("N0CALL", 0)), ("n0call-pc", ("N0CALL-PC", 0)),
+    ("N0CALL-PC-3", ("N0CALL-PC", 3)), ("R2-D2", ("R2-D2", 0)), ("BOB-12", ("BOB", 12)),
+    ("BOB-12-0", ("BOB-12", 0)), ("BOB-016", ("BOB-016", 0)), ("ABCDEFGHIJ-15", ("ABCDEFGHIJ", 15)),
+    ("CQ", ("CQ", 0))])
+def test_parse_addr(text, addr):
+    assert f.parse_addr(text) == addr
+    assert f.parse_addr(f.fmt_addr(*addr)) == addr   # what devices display reads back the same
+
+
+@pytest.mark.parametrize("bad", ["ABCDEFGHIJK", "ABCDEFGHIJK-1", "BOB-16", "BAD!-1", ""])
+def test_parse_addr_rejects(bad):
+    with pytest.raises(ValueError):
+        f.parse_addr(bad)
+
+
+def test_header_layout_and_check():
+    h = f.Header(f.T_TEXT, 2, True, 5, 0x2A, "N0CALL", 1, "N0CALL", 5)
+    hb = h.pack()
+    assert hb.hex(" ").upper() == "45 05 2A 15 47 AA 1E 87 53 00 01 1E A8 7A 1D 4C 00 00"
+    assert f.header_check(hb) == 0xC04
+    assert f.Header.unpack(hb) == h
+    long = f.Header(f.T_PING, 0, False, 0, 7, "ABCDEFGHIJ", 15, "N0CALL-PC", 3)
+    assert f.Header.unpack(long.pack()) == long
 
 
 @pytest.mark.parametrize("d,cw", [(0x001, 0x0018EB), (0x800, 0x800C75), (0xABC, 0xABC23C),
@@ -90,7 +116,7 @@ def test_text_round_trip(enc):
 def test_frame_round_trip_and_max():
     hdr, payload = f.make_text("N0CALL", 1, "N0CALL", 5, 7, "Z" * 100, (0,))
     data = f.build(hdr, payload)
-    assert len(data) == f.MAX_FRAME == 232
+    assert len(data) == f.MAX_FRAME == 244
     assert f.parse(data) == (hdr, payload)
 
 
@@ -98,9 +124,9 @@ def test_frame_survives_burst():
     hdr, payload = f.make_text("N0CALL", 1, "N0CALL", 5, 7, "The quick brown fox jumps over the lazy dog.")
     data = bytearray(f.build(hdr, payload))
     # A 3-byte burst inside the payload block spreads to <= 1 bit per codeword.
-    for i in range(30, 33):
+    for i in range(f.HEADER_SPAN + 2, f.HEADER_SPAN + 5):
         data[i] ^= 0xFF
-    # A 2-byte burst in the header block (16 bits over 9 words -> <= 2 per word).
+    # A 2-byte burst in the header block (16 bits over 13 words -> <= 2 per word).
     data[5] ^= 0xFF
     data[6] ^= 0xFF
     assert f.parse(bytes(data)) == (hdr, payload)
@@ -108,7 +134,7 @@ def test_frame_survives_burst():
 
 def test_vectors_file():
     vectors = json.loads((SPEC / "vectors.json").read_text())
-    assert len(vectors) == 20
+    assert len(vectors) == 22
     types = {v["type"] for v in vectors}
     encs = {v["enc"] for v in vectors if v["type"] == "TEXT"}
     assert types == {"TEXT", "ACK", "PING", "PONG"} and encs == {0, 1, 2}

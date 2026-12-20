@@ -21,7 +21,7 @@
 enum { O_IDLE, O_ACCESS, O_TX, O_WAIT, O_BACKOFF };
 enum { TX_NONE, TX_OUT, TX_RESP };
 
-uint32_t c5r_my_call;
+c5r_call_t c5r_my_call;
 uint8_t c5r_my_ssid;
 uint16_t c5r_txd_ms = 300;
 
@@ -46,7 +46,8 @@ static struct {
 } resp;
 
 static struct {
-    uint32_t call, t;
+    c5r_call_t call;
+    uint32_t t;
     uint8_t ssid, id, used;
 } dups[DUP_N];
 static uint8_t dup_next;
@@ -54,7 +55,7 @@ static uint8_t dup_next;
 #ifdef C5R_COMBINE
 static struct {
     uint8_t valid, ssid, id, len;
-    uint32_t call;
+    c5r_call_t call;
     uint16_t words[C5R_MAX_WORDS];
     uint8_t fail[(C5R_MAX_WORDS + 7) / 8];
 } comb;
@@ -65,7 +66,7 @@ static uint8_t due(uint32_t t)
     return (int32_t)(now - t) >= 0;
 }
 
-void c5r_link_init(uint32_t call, uint8_t ssid)
+void c5r_link_init(c5r_call_t call, uint8_t ssid)
 {
     c5r_my_call = call;
     c5r_my_ssid = ssid;
@@ -92,7 +93,7 @@ static void start_access(void)
     out.slot_wait = -1;
 }
 
-static void finish(uint8_t st, uint32_t call, uint8_t ssid)
+static void finish(uint8_t st, c5r_call_t call, uint8_t ssid)
 {
     uint8_t id = out.h.id;
     out.state = O_IDLE;
@@ -112,7 +113,12 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
     return out.h.id;
 }
 
-static void fill_src(c5r_hdr_t *h, uint32_t dst, uint8_t dst_ssid)
+static uint8_t is_cq(c5r_call_t c)
+{
+    return c5r_call_eq(c, C5R_CALL_CQ);
+}
+
+static void fill_src(c5r_hdr_t *h, c5r_call_t dst, uint8_t dst_ssid)
 {
     h->src = c5r_my_call;
     h->src_ssid = c5r_my_ssid;
@@ -120,11 +126,11 @@ static void fill_src(c5r_hdr_t *h, uint32_t dst, uint8_t dst_ssid)
     h->dst_ssid = dst_ssid;
 }
 
-int c5r_link_send(uint32_t dst, uint8_t dst_ssid, const char *text)
+int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
 {
     c5r_hdr_t h;
     uint8_t payload[C5R_MAX_PAYLOAD];
-    if (!dst || dst_ssid > 15)
+    if (!dst.hi || dst_ssid > 15)
         return C5R_ERR_BADCALL;
     if (out.state != O_IDLE)
         return C5R_ERR_QFULL;
@@ -133,19 +139,19 @@ int c5r_link_send(uint32_t dst, uint8_t dst_ssid, const char *text)
     if (!h.len)
         return C5R_ERR_TOOLONG;
     h.type = C5R_TEXT;
-    if (dst == C5R_CALL_CQ)
+    if (is_cq(dst))
         dst_ssid = 0;
-    h.ack_req = dst != C5R_CALL_CQ;
+    h.ack_req = !is_cq(dst);
     fill_src(&h, dst, dst_ssid);
     return queue(&h, payload);
 }
 
-int c5r_link_ping(uint32_t dst, uint8_t dst_ssid)
+int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid)
 {
     c5r_hdr_t h;
-    if (!dst || dst_ssid > 15)
+    if (!dst.hi || dst_ssid > 15)
         return C5R_ERR_BADCALL;
-    if (dst == C5R_CALL_CQ)
+    if (is_cq(dst))
         dst_ssid = 0;
     memset(&h, 0, sizeof h);
     h.type = C5R_PING;
@@ -175,7 +181,7 @@ void c5r_link_tx_done(void)
         return;
     }
     out.state = O_WAIT;
-    out.t = now + (out.h.dst == C5R_CALL_CQ ? BCAST_WAIT_MS : ACK_WAIT_MS);
+    out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
 }
 
 void c5r_link_tick(uint16_t ms)
@@ -220,7 +226,7 @@ void c5r_link_tick(uint16_t ms)
                 out.tries++;
                 out.state = O_BACKOFF;
                 out.t = now + 500 + c5r_port_rand() % 1001;
-            } else if (out.h.dst == C5R_CALL_CQ) {   /* broadcast PING: answers already reported */
+            } else if (is_cq(out.h.dst)) {   /* broadcast PING: answers already reported */
                 finish(C5R_ST_SENT, C5R_CALL_CQ, 0);
             } else {
                 finish(C5R_ST_FAIL_NOACK, out.h.dst, out.h.dst_ssid);
@@ -242,7 +248,7 @@ static void respond(uint8_t type, const c5r_hdr_t *rx)
     resp.h.type = type;
     resp.h.id = rx->id;
     fill_src(&resp.h, rx->src, rx->src_ssid);
-    resp.sense = rx->dst == C5R_CALL_CQ;
+    resp.sense = is_cq(rx->dst);
     resp.due = now + ACK_DELAY_MS;
     if (resp.sense)                     /* every station answers: spread the starts */
         resp.due += (uint32_t)(c5r_port_rand() % BCAST_STEPS) * SLOT_MS;
@@ -255,7 +261,7 @@ static uint8_t dup_check(const c5r_hdr_t *h)
 {
     uint8_t i;
     for (i = 0; i < DUP_N; i++)
-        if (dups[i].used && dups[i].call == h->src && dups[i].ssid == h->src_ssid &&
+        if (dups[i].used && c5r_call_eq(dups[i].call, h->src) && dups[i].ssid == h->src_ssid &&
             dups[i].id == h->id && (uint32_t)(now - dups[i].t) < DUP_MS)
             return 1;
     dups[dup_next].used = 1;
@@ -269,14 +275,14 @@ static uint8_t dup_check(const c5r_hdr_t *h)
 
 static uint8_t from_peer(const c5r_hdr_t *h)
 {
-    return h->src == out.h.dst && h->id == out.h.id &&
+    return c5r_call_eq(h->src, out.h.dst) && h->id == out.h.id &&
            (out.h.dst_ssid == C5R_SSID_ANY || h->src_ssid == out.h.dst_ssid);
 }
 
 void c5r_link_on_frame(uint8_t *frame, uint16_t len)
 {
     c5r_hdr_t h;
-    uint8_t hb[12];
+    uint8_t hb[C5R_HDR_BYTES];
     uint8_t directed;
     static uint16_t words[C5R_MAX_WORDS];
     static uint8_t fail[(C5R_MAX_WORDS + 7) / 8];
@@ -285,10 +291,10 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
 
     if (len < C5R_HDR_SPAN || c5r_parse_header(frame, &h, hb))
         return;
-    if (h.src == c5r_my_call && h.src_ssid == c5r_my_ssid)
+    if (c5r_call_eq(h.src, c5r_my_call) && h.src_ssid == c5r_my_ssid)
         return;
-    directed = h.dst == c5r_my_call && (h.dst_ssid == c5r_my_ssid || h.dst_ssid == C5R_SSID_ANY);
-    if (!directed && h.dst != C5R_CALL_CQ)
+    directed = c5r_call_eq(h.dst, c5r_my_call) && (h.dst_ssid == c5r_my_ssid || h.dst_ssid == C5R_SSID_ANY);
+    if (!directed && !is_cq(h.dst))
         return;
 
     switch (h.type) {
@@ -300,7 +306,7 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
     case C5R_PONG:
         if (!directed || out.h.type != C5R_PING || out.state != O_WAIT)
             return;
-        if (out.h.dst == C5R_CALL_CQ) {     /* broadcast: report each answer, keep listening */
+        if (is_cq(out.h.dst)) {             /* broadcast: report each answer, keep listening */
             if (h.id == out.h.id)
                 c5r_port_on_status(C5R_ST_PONG, h.id, h.src, h.src_ssid);
         } else if (from_peer(&h)) {
@@ -321,7 +327,7 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
     if (c5r_payload_words(frame, h.len, words, fail) || c5r_payload_check(hb, h.len, words, payload)) {
 #ifdef C5R_COMBINE
         uint8_t w, W = (uint8_t)((c5r_frame_len(h.len) - C5R_HDR_SPAN) / 3), ok;
-        if (comb.valid && comb.call == h.src && comb.ssid == h.src_ssid && comb.id == h.id &&
+        if (comb.valid && c5r_call_eq(comb.call, h.src) && comb.ssid == h.src_ssid && comb.id == h.id &&
             comb.len == h.len) {
             for (w = 0; w < W; w++)
                 if ((fail[w >> 3] >> (w & 7) & 1) && !(comb.fail[w >> 3] >> (w & 7) & 1)) {

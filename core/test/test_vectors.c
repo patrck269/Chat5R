@@ -21,17 +21,27 @@ void c5r_port_tx(const uint8_t *f, uint16_t n) { memcpy(last_tx, f, n); last_tx_
 uint8_t c5r_port_channel_busy(void) { return (uint8_t)busy; }
 uint16_t c5r_port_rand(void) { rnd = (uint16_t)(rnd * 25173 + 13849); return rnd; }
 void c5r_port_on_msg(const c5r_hdr_t *h, const char *t) { (void)h; msg_count++; strcpy(last_text, t); c5r_line_msg(h, t); }
-void c5r_port_on_status(uint8_t st, uint8_t id, uint32_t call, uint8_t ssid) { status_count++; last_status = st; c5r_line_status(st, id, call, ssid); }
+void c5r_port_on_status(uint8_t st, uint8_t id, c5r_call_t call, uint8_t ssid) { status_count++; last_status = st; c5r_line_status(st, id, call, ssid); }
 void c5r_port_host_write(const char *s, uint16_t n) { strncat(host_out, s, n); }
 void c5r_port_config_changed(void) {}
 uint8_t c5r_port_line_cmd(const char *c, const char *a) { (void)c; (void)a; return 0; }
 
+/* Independent of the core's parser: 27-bit fields at header bit offset `at`, MSB first. */
+static uint32_t bits27(const uint8_t *b, int at)
+{
+    uint32_t v = 0;
+    int i;
+    for (i = at; i < at + 27; i++)
+        v = (v << 1) | ((b[i / 8] >> (7 - i % 8)) & 1);
+    return v;
+}
+
 static void hdr_from_bytes(const uint8_t *b, c5r_hdr_t *h)
 {
     h->type = (b[0] >> 3) & 7; h->enc = (b[0] >> 1) & 3; h->ack_req = b[0] & 1; h->len = b[1]; h->id = b[2];
-    h->src = ((uint32_t)b[3] << 24) | ((uint32_t)b[4] << 16) | ((uint32_t)b[5] << 8) | b[6];
-    h->src_ssid = b[7] >> 4; h->dst_ssid = b[7] & 15;
-    h->dst = ((uint32_t)b[8] << 24) | ((uint32_t)b[9] << 16) | ((uint32_t)b[10] << 8) | b[11];
+    h->src_ssid = b[3] >> 4; h->dst_ssid = b[3] & 15;
+    h->src.hi = bits27(b, 32); h->src.lo = bits27(b, 59);
+    h->dst.hi = bits27(b, 86); h->dst.lo = bits27(b, 113);
 }
 
 static int test_vectors(void)
@@ -40,7 +50,7 @@ static int test_vectors(void)
     for (i = 0; i < NVECTORS; i++) {
         const vec_t *v = &VECTORS[i];
         c5r_hdr_t h, hp;
-        uint8_t out[C5R_MAX_FRAME + 6], frame[C5R_MAX_FRAME], hb[12], payload[100], enc, pl[100], fail[9];
+        uint8_t out[C5R_MAX_FRAME + 6], frame[C5R_MAX_FRAME], hb[C5R_HDR_BYTES], payload[100], enc, pl[100], fail[9];
         uint16_t words[C5R_MAX_WORDS];
         char text[128];
         int good = 1;
@@ -53,7 +63,9 @@ static int test_vectors(void)
         good &= c5r_frame_len(h.len) == v->flen;
 
         memcpy(frame, v->frame, v->flen);
-        good &= c5r_parse_header(frame, &hp, hb) == 0 && !memcmp(hb, v->header, 12);
+        good &= c5r_parse_header(frame, &hp, hb) == 0 && !memcmp(hb, v->header, C5R_HDR_BYTES);
+        good &= c5r_call_eq(hp.src, h.src) && c5r_call_eq(hp.dst, h.dst) && hp.src_ssid == h.src_ssid &&
+                hp.dst_ssid == h.dst_ssid;
         if (h.len) {
             good &= c5r_payload_words(frame, h.len, words, fail) == 0;
             good &= c5r_payload_check(hb, h.len, words, payload) == 0 && !memcmp(payload, v->payload, h.len);
@@ -122,17 +134,43 @@ static void test_text(void)
     CHECK(c5r_text_encode(t, p, &enc) == 0, "101 characters accepted");
 }
 
+static void test_addr(void)
+{
+    static const struct { const char *in, *name; uint8_t ssid; } ok[] = {
+        {"N0CALL-5", "N0CALL", 5}, {"N0CALL", "N0CALL", 0}, {"n0call-pc", "N0CALL-PC", 0},
+        {"N0CALL-PC-3", "N0CALL-PC", 3}, {"R2-D2", "R2-D2", 0}, {"BOB-12", "BOB", 12},
+        {"BOB-12-0", "BOB-12", 0}, {"BOB-016", "BOB-016", 0}, {"ABCDEFGHIJ-15", "ABCDEFGHIJ", 15},
+        {"CQ", "CQ", 0}, {"N0CALL-1 text", "N0CALL", 1},
+    };
+    static const char *const bad[] = {"ABCDEFGHIJK", "ABCDEFGHIJK-1", "BOB-16", "BAD!-1", ""};
+    c5r_call_t c, back;
+    uint8_t ssid, ssid2, used, i;
+    char name[11], addr[C5R_ADDR_MAX];
+    for (i = 0; i < sizeof ok / sizeof ok[0]; i++) {
+        int r = c5r_addr_parse(ok[i].in, &c, &ssid, &used);
+        c5r_call_dec(c, name);
+        CHECK(!r && !strcmp(name, ok[i].name) && ssid == ok[i].ssid, "parse %s -> %s-%d", ok[i].in, name, ssid);
+        c5r_addr_fmt(c, ssid, addr);   /* what devices display must read back the same */
+        CHECK(!c5r_addr_parse(addr, &back, &ssid2, 0) && c5r_call_eq(back, c) && ssid2 == ssid, "round trip %s", addr);
+    }
+    CHECK(used == 8, "token length stops at the space");
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        CHECK(c5r_addr_parse(bad[i], &c, &ssid, 0) != 0, "accepted %s", bad[i]);
+    CHECK(c5r_call_enc("CQ", &c) == 2 && c5r_call_eq(c, C5R_CALL_CQ), "CQ constant");
+}
+
 static void ticks(int ms) { while (ms > 0) { c5r_link_tick(10); ms -= 10; } }
 
 static void test_link(void)
 {
-    uint8_t f[C5R_MAX_FRAME], hb[12];
+    uint8_t f[C5R_MAX_FRAME], hb[C5R_HDR_BYTES];
     c5r_hdr_t h;
-    uint32_t me = c5r_call_enc("N0CALL", 0), peer;
+    c5r_call_t me, peer;
     uint8_t pssid;
     int id;
     const vec_t *v = &VECTORS[0]; /* N0CALL-0 -> N0CALL-5 "hello" */
 
+    c5r_call_enc("N0CALL", &me);
     c5r_link_init(me, 5);
     memcpy(f, v->frame, v->flen);
     c5r_link_on_frame(f, v->flen);
@@ -141,7 +179,7 @@ static void test_link(void)
     CHECK(tx_count == 0, "ACK sent before 250 ms");
     ticks(60);
     CHECK(tx_count == 1, "no ACK after 250 ms");
-    CHECK(!c5r_parse_header(last_tx, &h, hb) && h.type == C5R_ACK && h.id == 1 && h.dst == me && h.dst_ssid == 0 &&
+    CHECK(!c5r_parse_header(last_tx, &h, hb) && h.type == C5R_ACK && h.id == 1 && c5r_call_eq(h.dst, me) && h.dst_ssid == 0 &&
           h.src_ssid == 5, "bad ACK frame");
     memcpy(f, v->frame, v->flen);
     c5r_link_on_frame(f, v->flen);
@@ -224,7 +262,9 @@ static void test_combine(void)
     uint8_t a[C5R_MAX_FRAME], b[C5R_MAX_FRAME];
     int before;
     uint8_t w;
-    c5r_link_init(c5r_call_enc("N0CALL", 0), 1);
+    c5r_call_t me;
+    c5r_call_enc("N0CALL", &me);
+    c5r_link_init(me, 1);
     before = msg_count;
     memcpy(a, v->frame, v->flen);
     memcpy(b, v->frame, v->flen);
@@ -245,6 +285,7 @@ int main(void)
     int vok = test_vectors();
     test_golay();
     test_text();
+    test_addr();
     test_link();
 #ifdef C5R_COMBINE
     test_combine();

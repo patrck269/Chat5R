@@ -1,12 +1,18 @@
-"""Chat5R frame layer: base-40 callsigns, CRC, Golay blocks, interleaving, PN9 whitening."""
+"""Chat5R frame layer: base-40 station names, CRC, Golay blocks, interleaving, PN9 whitening."""
+import re
 from dataclasses import dataclass
 
 from . import golay, huff
 
 SYNC = bytes((0x1A, 0xCF, 0xFC, 0x1D))
-HEADER_CODED = 27
+NAME_LEN = 10           # station name: callsign or username
+HEADER_BYTES = 18
+HEADER_WORDS = 13       # 12 from the header bytes + the check
+HEADER_CODED = 3 * HEADER_WORDS
 HEADER_SPAN = HEADER_CODED + 1  # coded header + filler
 MAX_FRAME = HEADER_SPAN + 204
+VERSION = 1
+_HALF = 40 ** 5         # each 5-character half is < 2^27
 
 T_TEXT, T_ACK, T_PING, T_PONG = 0, 1, 2, 3
 TYPE_NAMES = ("TEXT", "ACK", "PING", "PONG")
@@ -16,36 +22,48 @@ ALPHABET = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/."
 
 
 def call_encode(call: str) -> int:
+    """Station name (1-10 characters of the base-40 alphabet, any case) -> 54-bit value:
+    characters 0-4 in the high 27 bits, characters 5-9 in the low 27 bits."""
     call = call.upper()
-    if not 1 <= len(call) <= 6:
-        raise ValueError("callsign must be 1-6 characters")
+    if not 1 <= len(call) <= NAME_LEN:
+        raise ValueError(f"name must be 1-{NAME_LEN} characters")
     v = 0
-    for ch in call.ljust(6):
+    for ch in call.ljust(NAME_LEN):
         i = ALPHABET.find(ch)
         if i < 0:
-            raise ValueError(f"invalid callsign character {ch!r}")
+            raise ValueError(f"invalid name character {ch!r}")
         v = v * 40 + i
-    return v
+    if " " in call:
+        raise ValueError("name must not contain spaces")
+    hi, lo = divmod(v, _HALF)
+    return (hi << 27) | lo
 
 
 def call_decode(v: int) -> str:
+    n = (v >> 27) * _HALF + (v & ((1 << 27) - 1))
     chars = []
-    for _ in range(6):
-        v, r = divmod(v, 40)
+    for _ in range(NAME_LEN):
+        n, r = divmod(n, 40)
         chars.append(ALPHABET[r])
     return "".join(reversed(chars)).rstrip()
 
 
 CQ = call_encode("CQ")
 
+_SSID_SUFFIX = re.compile(r"(.+)-(\d{1,2})")
+
 
 def parse_addr(text: str):
-    """'N0CALL-5' -> ('N0CALL', 5); 'N0CALL' -> ssid 0; 'CQ' -> ('CQ', 0)."""
-    call, _, ssid = text.upper().partition("-")
-    call_encode(call)
-    s = int(ssid) if ssid else 0
+    """'NAME-ssid' -> (NAME, ssid). A trailing '-' with 1-2 digits is the SSID (0-15);
+    otherwise the whole text is the name and the SSID is 0:
+    'N0CALL-5' -> ('N0CALL', 5); 'N0CALL-PC' -> ('N0CALL-PC', 0); 'R2-D2' -> ('R2-D2', 0);
+    'BOB-12-0' -> ('BOB-12', 0); 'CQ' -> ('CQ', 0)."""
+    text = text.upper()
+    m = _SSID_SUFFIX.fullmatch(text)
+    call, s = (m.group(1), int(m.group(2))) if m else (text, 0)
     if not 0 <= s <= 15:
         raise ValueError("SSID must be 0-15")
+    call_encode(call)
     return call, s
 
 
@@ -147,30 +165,36 @@ class Header:
     dst_ssid: int = 0
 
     def pack(self) -> bytes:
+        """18 bytes: flags, length, id, SSIDs, then src and dst names (54 bits each) and 4 zero bits."""
         if not 0 <= self.length <= 100:
             raise ValueError("payload length out of range")
-        b0 = (self.type << 3) | (self.enc << 1) | int(self.ack_req)
-        return (
-            bytes((b0, self.length, self.msg_id & 0xFF))
-            + call_encode(self.src).to_bytes(4, "big")
-            + bytes(((self.src_ssid << 4) | self.dst_ssid,))
-            + call_encode(self.dst).to_bytes(4, "big")
-        )
+        b0 = (VERSION << 6) | (self.type << 3) | (self.enc << 1) | int(self.ack_req)
+        names = (call_encode(self.src) << 58) | (call_encode(self.dst) << 4)
+        return (bytes((b0, self.length, self.msg_id & 0xFF, (self.src_ssid << 4) | self.dst_ssid))
+                + names.to_bytes(14, "big"))
 
     @classmethod
     def unpack(cls, b: bytes):
-        if b[0] >> 6 != 0 or b[1] & 0x80 or (b[1] & 0x7F) > 100:
+        if b[0] >> 6 != VERSION or b[1] & 0x80 or (b[1] & 0x7F) > 100:
             return None
+        names = int.from_bytes(b[4:18], "big")
+        if names & 0xF:
+            return None
+        src, dst = names >> 58, (names >> 4) & ((1 << 54) - 1)
+        for v in (src, dst):
+            hi, lo = v >> 27, v & ((1 << 27) - 1)
+            if not 40 ** 4 <= hi < _HALF or lo >= _HALF:   # empty name, or out of range
+                return None
         return cls(
             type=(b[0] >> 3) & 7,
             enc=(b[0] >> 1) & 3,
             ack_req=bool(b[0] & 1),
             length=b[1] & 0x7F,
             msg_id=b[2],
-            src=call_decode(int.from_bytes(b[3:7], "big")),
-            src_ssid=b[7] >> 4,
-            dst=call_decode(int.from_bytes(b[8:12], "big")),
-            dst_ssid=b[7] & 0xF,
+            src=call_decode(src),
+            src_ssid=b[3] >> 4,
+            dst=call_decode(dst),
+            dst_ssid=b[3] & 0xF,
         )
 
 
@@ -199,18 +223,18 @@ def build(hdr: Header, payload: bytes = b"") -> bytes:
 
 
 def parse_header(data: bytes):
-    """First 27 bytes after sync -> (Header, header_bytes, corrected_bits) or None."""
+    """First HEADER_CODED bytes after sync -> (Header, header_bytes, corrected_bits) or None."""
     raw = whiten(data[:HEADER_CODED])
     words = []
     fixed = 0
-    for cw in deinterleave(raw, 9):
+    for cw in deinterleave(raw, HEADER_WORDS):
         r = golay.decode(cw)
         if r is None:
             return None
         words.append(r[0])
         fixed += r[1]
-    hb = words_to_bytes(words[:8])
-    if header_check(hb) != words[8]:
+    hb = words_to_bytes(words[:HEADER_WORDS - 1])
+    if header_check(hb) != words[HEADER_WORDS - 1]:
         return None
     hdr = Header.unpack(hb)
     if hdr is None:
@@ -219,7 +243,7 @@ def parse_header(data: bytes):
 
 
 def payload_words(data: bytes, length: int):
-    """Coded payload block (whitened, at frame offset 28) -> list of (word or None)."""
+    """Coded payload block (whitened, at frame offset HEADER_SPAN) -> list of (word or None)."""
     n = payload_block_len(length)
     raw = whiten(data[HEADER_SPAN:HEADER_SPAN + n], HEADER_SPAN)
     out = []

@@ -7,19 +7,33 @@
 
 #define C5R_MAX_TEXT 100
 #define C5R_MAX_PAYLOAD 100
-#define C5R_HDR_CODED 27
-#define C5R_HDR_SPAN 28              /* coded header + filler */
-#define C5R_MAX_FRAME 232            /* bytes after sync */
+#define C5R_NAME_LEN 10              /* station name: callsign or username, base-40 */
+#define C5R_ADDR_MAX 14              /* "NAME-ssid" + NUL */
+#define C5R_HDR_BYTES 18
+#define C5R_HDR_CODED 39             /* 13 Golay words */
+#define C5R_HDR_SPAN 40              /* coded header + filler */
+#define C5R_MAX_FRAME 244            /* bytes after sync */
 #define C5R_MAX_WORDS 68             /* payload Golay words, max */
 #define C5R_SSID_ANY 15
 
 enum { C5R_TEXT = 0, C5R_ACK = 1, C5R_PING = 2, C5R_PONG = 3 };
 enum { C5R_ENC_RAW = 0, C5R_ENC_PACK7 = 1, C5R_ENC_HUFF = 2 };
 
+/* Station name as two base-40 halves: hi = characters 0-4, lo = characters 5-9 (each
+ * < 40^5, so 27 bits). hi == 0 means "no name" (a name never starts with a space). */
+typedef struct {
+    uint32_t hi, lo;
+} c5r_call_t;
+
+static inline uint8_t c5r_call_eq(c5r_call_t a, c5r_call_t b)
+{
+    return a.hi == b.hi && a.lo == b.lo;
+}
+
 typedef struct {
     uint8_t type, enc, ack_req, len, id;
     uint8_t src_ssid, dst_ssid;
-    uint32_t src, dst;               /* base-40 callsigns */
+    c5r_call_t src, dst;
 } c5r_hdr_t;
 
 /* ---- Golay(24,12) ---- */
@@ -28,31 +42,36 @@ uint32_t c5r_golay_enc(uint16_t d);
 int c5r_golay_dec(uint32_t cw, uint16_t *d);
 
 /* ---- frame ---- */
-extern const uint32_t C5R_CALL_CQ;
+extern const c5r_call_t C5R_CALL_CQ;
 uint16_t c5r_crc16(const uint8_t *p, uint16_t n, uint16_t crc);
-/* "N0CALL" -> base-40, 0 on invalid. Stops at '\0', '-', ' ' or after 6 characters (7th must be a stop). */
-uint32_t c5r_call_enc(const char *s, uint8_t *used);
-/* base-40 -> string without padding; out needs 7 bytes. Returns length. */
-uint8_t c5r_call_dec(uint32_t v, char *out);
-/* "CALL-ssid" -> call+ssid; returns 0 on success. Missing ssid = 0. */
-int c5r_addr_parse(const char *s, uint32_t *call, uint8_t *ssid, uint8_t *used);
-/* call+ssid -> "CALL-ssid"; out needs 10 bytes. Returns length. */
-uint8_t c5r_addr_fmt(uint32_t call, uint8_t ssid, char *out);
+/* Whole name up to '\0' or ' ' ("N0CALL", "N0CALL-PC"; '-' is a name character here).
+ * Returns its length (1-10), or -1 if empty, too long or holding other characters. */
+int c5r_call_enc(const char *s, c5r_call_t *out);
+/* name -> string without padding; out needs 11 bytes. Returns length. */
+uint8_t c5r_call_dec(c5r_call_t v, char *out);
+/* "NAME-ssid" up to '\0' or ' ' -> name + ssid; returns 0 on success. A trailing '-' with
+ * 1-2 digits is the SSID (0-15); otherwise the whole token is the name and the SSID is 0
+ * ("R2-D2", "N0CALL-PC" -> SSID 0; "BOB-12" -> BOB, 12; "BOB-12-0" -> BOB-12, 0).
+ * used = token length. */
+int c5r_addr_parse(const char *s, c5r_call_t *call, uint8_t *ssid, uint8_t *used);
+/* name+ssid -> "NAME-ssid"; out needs C5R_ADDR_MAX bytes. Returns length. */
+uint8_t c5r_addr_fmt(c5r_call_t call, uint8_t ssid, char *out);
 
-void c5r_hdr_pack(const c5r_hdr_t *h, uint8_t hb[12]);
+void c5r_hdr_pack(const c5r_hdr_t *h, uint8_t hb[C5R_HDR_BYTES]);
 uint16_t c5r_frame_len(uint8_t payload_len);
 /* Build bytes after sync into out (C5R_MAX_FRAME). Returns length. */
 uint16_t c5r_build(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out);
 /* Append the whitened tail fill (spec section 1) to a built frame of n bytes; buf must hold
  * the result (at most C5R_MAX_FRAME + 6). Returns the padded length m, with m + 2 a multiple of 8. */
 uint16_t c5r_tx_pad(uint8_t *buf, uint16_t n);
-/* Parse the first 27 bytes after sync (whitened). Returns 0 on success; hb gets the 12 header bytes. */
-int c5r_parse_header(const uint8_t *in, c5r_hdr_t *h, uint8_t hb[12]);
-/* Decode the payload block of a complete received frame. Dewhitens frame[28..] in place.
+/* Parse the first C5R_HDR_CODED bytes after sync (whitened). Returns 0 on success; hb gets
+ * the C5R_HDR_BYTES header bytes. */
+int c5r_parse_header(const uint8_t *in, c5r_hdr_t *h, uint8_t hb[C5R_HDR_BYTES]);
+/* Decode the payload block of a complete received frame. Dewhitens frame[C5R_HDR_SPAN..] in place.
  * words gets 12-bit values; bit w of fail (9 bytes) set for failed words. Returns failed count. */
 int c5r_payload_words(uint8_t *frame, uint8_t len, uint16_t *words, uint8_t *fail);
 /* Words -> payload, checking the CRC. Returns 0 on success. */
-int c5r_payload_check(const uint8_t hb[12], uint8_t len, const uint16_t *words, uint8_t *payload);
+int c5r_payload_check(const uint8_t hb[C5R_HDR_BYTES], uint8_t len, const uint16_t *words, uint8_t *payload);
 
 /* ---- text ---- */
 /* Encode printable ASCII (1-100 chars) with the shortest supported encoding.
@@ -67,25 +86,25 @@ enum {
 };
 enum { C5R_ERR_BADCALL = -1, C5R_ERR_TOOLONG = -2, C5R_ERR_QFULL = -3 };
 
-extern uint32_t c5r_my_call;
+extern c5r_call_t c5r_my_call;
 extern uint8_t c5r_my_ssid;
 extern uint16_t c5r_txd_ms;          /* lead-in, 100-1000 ms, read by the port */
 
-void c5r_link_init(uint32_t call, uint8_t ssid);
+void c5r_link_init(c5r_call_t call, uint8_t ssid);
 void c5r_link_tick(uint16_t ms);
 /* A complete frame (bytes after sync, whitened; buffer may be modified). */
 void c5r_link_on_frame(uint8_t *frame, uint16_t len);
 /* Port calls this when the transmission handed to c5r_port_tx has ended. */
 void c5r_link_tx_done(void);
 /* Queue TEXT (dst_call == C5R_CALL_CQ -> broadcast). Returns id (0-255) or C5R_ERR_*. */
-int c5r_link_send(uint32_t dst, uint8_t dst_ssid, const char *text);
-int c5r_link_ping(uint32_t dst, uint8_t dst_ssid);
+int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text);
+int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
 uint8_t c5r_link_busy(void);         /* outgoing message in progress */
 
 /* ---- host line protocol ---- */
 void c5r_line_rx(uint8_t byte);
 void c5r_line_msg(const c5r_hdr_t *h, const char *text);
-void c5r_line_status(uint8_t status, uint8_t id, uint32_t call, uint8_t ssid);
+void c5r_line_status(uint8_t status, uint8_t id, c5r_call_t call, uint8_t ssid);
 
 #include "c5r_port.h"
 

@@ -104,7 +104,7 @@ int c5r_rx_sample(c5r_rx_t *r, int16_t x)
 
     if (!r->need && r->len == C5R_HDR_SPAN) {
         c5r_hdr_t h;
-        uint8_t hb[12];
+        uint8_t hb[C5R_HDR_BYTES];
         if (c5r_parse_header(r->frame, &h, hb)) {
             r->state = HUNT;
             return 0;

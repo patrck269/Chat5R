@@ -1,4 +1,4 @@
-# Chat5R protocol, version 0
+# Chat5R protocol, version 1
 
 Chat5R is a text-chat protocol for FM voice radios. It is publicly documented so that any
 station can decode it. It carries no encryption: every field below is sent in the clear and
@@ -39,7 +39,7 @@ significant bit of a byte.
 ## 2. Frame (after sync)
 
 ```
-[ header block: 27 coded bytes ][ filler 00 ][ payload block: 0 or 2*N3 coded bytes ]
+[ header block: 39 coded bytes ][ filler 00 ][ payload block: 0 or 2*N3 coded bytes ]
 ```
 
 All bytes after sync, including the filler, are XORed with the PN9 whitening sequence:
@@ -49,37 +49,54 @@ inserting `new` at bit 8. The first 16 bytes are
 `FF E1 1D 9A ED 85 33 24 EA 7A D2 39 70 97 57 0A`. The sequence restarts for every frame
 (it starts at the first header byte).
 
-### 2.1 Header (12 bytes)
+### 2.1 Header (18 bytes)
 
 | Byte | Bits | Field |
 |---|---|---|
-| 0 | 7–6 | version = 0 |
+| 0 | 7–6 | version = 1 |
 | 0 | 5–3 | type: 0 TEXT, 1 ACK, 2 PING, 3 PONG |
 | 0 | 2–1 | text encoding: 0 raw 8-bit, 1 packed 7-bit, 2 Huffman v1, 3 reserved |
 | 0 | 0 | ack requested |
 | 1 | 7 | reserved = 0 |
 | 1 | 6–0 | payload length in bytes, 0–100 (before CRC) |
 | 2 | | message id (0–255, per-station counter) |
-| 3–6 | | source callsign, base-40, uint32 big-endian |
-| 7 | 7–4 / 3–0 | source SSID / destination SSID (0–14; 15 as destination = any SSID) |
-| 8–11 | | destination callsign, base-40 |
+| 3 | 7–4 / 3–0 | source SSID / destination SSID (0–14; 15 as destination = any SSID) |
+| 4–17 | | source name (54 bits), destination name (54 bits), 4 zero bits; MSB first |
 
-- Base-40 alphabet, index 0–39: space, `A`–`Z`, `0`–`9`, `-`, `/`, `.`. A callsign is
-  right-padded with spaces to 6 characters; value = Σ index(cᵢ)·40^(5−i).
-  `N0CALL` = `5994A62C`, `CQ` = `14E79000`. Destination callsign `CQ` = broadcast.
+- A station name is a callsign or, on bands that need none, a username: 1–10 characters
+  from the base-40 alphabet, index 0–39: space, `A`–`Z`, `0`–`9`, `-`, `/`, `.`. Names are
+  not case-sensitive (lower case is sent as upper case) and contain no spaces. The name
+  is right-padded with spaces to 10 characters and sent as two 27-bit halves, each
+  Σ index(cᵢ)·40^(4−i) over 5 characters: characters 0–4 first, then characters 5–9
+  (each half is below 40⁵ < 2²⁷).
+  `N0CALL` = `11EA87A1D4C000` (halves `23D50F4`, `1D4C000`); `CQ` = `42E5000000000`
+  (halves `85CA00`, `0`). Destination `CQ` = broadcast.
 - Header check = low 12 bits of CRC-16/CCITT-FALSE (poly `1021`, init `FFFF`, no
-  reflection, no final XOR; `"123456789"` → `29B1`) over the 12 header bytes.
-- Header information = 12 bytes + 12-bit check = 9 twelve-bit words: the 12 bytes form
-  words 0–7 (see 2.2 for the byte-to-word rule), the check is word 8.
-  Example: header `05 05 2A 59 94 A6 2C 15 59 94 A6 2C` has check `276`.
-- A receiver rejects a header whose check fails, whose version is not 0, whose byte 1 bit 7
-  is set, or whose length exceeds 100.
+  reflection, no final XOR; `"123456789"` → `29B1`) over the 18 header bytes.
+- Header information = 18 bytes + 12-bit check = 13 twelve-bit words: the 18 bytes form
+  words 0–11 (see 2.2 for the byte-to-word rule), the check is word 12.
+  Example: TEXT, Huffman, ack requested, length 5, id `2A`, from `N0CALL-1` to `N0CALL-5`:
+  header `45 05 2A 15 47 AA 1E 87 53 00 01 1E A8 7A 1D 4C 00 00`, check `C04`.
+- A receiver rejects a header whose check fails, whose version is not 1, whose byte 1
+  bit 7 is set, whose length exceeds 100, whose last 4 bits are not zero, or whose names
+  are empty (first character a space) or have a half of 40⁵ or more.
+- Version 0 (6-character callsigns, 12-byte header) is obsolete; version 1 stations do not
+  decode it.
+
+### 2.1.1 Text form of an address
+
+`NAME-ssid`, as on the host line protocol and on screens. A trailing `-` followed by 1 or 2
+digits is the SSID (0–15); without one the SSID is 0 and the whole text is the name, so
+names may contain `-`: `N0CALL-5` is `N0CALL` SSID 5, `N0CALL-PC` and `R2-D2` are names
+with SSID 0, `N0CALL-PC-3` is `N0CALL-PC` SSID 3. A name that itself ends in `-` and digits
+needs an explicit SSID: `BOB-12-0` is the name `BOB-12`, while `BOB-12` is `BOB` SSID 12.
+Devices always display the SSID, so displayed addresses read back unchanged.
 
 ### 2.2 Payload block
 
 Absent when length = 0 (ACK, PING and PONG always have length 0).
 
-information = payload ‖ CRC-16/CCITT-FALSE(header 12 bytes ‖ payload), big-endian ‖ zero
+information = payload ‖ CRC-16/CCITT-FALSE(header 18 bytes ‖ payload), big-endian ‖ zero
 padding to a multiple of 3 bytes (call that size N3).
 
 Every 3 bytes `b0 b1 b2` form two 12-bit words: `w0 = b0<<4 | b1>>4`,
@@ -105,10 +122,11 @@ A decoder corrects up to 3 bit errors per codeword and reports the word as faile
 
 Per block of W codewords: coded bit `k = w*24 + b` (word w, bit b, b = 0 is the codeword's
 most significant bit) is transmitted at position `p = b*W + w`; position p is bit
-`7 − (p mod 8)` of byte `p div 8`. Header block W = 9 (27 bytes). Payload block
+`7 − (p mod 8)` of byte `p div 8`. Header block W = 13 (39 bytes). Payload block
 W = 2·N3/3 (2·N3 bytes).
 
-Maximum frame after sync: 28 + 204 = 232 bytes.
+Maximum frame after sync: 40 + 204 = 244 bytes. A 44-character message is 106 bytes
+(0.84 s with preamble and sync, plus the lead-in); ACK, PING and PONG are 40 bytes.
 
 ## 3. Text encodings
 
@@ -140,8 +158,8 @@ Maximum frame after sync: 28 + 204 = 232 bytes.
 
 ## 4. Link layer
 
-- Accept a frame if destination callsign+SSID equals the station's own, or destination SSID
-  is 15 with the station's own callsign, or the destination callsign is `CQ`.
+- Accept a frame if destination name+SSID equals the station's own, or destination SSID
+  is 15 with the station's own name, or the destination name is `CQ`.
 - TEXT to a station sets "ack requested". The receiver sends ACK (same id, source and
   destination swapped, length 0) 250 ms after the frame ends. The sender waits 2.5 s after
   its own transmission ends; with no ACK it retries after a random 0.5–1.5 s, up to 3
@@ -156,7 +174,7 @@ Maximum frame after sync: 28 + 204 = 232 bytes.
   start within 7 s of the PING is dropped. The sender listens for 8 s after its PING ends,
   reports every PONG with the PING's id, then reports the PING as sent. Stations answer at
   most once per PING (no retries).
-- Duplicate filter: the last 8 (callsign, SSID, id) received, each kept 60 s. A duplicate
+- Duplicate filter: the last 8 (name, SSID, id) received, each kept 60 s. A duplicate
   TEXT is acknowledged again but not shown again.
 - Channel access: wait until the channel has been clear for 100 ms, then a random 0–7 slots
   of 50 ms; if the channel is busy again, repeat. Give up after 10 s ("BUSY").
@@ -167,7 +185,8 @@ Maximum frame after sync: 28 + 204 = 232 bytes.
 ## 5. Host line protocol (serial, USB CDC, BLE)
 
 ASCII lines, each starting with `!`, ending with `\n` (`\r` ignored), at most 160 bytes.
-Bytes outside a line are ignored. Callsign form `CALL-ssid`.
+Bytes outside a line are ignored. `CALL-ssid` below is an address in the `NAME-ssid` form of
+section 2.1.1 (a name of up to 10 characters).
 
 | Host → device | Immediate reply | Later |
 |---|---|---|
@@ -187,5 +206,7 @@ Default station addresses used by the reference build: PC/Digirig `N0CALL-0`, UV
 
 ## 6. Identification
 
-Chat5R does not carry a separate station identification. The source callsign is sent in the
-clear in every frame header and is decodable with this document.
+Chat5R does not carry a separate station identification. The source name is sent in the
+clear in every frame header and is decodable with this document. On bands that require
+identification, such as amateur bands, the source name must carry the station's callsign
+(for example `N0CALL` or `N0CALL-PC`); usernames are for bands that need no callsign.

@@ -14,7 +14,7 @@ uint16_t c5r_port_rand(void);
 /* Accepted TEXT (not a duplicate). */
 void c5r_port_on_msg(const c5r_hdr_t *h, const char *text);
 /* Outcome of an outgoing message: C5R_ST_*. call/ssid = peer (for PONG). */
-void c5r_port_on_status(uint8_t status, uint8_t id, uint32_t call, uint8_t ssid);
+void c5r_port_on_status(uint8_t status, uint8_t id, c5r_call_t call, uint8_t ssid);
 void c5r_port_host_write(const char *s, uint16_t n);
 /* !ME or !TXD changed c5r_my_call / c5r_my_ssid / c5r_txd_ms (persist if the port can). */
 void c5r_port_config_changed(void);

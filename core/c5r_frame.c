@@ -3,7 +3,9 @@
 #include <string.h>
 #include "c5r.h"
 
-const uint32_t C5R_CALL_CQ = 0x14E79000UL;
+#define HALF_LIMIT 102400000UL       /* 40^5 */
+
+const c5r_call_t C5R_CALL_CQ = { 8768000UL, 0 };   /* "CQ" */
 
 static const char ALPHA[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
 
@@ -29,34 +31,45 @@ static int8_t alpha_index(char c)
     return -1;
 }
 
-uint32_t c5r_call_enc(const char *s, uint8_t *used)
+/* The first n characters of s (1-10), right-padded with spaces. */
+static int enc_name(const char *s, uint8_t n, c5r_call_t *out)
 {
-    uint32_t v = 0;
-    uint8_t i, n = 0;
-    for (i = 0; i < 6; i++) {
+    uint8_t i;
+    out->hi = out->lo = 0;
+    if (n == 0 || n > C5R_NAME_LEN)
+        return -1;
+    for (i = 0; i < C5R_NAME_LEN; i++) {
         int8_t k = 0;
-        if (n == i && s[i] && s[i] != '-' && s[i] != ' ') {
-            k = alpha_index(s[i]);
-            if (k < 0)
-                return 0;
-            n++;
-        }
-        v = v * 40 + (uint32_t)k;
+        uint32_t *half = i < 5 ? &out->hi : &out->lo;
+        if (i < n && (k = alpha_index(s[i])) < 0)
+            return -1;
+        *half = *half * 40 + (uint32_t)k;
     }
-    if (n == 0 || (s[n] && s[n] != '-' && s[n] != ' '))
-        return 0;
-    if (used)
-        *used = n;
-    return v;
+    return 0;
 }
 
-uint8_t c5r_call_dec(uint32_t v, char *out)
+static uint8_t token_len(const char *s)
+{
+    uint8_t t = 0;
+    while (s[t] && s[t] != ' ' && t < 255)
+        t++;
+    return t;
+}
+
+int c5r_call_enc(const char *s, c5r_call_t *out)
+{
+    uint8_t n = token_len(s);
+    return enc_name(s, n, out) ? -1 : n;
+}
+
+uint8_t c5r_call_dec(c5r_call_t v, char *out)
 {
     int8_t i;
-    uint8_t n = 6;
-    for (i = 5; i >= 0; i--) {
-        out[i] = ALPHA[v % 40];
-        v /= 40;
+    uint8_t n = C5R_NAME_LEN;
+    for (i = 9; i >= 0; i--) {
+        uint32_t *half = i < 5 ? &v.hi : &v.lo;
+        out[i] = ALPHA[*half % 40];
+        *half /= 40;
     }
     while (n && out[n - 1] == ' ')
         n--;
@@ -64,31 +77,28 @@ uint8_t c5r_call_dec(uint32_t v, char *out)
     return n;
 }
 
-int c5r_addr_parse(const char *s, uint32_t *call, uint8_t *ssid, uint8_t *used)
+int c5r_addr_parse(const char *s, c5r_call_t *call, uint8_t *ssid, uint8_t *used)
 {
-    uint8_t n, k = 0;
-    uint16_t v = 0;
-    *call = c5r_call_enc(s, &n);
-    if (!*call)
-        return -1;
-    if (s[n] == '-') {
-        n++;
-        while (s[n] >= '0' && s[n] <= '9' && k < 2) {
-            v = (uint16_t)(v * 10 + (s[n++] - '0'));
-            k++;
-        }
-        if (!k || v > 15)
+    uint8_t t = token_len(s), n = t, d = 0, k;
+    uint8_t v = 0;
+    while (d < 3 && d < t && s[t - 1 - d] >= '0' && s[t - 1 - d] <= '9')
+        d++;
+    if (d >= 1 && d <= 2 && t > d + 1 && s[t - 1 - d] == '-') {   /* "-<1-2 digits>" */
+        n = (uint8_t)(t - d - 1);
+        for (k = (uint8_t)(n + 1); k < t; k++)
+            v = (uint8_t)(v * 10 + (s[k] - '0'));
+        if (v > 15)
             return -1;
     }
-    if (s[n] && s[n] != ' ')
+    if (enc_name(s, n, call))
         return -1;
-    *ssid = (uint8_t)v;
+    *ssid = v;
     if (used)
-        *used = n;
+        *used = t;
     return 0;
 }
 
-uint8_t c5r_addr_fmt(uint32_t call, uint8_t ssid, char *out)
+uint8_t c5r_addr_fmt(c5r_call_t call, uint8_t ssid, char *out)
 {
     uint8_t n = c5r_call_dec(call, out);
     out[n++] = '-';
@@ -101,27 +111,41 @@ uint8_t c5r_addr_fmt(uint32_t call, uint8_t ssid, char *out)
     return n;
 }
 
-static void put32(uint8_t *p, uint32_t v)
+/* Names occupy header bits 32..139, MSB first: src hi, src lo, dst hi, dst lo (27 bits each);
+ * bits 140..143 are zero. */
+static void put27(uint8_t *b, uint8_t *pos, uint32_t v)
 {
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
+    uint8_t n = 27;
+    while (n--) {
+        if ((v >> n) & 1)
+            b[*pos >> 3] |= (uint8_t)(0x80 >> (*pos & 7));
+        (*pos)++;
+    }
 }
 
-static uint32_t get32(const uint8_t *p)
+static uint32_t get27(const uint8_t *b, uint8_t *pos)
 {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+    uint32_t v = 0;
+    uint8_t n = 27;
+    while (n--) {
+        v = (v << 1) | ((b[*pos >> 3] >> (7 - (*pos & 7))) & 1);
+        (*pos)++;
+    }
+    return v;
 }
 
-void c5r_hdr_pack(const c5r_hdr_t *h, uint8_t hb[12])
+void c5r_hdr_pack(const c5r_hdr_t *h, uint8_t hb[C5R_HDR_BYTES])
 {
-    hb[0] = (uint8_t)((h->type << 3) | (h->enc << 1) | (h->ack_req ? 1 : 0));
+    uint8_t pos = 32;
+    memset(hb, 0, C5R_HDR_BYTES);
+    hb[0] = (uint8_t)(0x40 | (h->type << 3) | (h->enc << 1) | (h->ack_req ? 1 : 0));   /* version 1 */
     hb[1] = h->len;
     hb[2] = h->id;
-    put32(hb + 3, h->src);
-    hb[7] = (uint8_t)((h->src_ssid << 4) | (h->dst_ssid & 0xF));
-    put32(hb + 8, h->dst);
+    hb[3] = (uint8_t)((h->src_ssid << 4) | (h->dst_ssid & 0xF));
+    put27(hb, &pos, h->src.hi);
+    put27(hb, &pos, h->src.lo);
+    put27(hb, &pos, h->dst.hi);
+    put27(hb, &pos, h->dst.lo);
 }
 
 /* PN9 whitening of buf[0..n) where buf[0] is frame byte `offset`. */
@@ -189,22 +213,22 @@ static void word_put(uint8_t *t, uint8_t odd, uint16_t d)
 
 uint16_t c5r_build(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out)
 {
-    uint8_t hb[15];
+    uint8_t hb[C5R_HDR_BYTES + 3];
     uint16_t chk, n = C5R_HDR_SPAN;
 
     c5r_hdr_pack(h, hb);
-    chk = c5r_crc16(hb, 12, 0xFFFF) & 0xFFF;
-    hb[12] = (uint8_t)(chk >> 4);
-    hb[13] = (uint8_t)(chk << 4);
-    hb[14] = 0;
-    /* 9 words: 8 from the header bytes; word 8 (even) = (hb[12]<<4)|(hb[13]>>4) = check */
-    encode_block(out, 9, hb);
+    chk = c5r_crc16(hb, C5R_HDR_BYTES, 0xFFFF) & 0xFFF;
+    hb[C5R_HDR_BYTES] = (uint8_t)(chk >> 4);
+    hb[C5R_HDR_BYTES + 1] = (uint8_t)(chk << 4);
+    hb[C5R_HDR_BYTES + 2] = 0;
+    /* 13 words: 12 from the header bytes; word 12 (even) = the check */
+    encode_block(out, 13, hb);
     out[C5R_HDR_CODED] = 0;
 
     if (h->len) {
         uint8_t info[C5R_MAX_PAYLOAD + 2];
         uint16_t n3 = n3_of(h->len);
-        uint16_t crc = c5r_crc16(payload, h->len, c5r_crc16(hb, 12, 0xFFFF));
+        uint16_t crc = c5r_crc16(payload, h->len, c5r_crc16(hb, C5R_HDR_BYTES, 0xFFFF));
         memcpy(info, payload, h->len);
         info[h->len] = (uint8_t)(crc >> 8);
         info[h->len + 1] = (uint8_t)crc;
@@ -224,33 +248,39 @@ uint16_t c5r_tx_pad(uint8_t *buf, uint16_t n)
     return m;
 }
 
-int c5r_parse_header(const uint8_t *in, c5r_hdr_t *h, uint8_t hb[12])
+int c5r_parse_header(const uint8_t *in, c5r_hdr_t *h, uint8_t hb[C5R_HDR_BYTES])
 {
-    uint8_t raw[C5R_HDR_CODED], t[15], w;
+    uint8_t raw[C5R_HDR_CODED], t[C5R_HDR_BYTES + 3], w, pos = 32;
     uint16_t d;
     memset(t, 0, sizeof t);
     memcpy(raw, in, C5R_HDR_CODED);
     whiten(raw, C5R_HDR_CODED, 0);
-    for (w = 0; w < 9; w++) {
-        if (c5r_golay_dec(take_cw(raw, 9, w), &d) < 0)
+    for (w = 0; w < 13; w++) {
+        if (c5r_golay_dec(take_cw(raw, 13, w), &d) < 0)
             return -1;
         word_put(t + (w >> 1) * 3, w & 1, d);
     }
-    /* word 8 (even) landed in t[12] and the high nibble of t[13] */
-    if ((c5r_crc16(t, 12, 0xFFFF) & 0xFFF) != (uint16_t)((t[12] << 4) | (t[13] >> 4)))
+    /* word 12 (even) landed in t[18] and the high nibble of t[19] */
+    if ((c5r_crc16(t, C5R_HDR_BYTES, 0xFFFF) & 0xFFF) !=
+        (uint16_t)((t[C5R_HDR_BYTES] << 4) | (t[C5R_HDR_BYTES + 1] >> 4)))
         return -1;
-    if ((t[0] >> 6) || (t[1] & 0x80) || t[1] > C5R_MAX_PAYLOAD)
+    if ((t[0] >> 6) != 1 || (t[1] & 0x80) || t[1] > C5R_MAX_PAYLOAD || (t[C5R_HDR_BYTES - 1] & 0x0F))
         return -1;
-    memcpy(hb, t, 12);
+    h->src.hi = get27(t, &pos);
+    h->src.lo = get27(t, &pos);
+    h->dst.hi = get27(t, &pos);
+    h->dst.lo = get27(t, &pos);
+    if (h->src.hi < 64000UL * 40 || h->dst.hi < 64000UL * 40 ||   /* empty name: first char space */
+        h->src.hi >= HALF_LIMIT || h->src.lo >= HALF_LIMIT || h->dst.hi >= HALF_LIMIT || h->dst.lo >= HALF_LIMIT)
+        return -1;
+    memcpy(hb, t, C5R_HDR_BYTES);
     h->type = (t[0] >> 3) & 7;
     h->enc = (t[0] >> 1) & 3;
     h->ack_req = t[0] & 1;
     h->len = t[1];
     h->id = t[2];
-    h->src = get32(t + 3);
-    h->src_ssid = t[7] >> 4;
-    h->dst_ssid = t[7] & 0xF;
-    h->dst = get32(t + 8);
+    h->src_ssid = t[3] >> 4;
+    h->dst_ssid = t[3] & 0xF;
     return 0;
 }
 
@@ -270,7 +300,7 @@ int c5r_payload_words(uint8_t *frame, uint8_t len, uint16_t *words, uint8_t *fai
     return nf;
 }
 
-int c5r_payload_check(const uint8_t hb[12], uint8_t len, const uint16_t *words, uint8_t *payload)
+int c5r_payload_check(const uint8_t hb[C5R_HDR_BYTES], uint8_t len, const uint16_t *words, uint8_t *payload)
 {
     uint8_t W = (uint8_t)(2 * n3_of(len) / 3), w, t[3] = {0, 0, 0};
     uint16_t i = 0, crc_rx = 0, crc;
@@ -285,6 +315,6 @@ int c5r_payload_check(const uint8_t hb[12], uint8_t len, const uint16_t *words, 
                 crc_rx = (uint16_t)((crc_rx << 8) | t[k]);
         }
     }
-    crc = c5r_crc16(payload, len, c5r_crc16(hb, 12, 0xFFFF));
+    crc = c5r_crc16(payload, len, c5r_crc16(hb, C5R_HDR_BYTES, 0xFFFF));
     return crc == crc_rx ? 0 : -1;
 }

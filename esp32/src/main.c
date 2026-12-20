@@ -53,12 +53,12 @@ static StreamBufferHandle_t ble_in;
 static void cfg_load(void)
 {
     nvs_handle_t h;
-    uint32_t call;
+    c5r_call_t call;
     uint16_t v;
     uint8_t b;
     if (nvs_open("c5r", NVS_READONLY, &h) != ESP_OK)
         return;
-    if (nvs_get_u32(h, "call", &call) == ESP_OK)
+    if (nvs_get_u32(h, "call_hi", &call.hi) == ESP_OK && nvs_get_u32(h, "call_lo", &call.lo) == ESP_OK)
         c5r_my_call = call;
     if (nvs_get_u8(h, "ssid", &b) == ESP_OK)
         c5r_my_ssid = b;
@@ -76,7 +76,8 @@ static void cfg_save(void)
     nvs_handle_t h;
     if (nvs_open("c5r", NVS_READWRITE, &h) != ESP_OK)
         return;
-    nvs_set_u32(h, "call", c5r_my_call);
+    nvs_set_u32(h, "call_hi", c5r_my_call.hi);
+    nvs_set_u32(h, "call_lo", c5r_my_call.lo);
     nvs_set_u8(h, "ssid", c5r_my_ssid);
     nvs_set_u16(h, "txd", c5r_txd_ms);
     nvs_set_u16(h, "busy", busy_level);
@@ -110,7 +111,7 @@ void c5r_port_on_msg(const c5r_hdr_t *h, const char *text)
     c5r_line_msg(h, text);
 }
 
-void c5r_port_on_status(uint8_t status, uint8_t id, uint32_t call, uint8_t ssid)
+void c5r_port_on_status(uint8_t status, uint8_t id, c5r_call_t call, uint8_t ssid)
 {
     c5r_line_status(status, id, call, ssid);
 }
@@ -234,7 +235,8 @@ void app_main(void)
     };
     usb_serial_jtag_driver_config_t uc = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     adc_continuous_handle_t adc;
-    char addr[12], name[24];
+    char addr[C5R_ADDR_MAX], name[8 + C5R_ADDR_MAX];   /* "Chat5R-NAME-ssid", fits the 31-byte advert */
+    c5r_call_t me;
     uint8_t buf[256];
     int64_t last_ms;
     esp_err_t err;
@@ -250,7 +252,8 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
 
-    c5r_link_init(c5r_call_enc(C5R_CALL, 0), C5R_SSID);
+    c5r_call_enc(C5R_CALL, &me);
+    c5r_link_init(me, C5R_SSID);
     cfg_load();
     c5r_rx_init(&rx);
     c5r_busy_init(&busy, busy_level);
