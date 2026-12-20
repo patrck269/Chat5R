@@ -6,6 +6,9 @@
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DST="$HOME/Chat5R"
+# Operator callsign: untracked local.env (C5R_CALL=...), else the N0CALL placeholder.
+[ -f "$SRC/local.env" ] && . "$SRC/local.env"
+C5R_CALL="${C5R_CALL:-N0CALL}"
 export PATH=/opt/toolchain/bin:$PATH
 
 rsync -a --delete --exclude .git --exclude 'build/' --exclude '*.o' --exclude '*.d' \
@@ -26,14 +29,14 @@ build_k5() {
   cd "$DST/fw-k5"
   # clean with the same flags, or the Chat5R objects are not in OBJS and survive
   make clean "${K5_FLAGS[@]}" ${K5_EXTRA:-} >/dev/null 2>&1 || true
-  make -j"$(nproc)" "${K5_FLAGS[@]}" ${K5_EXTRA:-}
+  make -j"$(nproc)" "${K5_FLAGS[@]}" C5R_CALL="$C5R_CALL" ${K5_EXTRA:-}
   mkdir -p "$SRC/build"
   cp f4hwn.chat5r*.bin "$SRC/build/"
 }
 
 build_k1() {
   cd "$DST/fw-k1"
-  cmake --preset Chat5R --fresh ${K1_EXTRA:-} >/dev/null
+  cmake --preset Chat5R --fresh -DC5R_CALL="$C5R_CALL" ${K1_EXTRA:-} >/dev/null
   cmake --build --preset Chat5R
   mkdir -p "$SRC/build"
   find build/Chat5R -maxdepth 1 -name 'f4hwn.chat5r*.bin' -exec cp {} "$SRC/build/" \;

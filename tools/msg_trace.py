@@ -15,6 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "py"))
 import phy_probe as P  # noqa: E402
 from chat5r import frame as F  # noqa: E402
 from chat5r import modem as M  # noqa: E402
+from chat5r.config import callsign  # noqa: E402
 from chat5r.links import SerialLink, SoundcardLink  # noqa: E402
 
 TEXTS = ["The quick brown fox jumps over the lazy dog.", "Running late, be there in 10 min. 73",
@@ -28,7 +29,7 @@ def open_station(name, events, t0):
     elif name == "K5":
         st = SerialLink("COM8", 38400, cb)
     else:   # PC: Digirig + KT-8900D, Python modem and link layer
-        return SoundcardLink("USB Audio Device", "COM9", "N0CALL", 0, cb)
+        return SoundcardLink("USB Audio Device", "COM9", callsign(), 0, cb)
     st.raw(f"!RADIO {P.FREQ} W 1 3")
     return st
 
@@ -82,7 +83,7 @@ def main():
         print(f"{name} #{mid:3d} msg {f(msg)} ack {f(ack)} on air TEXT x{n_text} ACK x{n_ack}  {text[:24]}")
     print(f"first-try delivery: {first_try}/{len(sent)}")
     for s in st.values():   # station identification (97.119)
-        s.send("CQ", "DE N0CALL")
+        s.send("CQ", "DE " + callsign())
         time.sleep(3)
     for s in st.values():
         s.close()

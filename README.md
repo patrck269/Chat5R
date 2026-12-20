@@ -17,6 +17,20 @@ sender's callsign in the clear.
 | `fw-k1/` | Quansheng UV-K1 firmware (fork of F4HWN Fusion v7.0.0) |
 | `esp32/` | ESP32-C3 audio modem with USB and Bluetooth LE serial |
 
+## Your callsign
+
+The repository uses the placeholder `N0CALL`. Put your own in an untracked `local.env` at the
+repository root:
+
+```
+C5R_CALL=YOURCALL
+```
+
+The firmware build scripts (`tools/wsl-build.sh`, `tools/esp32-build.sh`) compile it in, and
+the Windows program and tools use it as the default station address (`$CHAT5R_CALL`
+overrides it). `!ME CALL-ssid` on a device's serial port also changes it: until power-off on
+the radios, permanently on the ESP32 modem.
+
 ## Windows program
 
 ```

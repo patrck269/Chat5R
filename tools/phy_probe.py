@@ -7,7 +7,7 @@
   python tools/phy_probe.py id                               Chat5R CQ ID from every transmitter
 
 Every command that transmits ends with an identification: a Chat5R CQ frame
-"DE N0CALL" from each transmitter it used (spec/PROTOCOL.md, callsign in the clear).
+"DE <callsign>" from each transmitter it used (spec/PROTOCOL.md, callsign in the clear).
 """
 import argparse
 import pathlib
@@ -23,6 +23,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "py"))
 from chat5r import cli  # noqa: E402
 from chat5r import frame as F  # noqa: E402
 from chat5r import modem as M  # noqa: E402
+from chat5r.config import callsign  # noqa: E402
 from chat5r.links import find_audio_device, open_ptt  # noqa: E402
 
 PATTERN = bytes.fromhex("00FF55AA0102040810204080")
@@ -131,7 +132,7 @@ class PcTx:
         self.send_audio(M.modulate(data, txd, self.phy, 0.5, raw_sync=sync))
 
     def ident(self):
-        hdr, payload = F.make_text("N0CALL", 0, "CQ", 0, 0, "DE N0CALL")
+        hdr, payload = F.make_text(callsign(), 0, "CQ", 0, 0, "DE " + callsign())
         self.send_audio(M.modulate(F.pad_tx(F.build(hdr, payload)), 300, self.phy, 0.5))
 
     def close(self):
@@ -146,7 +147,7 @@ def phy_from(a):
 
 def ident(radios, pc):
     for r in radios:
-        print(f"ID from {r.name}: {r.cmd('!CQ DE N0CALL', ('!QUEUED', '!ERR'))}")
+        print(f"ID from {r.name}: {r.cmd('!CQ DE ' + callsign(), ('!QUEUED', '!ERR'))}")
         time.sleep(4)
     if pc:
         pc.ident()

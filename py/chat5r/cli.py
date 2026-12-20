@@ -10,6 +10,7 @@ import numpy as np
 from . import frame as F
 from . import link as L
 from . import modem as M
+from .config import callsign
 
 
 # ---- WAV helpers ----
@@ -41,7 +42,8 @@ def add_link_args(p):
     p.add_argument("--link", default="soundcard", help="soundcard | serial:COMx")
     p.add_argument("--audio", default="USB Audio Device", help="soundcard name (substring)")
     p.add_argument("--ptt", default="COM9", help="serial port whose RTS keys the radio")
-    p.add_argument("--call", default=None, help="own CALL-ssid (default N0CALL-0 for soundcard)")
+    p.add_argument("--call", default=None, help="own CALL-ssid (default <callsign>-0 for soundcard, "
+                   "callsign from local.env or $CHAT5R_CALL)")
     p.add_argument("--baud", type=int, default=None, help="serial baud (38400 for COM8 K-plug, else 115200)")
     p.add_argument("--txd", type=int, default=300, help="lead-in ms (soundcard)")
     p.add_argument("--tx-level", type=float, default=0.5)
@@ -56,7 +58,7 @@ def make_link(a, on_event):
         return SerialLink(port, baud, on_event, a.call)
     if a.link != "soundcard":
         raise SystemExit(f"unknown link {a.link!r}")
-    call, ssid = F.parse_addr(a.call or "N0CALL-0")
+    call, ssid = F.parse_addr(a.call or callsign() + "-0")
     return SoundcardLink(a.audio, a.ptt, call, ssid, on_event, a.txd, a.tx_level, a.busy_level)
 
 
@@ -237,7 +239,7 @@ def main(argv=None):
 
     p = sub.add_parser("wav-encode", help="write a TEXT frame as audio")
     p.add_argument("--out", required=True)
-    p.add_argument("--src", default="N0CALL-0")
+    p.add_argument("--src", default=callsign() + "-0")
     p.add_argument("--dst", default="CQ")
     p.add_argument("--id", type=int, default=1)
     p.add_argument("--text", required=True)

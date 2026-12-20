@@ -9,3 +9,4 @@ core/test/test_vectors_nohuff
 esp32/.pio/
 recordings/
 build/
+local.env
