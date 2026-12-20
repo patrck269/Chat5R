@@ -38,13 +38,14 @@ last status. A message arriving while the radio is idle on the main screen opens
 | Key | Press | Hold |
 |---|---|---|
 | 0–9 | type, multi-tap (`2` = a b c) | the key's digit |
-| `*` | lower / upper / digits mode | |
+| `*` | lower / upper / digits mode (on release) | ping the conversation; on CQ every station answers |
 | `F` | backspace | clear the line |
 | `MENU` | send the line (on release) | make the typed `CALL-ssid` (or `CQ`) the destination |
 | `UP` / `DOWN` | scroll messages | |
 | `EXIT` | back to the main screen | destination back to CQ |
 
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
+A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
 ## ESP32-C3 modem
 
