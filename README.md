@@ -29,6 +29,36 @@ python -m chat5r web --link soundcard --audio "USB Audio Device" --ptt COM9 --ca
 
 Then open http://127.0.0.1:7388.
 
+## ESP32-C3 modem
+
+Turns any FM radio into a Chat5R station. It speaks the host line protocol on its USB port
+and over Bluetooth LE (Nordic UART Service, device name `Chat5R-<CALL-ssid>`, default
+`N0CALL-3`), so a phone with a BLE serial terminal app can chat through it.
+
+Wiring, with a 3.5 mm TRRS socket laid out like a Digirig's so the same radio cables fit:
+
+| Socket | Circuit |
+|---|---|
+| Tip (audio from radio) | 10 kΩ to node A; A to GND through 10 kΩ; A through 100 nF to GPIO3; GPIO3 to 3V3 and to GND through 100 kΩ each |
+| Ring 1 (audio to radio) | GPIO5 through 1 kΩ to node B; B to GND through 33 nF; B through 1 µF to a 10 kΩ trimmer (other end GND); wiper to ring 1 |
+| Ring 2 (PTT) | GPIO6 through 1 kΩ to the base of a 2N3904, emitter to GND, collector to ring 2 |
+| Sleeve | GND |
+
+GPIO8 drives a status LED (on while transmitting).
+
+Build and flash (ESP-IDF via PlatformIO; the script builds from a copy in `%TEMP%` because
+ESP-IDF rejects paths with spaces): `bash tools/esp32-build.sh upload`.
+`python esp32/test/check_modem.py` checks the modem code on the PC against the Python modem.
+
+Setup commands, besides the protocol's `!INFO`, `!ME`, `!TXD`, `!SEND`, `!CQ`, `!PING`
+(settings are kept in flash):
+
+| Command | Effect |
+|---|---|
+| `!LEVEL` | prints `!LEVEL <audio> <busy> <amp>`: the current audio level (mean deviation in ADC counts), the busy threshold and the transmit amplitude |
+| `!BUSY <1-4095>` | channel-busy threshold: set it above the `!LEVEL` reading with squelch closed and below the reading with a signal |
+| `!AMP <1-127>` | transmit tone amplitude; set the trimmer and this for about 2 kHz deviation |
+
 ## Licence
 
 Apache-2.0. The firmware forks keep their upstream Apache-2.0 licences.
