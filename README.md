@@ -29,6 +29,22 @@ python -m chat5r web --link soundcard --audio "USB Audio Device" --ptt COM9 --ca
 
 Then open http://127.0.0.1:7388.
 
+## On the radio (K5 V1, K1)
+
+F then MENU opens the chat screen. The header shows your address, the destination and the
+last status. A message arriving while the radio is idle on the main screen opens it.
+
+| Key | Press | Hold |
+|---|---|---|
+| 0–9 | type, multi-tap (`2` = a b c) | the key's digit |
+| `*` | lower / upper / digits mode | |
+| `F` | backspace | clear the line |
+| `MENU` | send the line (on release) | make the typed `CALL-ssid` (or `CQ`) the destination |
+| `UP` / `DOWN` | scroll messages | |
+| `EXIT` | back to the main screen | destination back to CQ |
+
+A station that writes to you directly becomes the destination, so `MENU` replies to it.
+
 ## ESP32-C3 modem
 
 Turns any FM radio into a Chat5R station. It speaks the host line protocol on its USB port
