@@ -131,3 +131,91 @@ def test_retry_combining():
     n.corrupt = kill(range(6, 12))
     n.run(6000)
     assert [t for _, t in b["msgs"]] == [text] and a["status"][0][0] == L.ST_ACK
+
+
+class AirNet:
+    """Channel with airtime: 300 ms lead-in + 20 bytes preamble/sync + frame at 1200 baud.
+    Others hear a carrier SENSE_MS after it starts; frames that overlap are lost."""
+    SENSE_MS = 30
+
+    def __init__(self):
+        self.stations, self.on_air, self.now = [], [], 0
+
+    def add(self, call, ssid, seed):
+        st = {"msgs": [], "status": [], "pongs": []}
+
+        def tx(data, st=st):
+            dur = 300 + (20 + len(data)) * 8 * 1000 // 1200
+            self.on_air.append({"st": st, "start": self.now, "end": self.now + dur, "data": data, "hit": False})
+
+        def busy(st=st):
+            return any(t["st"] is not st and self.now - t["start"] >= self.SENSE_MS for t in self.on_air)
+
+        def status(s, i, c, ss, st=st):
+            st["status"].append((s, i))
+            if s == L.ST_PONG:
+                st["pongs"].append((c, ss))
+
+        st["link"] = L.Link(call, ssid, tx, busy, lambda h, t, st=st: st["msgs"].append((h, t)),
+                            status, rng=random.Random(seed))
+        self.stations.append(st)
+        return st
+
+    def run(self, ms):
+        for _ in range(ms // 10):
+            self.now += 10
+            for t in self.on_air:
+                for u in self.on_air:
+                    if u is not t and u["start"] < t["end"] and t["start"] < u["end"]:
+                        t["hit"] = True
+            for t in [t for t in self.on_air if t["end"] <= self.now]:
+                self.on_air.remove(t)
+                if not t["hit"]:
+                    for o in self.stations:
+                        if o is not t["st"]:
+                            o["link"].on_frame(t["data"])
+                t["st"]["link"].tx_done()
+            for st in self.stations:
+                st["link"].tick(10)
+
+
+def test_broadcast_ping_everyone_answers():
+    n = AirNet()
+    a = n.add("N0CALL", 0, 100)
+    others = [n.add("N0CALL", s, s) for s in (1, 3, 5)]
+    mid = a["link"].ping("CQ", 0)
+    n.run(7000)
+    assert a["status"][-1][0] == L.ST_PONG  # still listening, answers reported as they come
+    n.run(3000)
+    assert sorted(a["pongs"]) == [("N0CALL", 1), ("N0CALL", 3), ("N0CALL", 5)]
+    assert a["status"][-1] == (L.ST_SENT, mid) and not a["link"].busy_out()
+    assert all(o["msgs"] == [] for o in others)
+
+
+def test_broadcast_ping_no_answers_reports_sent():
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1)
+    mid = a["link"].ping("CQ", 0)
+    n.run(10000)
+    assert a["status"] == [(L.ST_SENT, mid)]
+
+
+def _bcast_rate(answering, trials):
+    got = 0
+    for trial in range(trials):
+        n = AirNet()
+        a = n.add("N0CALL", 0, 1000 + trial)
+        for s in range(1, answering + 1):
+            n.add("N0CALL", s, trial * 10 + s)
+        a["link"].ping("CQ", 0)
+        n.run(10000)
+        assert a["status"][-1][0] == L.ST_SENT
+        got += len(set(a["pongs"]))
+    return got / (answering * trials)
+
+
+def test_broadcast_ping_answers_avoid_collisions():
+    """Random starts plus carrier sense: only answers starting within the sense delay of
+    each other collide (measured 97% with 3 answering stations, 91% with 6)."""
+    assert _bcast_rate(3, 100) >= 0.95
+    assert _bcast_rate(6, 50) >= 0.85

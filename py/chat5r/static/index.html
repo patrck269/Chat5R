@@ -115,14 +115,24 @@ function onEvent(e) {
       break;
     }
     case "queued": {
-      const m = { dir: "out", text: e.text === undefined ? "(ping)" : e.text, id: e.id, status: "queued", time: now() };
+      const ping = e.text === undefined;
+      const m = { dir: "out", text: ping ? (e.to === "CQ" ? "(ping everyone)" : "(ping)") : e.text,
+                  id: e.id, status: "queued", time: now(), pongs: ping ? [] : null };
       conv(e.to).push(m);
       outById[e.id] = m;
       break;
     }
     case "ack": if (outById[e.id]) outById[e.id].status = "✓ delivered"; break;
-    case "sent": if (outById[e.id]) outById[e.id].status = "sent"; break;
-    case "pong": if (outById[e.id]) outById[e.id].status = "pong from " + e.from; break;
+    case "sent": {   // a broadcast ping ends with "sent" once its listening window closes
+      const m = outById[e.id];
+      if (m) m.status = !m.pongs ? "sent" : m.pongs.length ? m.pongs.length + " answered: " + m.pongs.join(", ") : "no answers";
+      break;
+    }
+    case "pong": {
+      const m = outById[e.id];
+      if (m) { m.pongs.push(e.from); m.status = "pong from " + m.pongs.join(", "); }
+      break;
+    }
     case "fail": if (outById[e.id]) outById[e.id].status = "FAIL " + e.reason; break;
     case "error": $("err").textContent = "Error: " + e.text; return;
     case "log": console.log(e.text); return;
@@ -146,8 +156,7 @@ $("form").onsubmit = ev => {
   $("count").textContent = "0/100";
 };
 $("text").oninput = () => { $("count").textContent = $("text").value.length + "/100"; };
-$("ping").onclick = () => {
-  if (current === "CQ") { $("err").textContent = "Pick a station to ping."; return; }
+$("ping").onclick = () => {   // on CQ: every station on the channel answers
   ws.send(JSON.stringify({ type: "ping", to: current }));
 };
 $("add").onsubmit = ev => {

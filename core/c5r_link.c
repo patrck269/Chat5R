@@ -11,6 +11,12 @@
 #define ACCESS_LIMIT_MS 10000
 #define DUP_N 8
 #define DUP_MS 60000UL
+/* Broadcast PING: answers start at a random 50 ms step over 5.6 s so that a later starter
+ * hears the earlier carrier and defers; an answer that cannot start within 7 s is dropped so
+ * it ends inside the sender's 8 s window (a PONG is about 0.65 s on air). */
+#define BCAST_STEPS 112
+#define BCAST_ANSWER_MS 7000
+#define BCAST_WAIT_MS 8000
 
 enum { O_IDLE, O_ACCESS, O_TX, O_WAIT, O_BACKOFF };
 enum { TX_NONE, TX_OUT, TX_RESP };
@@ -34,8 +40,8 @@ static struct {
 } out;
 
 static struct {
-    uint8_t pending;
-    uint32_t due;
+    uint8_t pending, sense;     /* sense: listen before talk (broadcast PING answers) */
+    uint32_t due, limit;
     c5r_hdr_t h;
 } resp;
 
@@ -137,8 +143,10 @@ int c5r_link_send(uint32_t dst, uint8_t dst_ssid, const char *text)
 int c5r_link_ping(uint32_t dst, uint8_t dst_ssid)
 {
     c5r_hdr_t h;
-    if (!dst || dst == C5R_CALL_CQ || dst_ssid > 15)
+    if (!dst || dst_ssid > 15)
         return C5R_ERR_BADCALL;
+    if (dst == C5R_CALL_CQ)
+        dst_ssid = 0;
     memset(&h, 0, sizeof h);
     h.type = C5R_PING;
     fill_src(&h, dst, dst_ssid);
@@ -167,7 +175,7 @@ void c5r_link_tx_done(void)
         return;
     }
     out.state = O_WAIT;
-    out.t = now + ACK_WAIT_MS;
+    out.t = now + (out.h.dst == C5R_CALL_CQ ? BCAST_WAIT_MS : ACK_WAIT_MS);
 }
 
 void c5r_link_tick(uint16_t ms)
@@ -176,8 +184,18 @@ void c5r_link_tick(uint16_t ms)
     if (tx_active)
         return;
     if (resp.pending && due(resp.due)) {
-        transmit(TX_RESP, &resp.h, 0);
-        return;
+        if (!resp.sense) {
+            transmit(TX_RESP, &resp.h, 0);
+            return;
+        }
+        if (due(resp.limit))
+            resp.pending = 0;
+        else if (c5r_port_channel_busy())   /* someone else is answering: try again after it */
+            resp.due = now + CLEAR_MS + (c5r_port_rand() & 7) * SLOT_MS;
+        else {
+            transmit(TX_RESP, &resp.h, 0);
+            return;
+        }
     }
     switch (out.state) {
     case O_ACCESS:
@@ -202,6 +220,8 @@ void c5r_link_tick(uint16_t ms)
                 out.tries++;
                 out.state = O_BACKOFF;
                 out.t = now + 500 + c5r_port_rand() % 1001;
+            } else if (out.h.dst == C5R_CALL_CQ) {   /* broadcast PING: answers already reported */
+                finish(C5R_ST_SENT, C5R_CALL_CQ, 0);
             } else {
                 finish(C5R_ST_FAIL_NOACK, out.h.dst, out.h.dst_ssid);
             }
@@ -222,7 +242,11 @@ static void respond(uint8_t type, const c5r_hdr_t *rx)
     resp.h.type = type;
     resp.h.id = rx->id;
     fill_src(&resp.h, rx->src, rx->src_ssid);
+    resp.sense = rx->dst == C5R_CALL_CQ;
     resp.due = now + ACK_DELAY_MS;
+    if (resp.sense)                     /* every station answers: spread the starts */
+        resp.due += (uint32_t)(c5r_port_rand() % BCAST_STEPS) * SLOT_MS;
+    resp.limit = now + BCAST_ANSWER_MS;
     resp.pending = 1;
 }
 
@@ -274,12 +298,17 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
             finish(C5R_ST_ACK, h.src, h.src_ssid);
         return;
     case C5R_PONG:
-        if (directed && out.h.type == C5R_PING && out.state == O_WAIT && from_peer(&h))
+        if (!directed || out.h.type != C5R_PING || out.state != O_WAIT)
+            return;
+        if (out.h.dst == C5R_CALL_CQ) {     /* broadcast: report each answer, keep listening */
+            if (h.id == out.h.id)
+                c5r_port_on_status(C5R_ST_PONG, h.id, h.src, h.src_ssid);
+        } else if (from_peer(&h)) {
             finish(C5R_ST_PONG, h.src, h.src_ssid);
+        }
         return;
-    case C5R_PING:
-        if (directed)
-            respond(C5R_PONG, &h);
+    case C5R_PING:                      /* directed, or CQ: everyone answers */
+        respond(C5R_PONG, &h);
         return;
     case C5R_TEXT:
         break;

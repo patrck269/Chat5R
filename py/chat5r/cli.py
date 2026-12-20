@@ -86,7 +86,7 @@ def cmd_chat(a):
     peer = "CQ"
     print(f"Chat5R as {lk.me}. Type text to send to the current peer ({peer}).")
     print("  /to CALL-ssid [text]   change peer, optionally send (CQ = broadcast)")
-    print("  /ping CALL-ssid   /quit")
+    print("  /ping CALL-ssid   /ping CQ (every station answers)   /quit")
     try:
         for line in sys.stdin:
             line = line.rstrip("\r\n")

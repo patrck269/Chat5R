@@ -27,7 +27,8 @@ python -m chat5r chat --link serial:COM7 --call N0CALL-1
 python -m chat5r web --link soundcard --audio "USB Audio Device" --ptt COM9 --call N0CALL-0
 ```
 
-Then open http://127.0.0.1:7388.
+Then open http://127.0.0.1:7388. Ping on the CQ conversation (or `/ping CQ`, `!PING CQ` on a
+radio's serial port) asks every station on the channel to answer; answers arrive over about 8 s.
 
 ## On the radio (K5 V1, K1)
 

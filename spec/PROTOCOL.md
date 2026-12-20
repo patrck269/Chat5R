@@ -148,6 +148,14 @@ Maximum frame after sync: 28 + 204 = 232 bytes.
   retries, then reports failure. TEXT to `CQ` is sent once, without "ack requested", and is
   not acknowledged.
 - PING is answered by PONG (same id) with the same timing; no retries.
+- Broadcast PING (destination `CQ`, SSID 0): every station that hears it answers with a
+  PONG addressed to the sender. Because all of them answer, each picks a random `k` in
+  0–111 and starts at 250 ms + k × 50 ms after the PING ends, so starts are staggered and a
+  later station hears the earlier one's carrier. Before transmitting it checks the channel;
+  if busy, it waits 100 ms plus a random 0–7 × 50 ms and checks again. An answer that cannot
+  start within 7 s of the PING is dropped. The sender listens for 8 s after its PING ends,
+  reports every PONG with the PING's id, then reports the PING as sent. Stations answer at
+  most once per PING (no retries).
 - Duplicate filter: the last 8 (callsign, SSID, id) received, each kept 60 s. A duplicate
   TEXT is acknowledged again but not shown again.
 - Channel access: wait until the channel has been clear for 100 ms, then a random 0–7 slots
@@ -169,6 +177,7 @@ Bytes outside a line are ignored. Callsign form `CALL-ssid`.
 | `!SEND <CALL-ssid> <text>` | `!QUEUED <id>` | `!ACK <id>` or `!FAIL <id> NOACK\|BUSY` |
 | `!CQ <text>` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!PING <CALL-ssid>` | `!QUEUED <id>` | `!PONG <id> <CALL-ssid>` or `!FAIL <id> NOACK\|BUSY` |
+| `!PING CQ` | `!QUEUED <id>` | one `!PONG <id> <CALL-ssid>` per station that answers, then `!SENT <id>` (or `!FAIL <id> BUSY`) |
 
 Unsolicited: `!MSG <FROM-ssid> <TO-ssid or CQ> <id> <text>`.
 Errors: `!ERR BADCMD|BADCALL|TOOLONG|QFULL` (one outgoing message at a time).

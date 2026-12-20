@@ -140,7 +140,7 @@ static void dispatch(char *line)
         }
         reply_queued(c5r_link_send(C5R_CALL_CQ, 0, args));
     } else if (cmd_is(line, "PING")) {
-        if (c5r_addr_parse(args, &call, &ssid, &used) || args[used] || call == C5R_CALL_CQ) {
+        if (c5r_addr_parse(args, &call, &ssid, &used) || args[used]) {  /* CQ: everyone answers */
             reply_err("BADCALL");
             return;
         }
