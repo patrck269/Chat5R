@@ -10,4 +10,4 @@ esp32/.pio/
 recordings/
 build/
 local.env
-K5TOOL.log
+K5TOOL.log*

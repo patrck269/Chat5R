@@ -279,6 +279,17 @@ static void test_clock(void)
         const int32_t err = (int32_t)(later - (200000u + 60060u + 600600u));
         CHECK(err >= -2 && err <= 2, "rate: error after 10 min %d ms", err);
     }
+    /* a sender 175 ms behind (restarted) 5 min later: answered, rate unchanged (learning
+     * from it would change the next 10 min by about 350 ms; re-anchoring rounds by 1 ms) */
+    {
+        const uint32_t before = c5r_clock_at(local_ms + 60000 + 900000) - c5r_clock_at(local_ms + 60000 + 300000);
+        int32_t diff;
+        c5r_rx_ref_ms = local_ms + 60000 + 300000;
+        n = time_frame(peer, 1, c5r_clock_at(c5r_rx_ref_ms) - 175, f);
+        c5r_link_on_frame(f, n);
+        diff = (int32_t)(c5r_clock_at(local_ms + 60000 + 900000) - c5r_clock_at(local_ms + 60000 + 300000) - before);
+        CHECK(diff >= -1 && diff <= 1, "rate: changed by a sender behind, %d ms", diff);
+    }
 
     /* power-on: one TIME after 30 s if none heard, never again */
     c5r_link_init(me, 5);

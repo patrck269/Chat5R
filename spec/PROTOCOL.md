@@ -210,9 +210,13 @@ day and starts from no particular epoch; it gives every station the same time ba
 
   Before applying `d`, the station re-anchors: offset becomes its current shared time at the
   reference instant minus the local time there, and anchor becomes that local time. If it
-  was already synchronized, the previous anchor is at least 20 s back, and |d| < 2 s, `d` is
+  was already synchronized, the previous anchor is at least 20 s back, and 0 < d < 2 s, `d` is
   error that built up from a rate difference since then, so the station also sets
-  rate = rate + d / (anchor − previous anchor), limited to ±5000 ppm. The reference
+  rate = rate + d / (anchor − previous anchor), limited to +5000 ppm. A sender that is behind
+  (d < 0) never changes the rate: it may have restarted with a clock that jumped, and the
+  station answers it anyway, so the sender follows. A station whose rate overshoots becomes
+  the fastest clock and the others follow it, so the network's shared time may run slightly
+  fast; it still agrees, which is what it is for. The reference
   implementations keep the rate in units of 2⁻²⁰ (about 1 ppm) and compute the correction
   as (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 29 hours.
 

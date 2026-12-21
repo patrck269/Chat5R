@@ -116,6 +116,30 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   K1 −1.0 ms (sd 2.2 / 1.8). Constants: K1/K5 `C5R_RX_REF_MS 13`, `C5R_TX_LAT_MS 9`.
 - Acceptance, K1 and PC (`clock_test.py agree`, sync rounds 120 s apart): K1 − PC over 19/20
   PC frames mean −5.7 ms, max 12 ms. After 10 min without TIME frames: −151 ms.
+- Drift after sync, K1 − PC, one PC frame a minute for 10–11 min (two runs; in minutes:
+  ms): 0, −1, −3, +2, −3, −13, −30, −74, −48, −45, −43 and −3, −7, −17, −23, −32, −30,
+  −27, −29, −28, −32, −30, −39. The rate correction removes the mean rate; what remains
+  is the RC oscillator wandering by a few hundred ppm over minutes (temperature), not a
+  steady rate. The PC's own stamps against the RTL-SDR's sample clock drifted 18 ms in
+  11 min (27 ppm, the two crystals); `!CLOCK` over the K1's USB is too jittery (round trips
+  11–92 ms) to resolve this.
+- The K5's processor clock (DP32G030 RC) runs about 470 ppm slow, and its rate also wanders:
+  3-min segments measured over the UART gave −790 to −1023 ppm in a row (with the same
+  learned rate), whether or not the K5 was receiving.
+- A K5 receiving after a silence of 60 s or more misses the first frame more often (1 to 4
+  of 6 in different runs; the K1 heard all of them). The second frame, a few seconds later,
+  was always heard, and a 1000 ms carrier lead-in did not help. Cause not found; the K5
+  release build has no register access to look further. `clock_test.py` therefore sends
+  TIME rounds 40 s apart and repeats a round a radio missed.
+- A restarted station used to teach the others a wrong rate: the PC's clock follows the
+  PC's uptime, so a restarted PC program comes back a little behind the network (−175 ms in
+  one run), and every radio took that jump for its own drift (about −490 ppm). Since then
+  only a sender ahead changes the rate (spec 4.1); the K5 keeps the old rule (one flash), so
+  `clock_test.py` lets the PC join the network time from a radio's TIME first.
+- Acceptance, K1, K5 and PC (`clock_test.py agree --radios K1,K5`, PC joins first, three
+  TIME rounds 40 s apart, 20 PC frames): K1 − PC 19/20 frames, mean −7.2 ms, max 15 ms;
+  K5 − PC 20/20, mean −5.3 ms, max 29 ms (one frame; the other 19 within 8 ms); K5 − K1
+  mean −1.8 ms, max 24 ms.
 
 ## Repeater mode (spec 4.2)
 
@@ -128,7 +152,38 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   146.580 MHz leak into the 146.430 MHz input (no-carrier noise 0.22 → 0.045 when keyed, read
   as a carrier: the repeater kept itself keyed); `-F 9` holds it at 0.37 either way. Its
   pipeline delay is 167 ms on top of `--delay` (K1 echo: 1170, 1165, 1168 ms at
-  `--delay 1000`). Relayed K5 frames: K1 8/8.
+  `--delay 1000`). Relayed K5 frames: K1 8/8. Frames the repeater sends itself
+  (`--inject-every`) are played out sample by sample from one anchor, like the relay:
+  indexing them by each audio callback's DAC time broke their FFSK phase (0 decoded).
+- K1 ↔ K5 through the software repeater (`tools/rpt_test.py msgs`, `--delay 0`, hang 3 s,
+  courtesy beep, 13.4 s CW IDs after transmissions 0, 7, 13, 22, 30 and at random, 15 %):
+  K1 → K5 20/20 acknowledged (3.7–5.1 s, 14.5–16.5 s when an ID came first); K5 → K1 16/20
+  and, in a second run, 15/20. Broadcast ping: K5's answered by the K1, K1's not answered.
+  The K1 decoded every K5 frame the repeater relayed; the K5 decoded the K1's ACKs but was
+  already retrying when they arrived. Through this repeater an ACK reaches the sender
+  3.2–3.5 s after its frame ends (the answering radio waits out the beep and its 1 s hold,
+  then sends with a 700 ms lead-in), so the sender depends on extending its 2.5 s wait
+  while the channel is busy. The K1 does; the K5 (BK4819) does not reliably: with its own
+  message unanswered and courtesy beeps every 600 ms on its receive frequency, the K1 held
+  its wait for the whole 24 s; the K5 retried after 10 s and then every 5 s. The same beeps
+  and tones (down to 0.03 amplitude) do count as busy on both radios in simplex, where busy
+  is the squelch, so the audio test (`REG_0C` bit 1 and `REG_6F` < 40, measured on the
+  K1's BK4829) is what fails on the K5. Fixing it needs the K5's register values, which
+  the release build cannot show.
+- Shared clock through the repeater (`rpt_test.py clock`; three TIME rounds from the K1,
+  40 s apart; then the repeater's own frames, stamped by both radios): D ≈ 1075 ms
+  (echo-measured, `--delay 900`): K5 − K1 mean −0.3 ms, max 7 ms over 9 frames. D ≈ 475 ms
+  (`--delay 300`, 467 set, echo refined it to 471/479): mean +10.3 ms, max 13 ms. D = 167 ms
+  (`--delay 0`, set by hand; echo cannot measure it): one run of three passed (mean +1.5 ms,
+  max 5 ms); two ramped from −22 to −75 ms (about 590 ppm), consistent with the K5 still
+  learning its rate from TIMEs that are behind it (old rule) while the K1 learns towards it.
+- Bench artifact: the K1 transmitting a few centimetres from the K5 garbles the K5's UART
+  output on its programming cable (the first ~20 bytes of a `!MSG` line, which the host
+  then drops for lack of a leading `!`), and once left the CH340 refusing to open until it
+  was restarted. Lines the K5 prints while the K1 is keyed (`!MSG`, `!ACK` of a K1 frame,
+  at the K1's frame tail) are lost; on air the exchange is complete (K1 ↔ K5 simplex: every
+  K5 → K1 message TEXT ×1 ACK ×1). K1 ↔ PC and K5 ↔ PC simplex: 10/10 first try each, the
+  44-character message and its ACK in 2.72–2.94 s.
 
 ## Sync tolerance
 

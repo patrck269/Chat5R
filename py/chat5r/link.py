@@ -292,9 +292,10 @@ class Link:
         # up since the previous TIME (spec 4.1)
         self.clock_ofs = (self.clock(ref) - ref) & 0xFFFFFFFF
         self.anchor = ref & 0xFFFFFFFF
-        if self.clock_synced and since >= RATE_MIN_MS and -2000 < d < 2000:
-            step = (abs(d) << 14) // (since >> 6)  # d / since in units of 2^-20, as the C core
-            self.rate = max(-RATE_MAX, min(RATE_MAX, self.rate + (step if d >= 0 else -step)))
+        # only a sender ahead teaches the rate: one behind may have restarted
+        if self.clock_synced and since >= RATE_MIN_MS and 0 < d < 2000:
+            step = (d << 14) // (since >> 6)  # d / since in units of 2^-20, as the C core
+            self.rate = min(RATE_MAX, self.rate + step)
         if d > TIME_TOL_MS:  # sender is ahead: adopt
             self.clock_ofs = (self.clock_ofs + d) & 0xFFFFFFFF
         elif d < -TIME_TOL_MS:  # sender is behind: answer with ours, like a broadcast PING answer

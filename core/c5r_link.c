@@ -506,14 +506,12 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
              * built up since the previous TIME (spec 4.1) */
             c5r_clock_ofs = c5r_clock_at(ref) - ref;
             anchor = ref;
-            if (c5r_clock_synced && since >= RATE_MIN_MS && d > -2000 && d < 2000) {
+            /* only a sender ahead teaches the rate: one behind may have restarted (spec 4.1) */
+            if (c5r_clock_synced && since >= RATE_MIN_MS && d > 0 && d < 2000) {
                 /* d / since in units of 2^-20; unsigned division only (Cortex-M0 size) */
-                const int32_t step = (int32_t)(((uint32_t)(d < 0 ? -d : d) << 14) / (since >> 6));
-                rate += d < 0 ? -step : step;
+                rate += (int32_t)(((uint32_t)d << 14) / (since >> 6));
                 if (rate > RATE_MAX)
                     rate = RATE_MAX;
-                if (rate < -RATE_MAX)
-                    rate = -RATE_MAX;
             }
             if (d > TIME_TOL_MS) {
                 c5r_clock_ofs += (uint32_t)d;           /* sender is ahead: adopt */

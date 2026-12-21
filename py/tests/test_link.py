@@ -283,6 +283,26 @@ def test_clock_learns_rate():
     assert b["link"].rate > 0 and a["link"].rate == 0
 
 
+def test_clock_rate_ignores_sender_behind():
+    """A restarted station whose clock is a little behind the network must not teach the
+    others a rate: they answer it, it adopts, and their own rate stays as it was."""
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1)
+    b = n.add("N0CALL", 1, 2, ofs=-3000, ppm=-1000)
+    a["link"].time()
+    n.run(60000)
+    a["link"].time()
+    n.run(60000)
+    learned = b["link"].rate
+    c = n.add("N0CALL", 3, 3)  # restarted: its clock is about 175 ms behind the network
+    c["link"].clock_ofs = (_shared(a) - int(c["link"].ms()) - 175) & 0xFFFFFFFF
+    c["link"].time()
+    n.run(15000)
+    # each other's answers (within a few ms) may still nudge them up, never down
+    assert learned <= b["link"].rate < learned + 100 and 0 <= a["link"].rate < 100
+    assert abs((_shared(a) - _shared(c) + (1 << 31)) % (1 << 32) - (1 << 31)) <= 5  # c followed
+
+
 def test_clock_time_once_after_start():
     n = AirNet()
     a = n.add("N0CALL", 0, 1)

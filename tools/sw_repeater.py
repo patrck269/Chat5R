@@ -14,6 +14,9 @@ TX = input) then run in repeater mode.
 - Tail: after the input carrier drops, the transmitter hangs `--hang` ms (silent), optionally
   with a courtesy beep; an ID (CW "DE <callsign>/R", or --id-wav) follows at random
   (--id-prob), after chosen transmissions (--id-after 1,4), and at least every 10 minutes.
+- --inject-every S: when the channel is idle, the repeater sends a Chat5R CQ frame of its own
+  (source <callsign>-15) every S seconds. Every receiver hears it at the same instant, so the
+  receivers' !SYNCT stamps of it show directly how well their shared clocks agree.
 Events go to build/repeater-log.jsonl. Ctrl+C stops; the repeater identifies before exit.
 """
 import argparse
@@ -29,6 +32,7 @@ import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py"))
+from chat5r import frame as F  # noqa: E402
 from chat5r import modem as M  # noqa: E402
 from chat5r.config import callsign  # noqa: E402
 from chat5r.links import find_audio_device, open_ptt  # noqa: E402
@@ -77,7 +81,7 @@ class Repeater:
         self.pend = np.zeros(0, np.float32)
         self.active = False
         self.tx_count = 0
-        self.extra = []                                   # (start_ms, audio) beeps and IDs, output time
+        self.extra = []                                   # [start_ms, audio, next index] beeps, IDs, frames
         self.key_until = 0.0                              # output ms the transmitter stays keyed
         self.last_id = time.perf_counter() * 1000
         self.lock = threading.Lock()
@@ -97,6 +101,22 @@ class Repeater:
                                    dtype="float32", blocksize=480, callback=self._out_cb)
         self.out.start()
         threading.Thread(target=self._ptt_loop, daemon=True).start()
+        if a.inject_every:
+            threading.Thread(target=self._inject_loop, daemon=True).start()
+
+    def _inject_loop(self):
+        k = 0
+        while True:
+            time.sleep(self.a.inject_every)
+            now = time.perf_counter() * 1000
+            with self.lock:
+                idle = not self.active and not self.extra and now > self.key_until - self.a.hang + 500
+                if idle:
+                    hdr, payload = F.make_text(callsign(), 15, "CQ", 0, k & 0xFF, f"rpt {k}", (1,))
+                    self._add(now + 400, M.modulate(F.pad_tx(F.build(hdr, payload)), 300, level=0.5))
+            if idle:
+                self._event(ev="inject", id=k & 0xFF)
+                k += 1
 
     @staticmethod
     def _wav(path):
@@ -158,7 +178,7 @@ class Repeater:
                 self._event(ev="id", after=k, out_ms=round(t_out + 100, 1), s=round(len(self.id_audio) / FS, 1))
 
     def _add(self, start_ms, audio):
-        self.extra.append((start_ms, audio))
+        self.extra.append([start_ms, audio, None])
         self.key_until = max(self.key_until, start_ms + len(audio) * 1000.0 / FS + self.a.hang)
 
     def _out_cb(self, outdata, frames, t, status):
@@ -184,12 +204,20 @@ class Repeater:
                 idx = n[ok]
                 car = self.car[(idx // BLK) % len(self.car)]
                 y[ok] = np.where(car, self.ring[idx % len(self.ring)] * self.a.gain, 0)
-            for s, audio in list(self.extra):
-                k0 = np.round((ts - s) * FS / 1000.0).astype(np.int64)
-                m = (k0 >= 0) & (k0 < len(audio))
-                y[m] += audio[k0[m]]
-                if (ts[-1] - s) * FS / 1000.0 > len(audio):
-                    self.extra.remove((s, audio))
+            # anchored to the DAC time once, then sample by sample (as the relay): following
+            # the jittering callback times would break an injected frame's FFSK phase
+            for item in list(self.extra):
+                s, audio, pos = item
+                if pos is None:
+                    pos = int(round((ts[0] - s) * FS / 1000.0))
+                    if pos + frames <= 0:
+                        continue
+                k = pos + np.arange(frames)
+                m = (k >= 0) & (k < len(audio))
+                y[m] += audio[k[m]]
+                item[2] = pos + frames
+                if pos + frames >= len(audio):
+                    self.extra.remove(item)
         outdata[:, 0] = np.clip(y, -0.9, 0.9)
         if self.rec is not None and self.ptt.rts:
             self.rec.append(outdata[:, 0].copy())
@@ -239,14 +267,30 @@ def main():
     ap.add_argument("--gain", type=float, default=6.0, help="relay audio gain (FFSK ~0.08 -> 0.5)")
     ap.add_argument("--carrier-level", type=float, default=0.1,
                     help="HF RMS below this = carrier (no carrier: ~0.35 with -F 9)")
+    ap.add_argument("--inject-every", type=float, default=0, help="s between own frames (0 = none)")
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--seconds", type=float, default=0, help="run this long (0 = until Ctrl+C)")
+    ap.add_argument("--stop-on-eof", action="store_true",
+                    help="stop (and identify) when stdin closes: for test scripts")
     a = ap.parse_args()
     a.id_after = {int(v) for v in a.id_after.split(",") if v}
     r = Repeater(a)
+    for _ in range(50):  # rtl_fm exits at once when the dongle is missing or in use
+        if r.n or r.sdr.proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    if not r.n:
+        r.sdr.close()
+        sys.exit("no audio from rtl_fm: RTL-SDR missing or held by another rtl_fm")
+    r._event(ev="input_ok")
+    eof = threading.Event()
+    if a.stop_on_eof:
+        threading.Thread(target=lambda: (sys.stdin.read(), eof.set()), daemon=True).start()
     try:
         end = time.monotonic() + a.seconds if a.seconds else None
-        while end is None or time.monotonic() < end:
+        while (end is None or time.monotonic() < end) and not eof.is_set():
+            if r.sdr.proc.poll() is not None:
+                sys.exit("rtl_fm stopped")  # finally still identifies
             time.sleep(0.2)
     except KeyboardInterrupt:
         pass

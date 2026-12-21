@@ -46,6 +46,7 @@ class Station:
         self.addr = self.link.me
 
     def _on(self, e):
+        e.setdefault("t", round(time.perf_counter() * 1000, 1))  # arrival, perf_counter ms
         with self.cv:
             self.events.append(e)
             self.cv.notify_all()
@@ -97,14 +98,29 @@ def send(st, text, others, timeout=8.0):
     return (claim["ms"] if claim else None), stamps, mid
 
 
-def sync(pc, radios, gap=30):
-    """Two TIME rounds `gap` s apart from the PC; radios ahead answer (spec 4.1). The gap is
-    the baseline over which the slower clocks learn their rate."""
-    for k in range(2):
+def sync(pc, radios, gap=30, need=3):
+    """The PC first joins the network time from a radio's TIME: a freshly started PC is behind
+    the radios, and its TIME would teach them a bogus rate (they count its jump as their own
+    drift). Then TIME rounds from the PC `gap` s apart until every radio has heard `need` of
+    them; each round after the first corrects the radio's rate (spec 4.1)."""
+    m = pc.mark()
+    radios[0].link.clock_sync()
+    time.sleep(10)
+    joined = any(e["type"] == "synct" for e in pc.events[m:])
+    print(f"PC joined the network time from {radios[0].name}: {joined}", flush=True)
+    count = {r.name: 0 for r in radios}
+    for k in range(3 * need):  # a radio misses about 1 round in 5 after a silence
+        marks = {r.name: r.mark() for r in radios}
         pc.link.clock_sync()
         time.sleep(10)  # answers start within 7 s
-        if k == 0:
-            time.sleep(max(0, gap - 10))
+        heard = [r.name for r in radios
+                 if any(e["type"] == "synct" and e["from"] == pc.addr for e in r.events[marks[r.name]:])]
+        print(f"TIME round {k + 1}: heard by {heard or 'nobody'}", flush=True)
+        for n in heard:
+            count[n] += 1
+        if min(count.values()) >= need:
+            break
+        time.sleep(max(0, gap - 10))
 
 
 def ident(stations):
@@ -204,7 +220,10 @@ def cmd_agree(a):
     try:
         sync(pc, radios, a.sync_gap)
         for r in radios:
-            print(f"{r.name} clock {r.link.clock()}, PC {pc.link.clock()}")
+            try:
+                print(f"{r.name} clock {r.link.clock()}, PC {pc.link.clock()}")
+            except TimeoutError:  # status only; the radio may be busy transmitting
+                print(f"{r.name} clock: no reply")
         rows.append({"phase": "after sync", **batch("agree", a.frames)})
         if a.drift_min:
             print(f"waiting {a.drift_min} min without TIME frames", flush=True)
@@ -229,7 +248,8 @@ def main():
     g.add_argument("--frames", type=int, default=20)
     g.add_argument("--radios", default="K1")
     g.add_argument("--drift-min", type=float, default=0)
-    g.add_argument("--sync-gap", type=float, default=120, help="s between the two TIME rounds")
+    g.add_argument("--sync-gap", type=float, default=40,
+                   help="s between TIME rounds (the K5 misses more frames after >= 60 s of silence)")
     a = ap.parse_args()
     {"cal": cmd_cal, "agree": cmd_agree}[a.cmd](a)
 

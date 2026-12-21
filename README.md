@@ -92,7 +92,9 @@ Through a repeater the shared clock needs the repeater's delay D: `!RPT DELAY <m
 frame come back, and it then measures D itself (`!RPT` shows it).
 
 `tools/sw_repeater.py` turns the RTL-SDR plus the Digirig and KT-8900D into a test repeater
-with configurable delay, hang time, courtesy beep and ID.
+with configurable delay, hang time, courtesy beep and ID. `tools/rpt_test.py` runs the K1 and
+K5 through it: messages both ways with IDs in between, and shared-clock agreement measured on
+frames the repeater sends itself.
 
 ## ESP32-C3 modem
 
