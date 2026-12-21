@@ -2,6 +2,7 @@
 
 No de-emphasis: Chat5R transmitters send FFSK without pre-emphasis.
 """
+import atexit
 import os
 import pathlib
 import shutil
@@ -33,6 +34,7 @@ class SdrSource:
             cmd += ["-g", str(gain)]
         cmd.append("-")
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        atexit.register(self.close)  # rtl_fm would otherwise outlive a crashed caller and hold the dongle
         self.on_audio = on_audio
         self.running = True
         threading.Thread(target=self._pump, daemon=True).start()
@@ -48,6 +50,8 @@ class SdrSource:
 
     def close(self):
         self.running = False
+        if self.proc.poll() is not None:
+            return
         self.proc.terminate()
         try:
             self.proc.wait(timeout=3)

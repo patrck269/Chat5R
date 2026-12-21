@@ -44,6 +44,7 @@ class Radio:
         self.ser.dtr = True  # the K1 USB port only sends while DTR is set
         self.ser.open()
         self.lines = queue.Queue()
+        self.held = []  # lines read by cmd() that were not its reply; drain() returns them
         self.running = True
         threading.Thread(target=self._reader, daemon=True).start()
         # every run starts from known settings: simplex FREQ, wide, lowest power, squelch 3
@@ -69,10 +70,12 @@ class Radio:
                 continue
             if r.startswith(expect):
                 return r
+            self.held.append(r)
         raise TimeoutError(f"{self.name}: no reply to {line}")
 
     def drain(self, prefix="!PRX"):
-        out = []
+        out = [r for r in self.held if r.startswith(prefix)]
+        self.held.clear()
         while True:
             try:
                 r = self.lines.get_nowait()
