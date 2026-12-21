@@ -143,9 +143,15 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
 
 ## Repeater mode (spec 4.2)
 
-- Busy on a radio: `REG_6F<6:0>` falls with received audio: silent carrier 56–76, tones and
-  voice 8–20, no carrier 16–22 (squelch closed, `REG_0C` bit 1 clear). `REG_64` stayed at
-  384 throughout. Audio = squelch open and `REG_6F` < 40. A 12 wpm CW ID reads clear between
+- Busy on a radio: `REG_6F<6:0>` follows received audio, in opposite directions on the two
+  chips. K1 (BK4829): falls with audio: silent carrier 56–76, tones and voice 8–20, no carrier
+  16–22 (squelch closed, `REG_0C` bit 1 clear); `REG_64` stayed at 384. K5 (BK4819, measured
+  with a diagnostic build printing the registers every 100 ms, `ENABLE_C5R_AFMON=1`): rises
+  with audio: silent carrier 41–53, 1 kHz tones from 0.03 to 0.3 amplitude, courtesy beeps
+  and CW 80–88, no carrier 91 behind a closed squelch; `REG_64` stayed at 3–4. Audio =
+  squelch open and `REG_6F` < 40 (K1) or ≥ 64 (K5), `C5R_AF_ACTIVE` in each platform header.
+  With that, the K5 counted tones, beeps and CW as busy (84–100 % of samples) and a silent
+  carrier never; the KT's squelch tail after unkeying adds about 1 s. A 12 wpm CW ID reads clear between
   letters and words (up to 700 ms), so activity is held 1 s; with 50 ms the K1 transmitted
   into a repeater ID, with 1 s it waited and sent 0.8 s after the ID, in the silent hang.
 - Software repeater (`tools/sw_repeater.py`): `rtl_fm`'s default downsampling let the KT on
@@ -168,8 +174,10 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   its wait for the whole 24 s; the K5 retried after 10 s and then every 5 s. The same beeps
   and tones (down to 0.03 amplitude) do count as busy on both radios in simplex, where busy
   is the squelch, so the audio test (`REG_0C` bit 1 and `REG_6F` < 40, measured on the
-  K1's BK4829) is what fails on the K5. Fixing it needs the K5's register values, which
-  the release build cannot show.
+  K1's BK4829) is what failed on the K5: the BK4819 moves `REG_6F` the other way (above).
+  With the per-chip test: K1 → K5 20/20 and K5 → K1 20/20 acknowledged (5.1–5.7 s; 15.7–21.5 s
+  when an ID came first, 11 and 5 messages), and each radio's broadcast ping answered by
+  the other.
 - Shared clock through the repeater (`rpt_test.py clock`; three TIME rounds from the K1,
   40 s apart; then the repeater's own frames, stamped by both radios): D ≈ 1075 ms
   (echo-measured, `--delay 900`): K5 − K1 mean −0.3 ms, max 7 ms over 9 frames. D ≈ 475 ms
@@ -177,6 +185,8 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   (`--delay 0`, set by hand; echo cannot measure it): one run of three passed (mean +1.5 ms,
   max 5 ms); two ramped from −22 to −75 ms (about 590 ppm), consistent with the K5 still
   learning its rate from TIMEs that are behind it (old rule) while the K1 learns towards it.
+  With the new rule on the K5, three more runs: mean −15.0 ms, max 30 ms (the first, just
+  after the K5 was reflashed); mean +8.3 ms, max 14 ms; mean −1.5 ms, max 4 ms.
 - Bench artifact: the K1 transmitting a few centimetres from the K5 garbles the K5's UART
   output on its programming cable (the first ~20 bytes of a `!MSG` line, which the host
   then drops for lack of a leading `!`), and once left the CH340 refusing to open until it

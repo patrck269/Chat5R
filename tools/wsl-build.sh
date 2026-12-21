@@ -3,6 +3,10 @@
 # Usage (from Windows): wsl -d Ubuntu-22.04 --exec bash -lc '"/path/to/Chat5R/tools/wsl-build.sh" k5|k1|core|all'
 # Extra flags: K5_EXTRA="ENABLE_C5R_PROBE=1 TARGET=f4hwn.chat5r.probe"
 #              K1_EXTRA="-DENABLE_C5R_PROBE=ON -DTARGET=f4hwn.chat5r.probe"
+#              K5 register monitor ("!AF ..." every 100 ms; needs room, e.g. with
+#              ENABLE_WIDE_RX=0 ENABLE_CUSTOM_MENU_LAYOUT=0 ENABLE_KEEP_MEM_NAME=0
+#              ENABLE_FEAT_F4HWN_INV=0 ENABLE_FASTER_CHANNEL_SCAN=0 ENABLE_NO_CODE_SCAN_TIMEOUT=0
+#              C5R_NO_HUFF_ENC=1): K5_EXTRA="ENABLE_C5R_AFMON=1 ... TARGET=f4hwn.chat5r.afmon"
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DST="$HOME/Chat5R"
