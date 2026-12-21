@@ -201,8 +201,27 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   | 8 | just restarted | 6, 6, 8, 6, 8, 7, 7, 8, 11, 12 | +7.9 | 12 |
 
   The fresh runs no longer ramp. The single-frame jumps of 20–25 ms (run 6's 23, run 7's
-  last frame, run 1's −1 between −23 and −30) are a separate stamping outlier on one of
-  the radios, not the rate.
+  last frame, run 1's −1 between −23 and −30) are a separate stamping outlier on the K1
+  (next item), not the rate.
+- Single-frame stamping outliers (`rpt_test.py clock --frames 60/120`; each radio's stamps
+  fitted against the repeater's scheduled DAC start of each frame, `at` in
+  `build/repeater-log.jsonl`, and compared with the 3 frames before and after): all on the
+  K1, none on the K5 in 355 frames. K1: −28.5 ms (run A, frame 43 of 69) and −24.4 ms (run C,
+  frame 112 of 129), each between normal neighbours. The K1 probe build's `!VRN` line for
+  frame 112 showed an empty vernier interval: lower bound −6.7 ms, upper −56.7 ms, one FIFO
+  period (160/3 ms) apart, so one almost-full event had been timed against the wrong
+  period (most likely re-fired while the FIFO still held a full block; no poll gap over
+  11 ms, no clock read went backwards) and the middle landed about 27 ms early. Fix
+  (`chat5r_rf.c`, both forks): an event whose interval misses the intersection so far is
+  left out; the sync interrupt's interval comes first and is always right. Run D with the
+  fix: no outlier in 128 frames; no event was rejected, so the fix has not fired on air yet.
+  Other jumps in these runs were clock adoption, not stamping: the test's TIME rounds
+  overlap its first frames, and the K1 adopted the K5's answering TIME (+15 ms).
+- Over 9–17 min without TIME frames, K5 − K1 wandered to +102, −40, −307 and +148 ms. The
+  K1's clock rate against the PC differed from run to run (−1006, −656, −554, −945 ppm; the
+  K5's −879, −761, −857, −814 ppm), so a rate learned in the first 80 s does not hold for long
+  on the K1's RC oscillator; slow common wander of both radios against the PC (up to
+  ±25 ms) is the PC's audio clock.
 - Bench artifact: the K1 transmitting a few centimetres from the K5 garbles the K5's UART
   output on its programming cable (the first ~20 bytes of a `!MSG` line, which the host
   then drops for lack of a leading `!`), and once left the CH340 refusing to open until it

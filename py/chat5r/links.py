@@ -324,7 +324,7 @@ class SerialLink:
             self.on_event({"type": "synct", "ms": int(p[1]), "from": p[2], "id": int(p[3])})
         elif kind == "!TXREF" and len(p) >= 2:  # test builds: our transmission's end of sync
             self.on_event({"type": "txref", "ms": int(p[1])})
-        elif kind.startswith("!P") and kind in ("!PRX", "!PTXOK"):
+        elif kind in ("!PRX", "!PTXOK", "!VRN"):  # test builds: raw frames, vernier details
             self.on_event({"type": "log", "text": line})
         else:
             self.replies.put(line)

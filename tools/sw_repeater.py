@@ -109,13 +109,14 @@ class Repeater:
         while True:
             time.sleep(self.a.inject_every)
             now = time.perf_counter() * 1000
+            at = now + 400                  # DAC time of the frame's first sample
             with self.lock:
                 idle = not self.active and not self.extra and now > self.key_until - self.a.hang + 500
                 if idle:
                     hdr, payload = F.make_text(callsign(), 15, "CQ", 0, k & 0xFF, f"rpt {k}", (1,))
-                    self._add(now + 400, M.modulate(F.pad_tx(F.build(hdr, payload)), 300, level=0.5))
+                    self._add(at, M.modulate(F.pad_tx(F.build(hdr, payload)), 300, level=0.5))
             if idle:
-                self._event(ev="inject", id=k & 0xFF)
+                self._event(ev="inject", id=k & 0xFF, at=round(at, 1))
                 k += 1
 
     @staticmethod
