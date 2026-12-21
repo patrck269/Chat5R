@@ -66,6 +66,12 @@ last status. A message arriving while the radio is idle on the main screen opens
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
+Updating without the PTT-at-power-on combination, radio on normally with its cable in:
+`python tools/k1flash.py update` (K1) and `python tools/k5flash.py update` (K5 V1). The K5
+needs the PTT combination once, for a build that has the bootloader reset; after that the
+tool holds PTT through the cable (on the K-plug the radio's serial input doubles as external
+PTT) while the radio restarts into its bootloader.
+
 ## Shared clock
 
 Stations keep a shared millisecond clock in step (spec section 4.1); it is not the time of day.
