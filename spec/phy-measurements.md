@@ -186,7 +186,23 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   max 5 ms); two ramped from −22 to −75 ms (about 590 ppm), consistent with the K5 still
   learning its rate from TIMEs that are behind it (old rule) while the K1 learns towards it.
   With the new rule on the K5, three more runs: mean −15.0 ms, max 30 ms (the first, just
-  after the K5 was reflashed); mean +8.3 ms, max 14 ms; mean −1.5 ms, max 4 ms.
+  after the K5 was reflashed); mean +8.3 ms, max 14 ms; mean −1.5 ms, max 4 ms. After a plain
+  restart of the K5 (learned rate cleared) the same: mean −17.7 ms, max 24 ms, then −0.9 ms,
+  max 4 ms. The fresh runs were ramps (−4 → −23 and −9 → −24 ms over about 80 s, 190–230
+  ppm): three TIMEs 25–40 s apart left the rate that far off, because each correction came
+  from the previous TIME alone and a few ms of stamping jitter over 35 s is up to 170 ppm,
+  and after an overshoot every sender looked behind, which never taught the rate.
+- Rate measured from the first sync (spec 4.1), both radios reflashed, at D = 167 ms:
+
+  | Run | K5 state | K5 − K1 per frame (ms) | Mean | Max |
+  |---|---|---|---|---|
+  | 6 | just reflashed | 9, 8, 8, 8, 4, 23, −4, −8 | +6.0 | 23 |
+  | 7 | next run | −6, −5, −3, −8, −8, −10, −13, −13, −13, 11 | −6.8 | 13 |
+  | 8 | just restarted | 6, 6, 8, 6, 8, 7, 7, 8, 11, 12 | +7.9 | 12 |
+
+  The fresh runs no longer ramp. The single-frame jumps of 20–25 ms (run 6's 23, run 7's
+  last frame, run 1's −1 between −23 and −30) are a separate stamping outlier on one of
+  the radios, not the rate.
 - Bench artifact: the K1 transmitting a few centimetres from the K5 garbles the K5's UART
   output on its programming cable (the first ~20 bytes of a `!MSG` line, which the host
   then drops for lack of a leading `!`), and once left the CH340 refusing to open until it

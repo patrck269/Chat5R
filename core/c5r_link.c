@@ -18,7 +18,8 @@
 #define BCAST_WAIT_MS 8000
 #define TIME_TOL_MS 5               /* spec 4.1: adopt or answer beyond +-5 ms */
 #define TIME_BOOT_MS 30000UL        /* send one TIME if none heard this long after power-on */
-#define RATE_MIN_MS 20000           /* learn the clock rate from TIMEs at least this far apart */
+#define RATE_MIN_MS 20000           /* learn the clock rate over at least this span */
+#define RATE_SPAN_MAX (1UL << 25)   /* 9.3 h: measure from a new base beyond (32-bit math) */
 #define RATE_MAX 5243               /* +-5000 ppm, in units of 2^-20 */
 #define RATE_Q_MAX 409600           /* 256 ms steps: rate x q stays within 32 bits (29 h) */
 #define RPT_ANSWER_MS 30000UL       /* repeater mode: drop an ACK/PONG busy this long */
@@ -49,6 +50,7 @@ static uint8_t time_done;           /* a TIME was heard or sent: no power-on TIM
 static uint8_t tx_id;               /* id and local reference instant of our last transmission */
 static uint32_t tx_ref;
 static uint32_t anchor;             /* local ms of the last TIME received */
+static uint32_t base_local, base_shared; /* local and shared ms the rate is measured from */
 static int32_t rate;                /* clock rate correction, units of 2^-20 (0.95 ppm) */
 static uint8_t tx_active;
 static uint8_t txbuf[C5R_MAX_FRAME + 6 + 1]; /* frame + fill, + 1: radios load the FIFO in pairs of 16-bit words */
@@ -500,18 +502,27 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
         if (h.len == 4) {
             const uint32_t t = (uint32_t)payload[0] << 24 | (uint32_t)payload[1] << 16 |
                                (uint32_t)payload[2] << 8 | payload[3];
-            const uint32_t ref = c5r_rx_ref_ms, since = ref - anchor;
-            int32_t d = (int32_t)(t - c5r_clock_at(ref));
-            /* re-anchor at this reference instant, then correct the rate by the error that
-             * built up since the previous TIME (spec 4.1) */
+            const uint32_t ref = c5r_rx_ref_ms, since = ref - anchor, span = ref - base_local;
+            const int32_t d = (int32_t)(t - c5r_clock_at(ref));
+            /* measure from a new base at the first sync, after a step no drift explains
+             * (above 3900 ppm since the last TIME, + 20 ms), or past the 32-bit span */
+            const uint8_t rebase = !c5r_clock_synced || span > RATE_SPAN_MAX ||
+                                   (d > 0 && (uint32_t)d > (since >> 8) + 20);
+            /* re-anchor at this reference instant (spec 4.1) */
             c5r_clock_ofs = c5r_clock_at(ref) - ref;
             anchor = ref;
-            /* only a sender ahead teaches the rate: one behind may have restarted (spec 4.1) */
-            if (c5r_clock_synced && since >= RATE_MIN_MS && d > 0 && d < 2000) {
-                /* d / since in units of 2^-20; unsigned division only (Cortex-M0 size) */
-                rate += (int32_t)(((uint32_t)d << 14) / (since >> 6));
+            /* rate = the sender's time against our local clock since the base. A sender
+             * behind by more than our own overshoot could explain (5 ms + 244 ppm since the
+             * last TIME) teaches nothing: it may have restarted (spec 4.1) */
+            if (!rebase && span >= RATE_MIN_MS && d >= -(int32_t)(TIME_TOL_MS + (since >> 12))) {
+                const int32_t err = (int32_t)(t - base_shared) - (int32_t)span;
+                const uint32_t e = (uint32_t)(err < 0 ? -err : err);
+                /* e / span in units of 2^-20; unsigned division only (Cortex-M0 size) */
+                rate = e > (span >> 8) ? RATE_MAX : (int32_t)((e << 14) / (span >> 6));
                 if (rate > RATE_MAX)
                     rate = RATE_MAX;
+                if (err < 0)
+                    rate = -rate;
             }
             if (d > TIME_TOL_MS) {
                 c5r_clock_ofs += (uint32_t)d;           /* sender is ahead: adopt */
@@ -520,6 +531,10 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
                 resp.h.dst = C5R_CALL_CQ;
                 resp.h.dst_ssid = 0;
                 resp.h.len = 4;
+            }
+            if (rebase) {
+                base_local = ref;
+                base_shared = ref + c5r_clock_ofs;      /* shared time at ref, as adopted */
             }
             c5r_clock_synced = 1;
             time_done = 1;

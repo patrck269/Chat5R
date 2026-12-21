@@ -23,7 +23,8 @@ BCAST_ANSWER_MS = 7000
 BCAST_WAIT_MS = 8000
 TIME_TOL_MS = 5         # spec 4.1: adopt or answer beyond +-5 ms
 TIME_BOOT_MS = 30000    # send one TIME if none heard this long after start
-RATE_MIN_MS = 20000     # learn the clock rate from TIMEs at least this far apart
+RATE_MIN_MS = 20000     # learn the clock rate over at least this span
+RATE_SPAN_MAX = 1 << 25  # 9.3 h: measure from a new base beyond (as the C core's 32-bit math)
 RATE_MAX = 5243         # +-5000 ppm, in units of 2^-20 (as the C core)
 RATE_Q_MAX = 409600     # 256 ms steps: the C product stays within 32 bits (29 h)
 RPT_ANSWER_MS = 30000   # repeater mode: drop an ACK/PONG whose channel stays busy this long
@@ -58,6 +59,8 @@ class Link:
         self.clock_ofs = 0          # shared time = local + clock_ofs + rate correction (mod 2^32)
         self.clock_synced = False
         self.anchor = 0             # local ms of the last TIME received
+        self.base_local = 0         # local and shared ms the rate is measured from
+        self.base_shared = 0
         self.rate = 0               # clock rate correction, units of 2^-20
         self.time_done = False      # a TIME was heard or sent: no start-up TIME
         self.tx_hdr = None          # header of the frame being transmitted
@@ -288,19 +291,29 @@ class Link:
         ref = int(round(ref_ms))
         d = (t - self.clock(ref) + (1 << 31)) % (1 << 32) - (1 << 31)
         since = (ref - self.anchor) & 0xFFFFFFFF
-        # re-anchor at this reference instant, then correct the rate by the error that built
-        # up since the previous TIME (spec 4.1)
+        span = (ref - self.base_local) & 0xFFFFFFFF
+        # measure from a new base at the first sync, after a step no drift explains (above
+        # 3900 ppm since the last TIME, + 20 ms), or past the 32-bit span
+        rebase = not self.clock_synced or span > RATE_SPAN_MAX or d > (since >> 8) + 20
+        # re-anchor at this reference instant (spec 4.1)
         self.clock_ofs = (self.clock(ref) - ref) & 0xFFFFFFFF
         self.anchor = ref & 0xFFFFFFFF
-        # only a sender ahead teaches the rate: one behind may have restarted
-        if self.clock_synced and since >= RATE_MIN_MS and 0 < d < 2000:
-            step = (d << 14) // (since >> 6)  # d / since in units of 2^-20, as the C core
-            self.rate = min(RATE_MAX, self.rate + step)
+        # rate = the sender's time against our local clock since the base. A sender behind by
+        # more than our own overshoot could explain (5 ms + 244 ppm since the last TIME)
+        # teaches nothing: it may have restarted
+        if not rebase and span >= RATE_MIN_MS and d >= -(TIME_TOL_MS + (since >> 12)):
+            err = ((t - self.base_shared + (1 << 31)) % (1 << 32) - (1 << 31)) - span
+            e = abs(err)
+            r = RATE_MAX if e > span >> 8 else min(RATE_MAX, (e << 14) // (span >> 6))
+            self.rate = -r if err < 0 else r  # in units of 2^-20, as the C core
         if d > TIME_TOL_MS:  # sender is ahead: adopt
             self.clock_ofs = (self.clock_ofs + d) & 0xFFFFFFFF
         elif d < -TIME_TOL_MS:  # sender is behind: answer with ours, like a broadcast PING answer
             self._respond(F.T_TIME, h)
             self.resp["hdr"] = F.make_time(self.call, self.ssid, h.msg_id, 0)[0]
+        if rebase:
+            self.base_local = ref & 0xFFFFFFFF
+            self.base_shared = (ref + self.clock_ofs) & 0xFFFFFFFF  # shared time at ref, as adopted
         self.clock_synced = True
         self.time_done = True
 

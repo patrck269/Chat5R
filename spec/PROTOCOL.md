@@ -209,16 +209,28 @@ day and starts from no particular epoch; it gives every station the same time ba
   - In every case the station now counts as synchronized.
 
   Before applying `d`, the station re-anchors: offset becomes its current shared time at the
-  reference instant minus the local time there, and anchor becomes that local time. If it
-  was already synchronized, the previous anchor is at least 20 s back, and 0 < d < 2 s, `d` is
-  error that built up from a rate difference since then, so the station also sets
-  rate = rate + d / (anchor − previous anchor), limited to +5000 ppm. A sender that is behind
-  (d < 0) never changes the rate: it may have restarted with a clock that jumped, and the
-  station answers it anyway, so the sender follows. A station whose rate overshoots becomes
-  the fastest clock and the others follow it, so the network's shared time may run slightly
-  fast; it still agrees, which is what it is for. The reference
-  implementations keep the rate in units of 2⁻²⁰ (about 1 ppm) and compute the correction
-  as (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 29 hours.
+  reference instant minus the local time there, and anchor becomes that local time.
+
+  The rate is measured from a **base**: the local time and the shared time (after applying
+  `d`) at the first TIME frame received. With span = local time at this reference instant
+  − base local time, if the span is at least 20 s the station sets
+  rate = ((T − base shared time) − span) / span, limited to ±5000 ppm. Measured over the whole
+  span, the error from a few milliseconds of stamping jitter shrinks as TIME frames keep
+  coming; a correction from the previous TIME alone stayed up to about 170 ppm off
+  (spec/phy-measurements.md). Exceptions:
+  - A sender behind by more than the station's own overshoot could explain
+    (d < −(5 ms + 244 ppm × time since the previous TIME)) leaves the rate alone: it may
+    have restarted with a clock that jumped, and the station answers it anyway, so the
+    sender follows.
+  - A sender ahead by more than any drift explains (d > 20 ms + 3900 ppm × time since the
+    previous TIME), a span over 2²⁵ ms (9.3 hours), or the first TIME frame: the station
+    keeps its rate and makes this reference instant the new base.
+
+  A station whose rate overshoots runs ahead and the others follow it, so the network's
+  shared time may run slightly fast; it still agrees, which is what it is for. The reference
+  implementations keep the rate in units of 2⁻²⁰ (about 1 ppm), compute it as
+  (|error| × 2¹⁴) / (span / 64) in unsigned 32-bit arithmetic, and compute the correction as
+  (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 29 hours.
 
   So every station converges on the fastest clock it hears, with no master, and shared time
   never steps backwards. Cheap radios' processor clocks are off by up to about 0.1 %

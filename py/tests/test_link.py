@@ -298,9 +298,47 @@ def test_clock_rate_ignores_sender_behind():
     c["link"].clock_ofs = (_shared(a) - int(c["link"].ms()) - 175) & 0xFFFFFFFF
     c["link"].time()
     n.run(15000)
-    # each other's answers (within a few ms) may still nudge them up, never down
-    assert learned <= b["link"].rate < learned + 100 and 0 <= a["link"].rate < 100
+    # each other's answers (within a few ms) may still nudge them a little
+    assert abs(b["link"].rate - learned) < 100 and abs(a["link"].rate) < 100
     assert abs((_shared(a) - _shared(c) + (1 << 31)) % (1 << 32) - (1 << 31)) <= 5  # c followed
+
+
+def test_clock_rate_from_first_sync_averages_jitter():
+    """A clock 466 ppm slow hears TIMEs 35 s apart, each stamped up to 3 ms off. Measured from
+    the first sync, the rate error shrinks as the span grows; from the previous TIME it stayed
+    up to ~170 ppm off (the K5's first minutes on air, spec/phy-measurements.md)."""
+    link = L.Link("N0CALL", 2, lambda d: None, lambda: False, lambda h, t: None,
+                  lambda s, i, c, ss: None, rng=random.Random(0))
+    true_rate = 466e-6 * (1 << 20)  # sender time per local ms, minus 1, in units of 2^-20
+
+    def sender(local):
+        return int(round(1_000_000 + local * (1 + 466e-6)))
+
+    def err(local):
+        return (sender(local) - link.clock(local) + (1 << 31)) % (1 << 32) - (1 << 31)
+
+    for k, jitter in enumerate((3, -3, 3, -3, 3)):
+        local = 10_000 + 35_000 * k
+        h = F.make_time("W1AW", 1, k, 0)[0]
+        link._time_rx(sender(local) & 0xFFFFFFFF, h, local + jitter)
+    assert abs(link.rate - true_rate) < 40, link.rate  # about 40 ppm after 140 s
+    # the offset left over is the sender's to adopt (this station answers it); what the rate
+    # guarantees is that it stays put: within 3 ms over the next 80 s
+    last = 10_000 + 35_000 * 4
+    assert abs(err(last + 80_000) - err(last)) <= 3, (err(last), err(last + 80_000))
+
+
+def test_clock_rate_rebases_after_step():
+    """A sender far ahead (another network's clock, not drift) is adopted and measured from;
+    the jump does not become a rate."""
+    link = L.Link("N0CALL", 2, lambda d: None, lambda: False, lambda h, t: None,
+                  lambda s, i, c, ss: None, rng=random.Random(0))
+    h = F.make_time("W1AW", 1, 0, 0)[0]
+    link._time_rx(500_000, h, 10_000)
+    link._time_rx(500_000 + 30_000 + 400, h, 40_000)  # 400 ms after 30 s: a step
+    assert link.rate == 0
+    link._time_rx(530_400 + 30_000, h, 70_000)       # same clock again: no drift
+    assert abs(link.rate) < 5
 
 
 def test_clock_time_once_after_start():

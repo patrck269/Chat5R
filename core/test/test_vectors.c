@@ -290,6 +290,26 @@ static void test_clock(void)
         diff = (int32_t)(c5r_clock_at(local_ms + 60000 + 900000) - c5r_clock_at(local_ms + 60000 + 300000) - before);
         CHECK(diff >= -1 && diff <= 1, "rate: changed by a sender behind, %d ms", diff);
     }
+    /* a clock 466 ppm slow, TIMEs 35 s apart stamped 3 ms early or late: measured from the
+     * first sync the rate settles (from the previous TIME it stayed ~170 ppm off) */
+    c5r_link_init(me, 5);
+    c5r_clock_ofs = 0;
+    {
+        static const int8_t jit[5] = {3, -3, 3, -3, 3};
+        uint32_t k, a, b;
+        int32_t drift;
+        for (k = 0; k < 5; k++) {
+            const uint32_t local = 10000 + 35000 * k;
+            c5r_rx_ref_ms = local + (uint32_t)(int32_t)jit[k];
+            n = time_frame(peer, 1, 1000000 + local + (local * 466 + 500000) / 1000000, f);
+            c5r_link_on_frame(f, n);
+        }
+        /* 80 s on, the shared clock has kept pace with the sender's within 3 ms */
+        a = c5r_clock_at(150000);
+        b = c5r_clock_at(230000);
+        drift = (int32_t)((b - a) - (80000 + (230000u * 466 + 500000) / 1000000 - (150000u * 466 + 500000) / 1000000));
+        CHECK(drift >= -3 && drift <= 3, "rate: jittered TIMEs, %d ms off after 80 s", drift);
+    }
 
     /* power-on: one TIME after 30 s if none heard, never again */
     c5r_link_init(me, 5);
