@@ -42,6 +42,25 @@ The K1 (BK4829) lost most syncs at 2.8 kHz (the value inherited from the kamilss
 messenger) and decoded 2.1 kHz reliably. Chat5R transmitters use `REG_40=1150` (1.9 kHz);
 the spec says 2.0 kHz ±0.3 kHz.
 
+### Deviation at the edge of range (`tools/margin.py`)
+
+Weak signals on the bench: the K5's 2 m low-power calibration (EEPROM `0x1EF0`) was lowered so
+power level 1 drives the PA at bias 4–15 (normally 15), then restored and read back. The K1
+receiving: bias 12 and up full signal, bias 6 10/10, bias 5 7/10, bias 4 1/10 (about 5 dB per
+step near the edge). At bias 5, with the deviation rotating frame by frame (40 frames each)
+plus two earlier sequential runs:
+
+| `REG_40` | Peak deviation (SDR) | K1 decoded |
+|---|---|---|
+| 1150 | 1.91 kHz | 50/80 (63%) |
+| 1200 | 2.16 kHz | 28/60 (47%) |
+| 1250 | 2.41 kHz | 14/60 (23%) |
+| 1300 | 2.76 kHz | 45/60 (75%) |
+
+No consistent gain from more deviation: 1250 was the worst in every run (unexplained), and
+1300 sits at the deviation where the BK4829 loses the sync on strong signals. `REG_40` stays
+1150.
+
 ## BK4829 receive settings
 
 With the BK4819 settings (`REG_58=0x3F03`, RX `REG_59=0x0008`) the K1 found the sync in about
@@ -79,6 +98,37 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
 - Lead-in: with 300 ms of alternating bits before the preamble (the first soundcard modem),
   PC→K1 was 38/50; with a silent (unmodulated carrier) lead-in, like the chips send, 50/50.
   The spec now requires an unmodulated lead-in.
+
+## Shared clock (spec 4.1)
+
+- The K1's processor clock (PY32F071 internal RC oscillator) runs about 700–1100 ppm slow
+  against the PC (about 1 ms/s): one TIME frame keeps two stations within 20 ms for only
+  about 20 s. Hence the rate correction in spec 4.1.
+- Radio receive stamps: the sync interrupt is polled every 10 ms (±5 ms alone). Each
+  FIFO-almost-full interrupt (every 8 bytes, 53⅓ ms on the sender's crystal) bounds the sync
+  instant again at another phase; intersecting the bounds (`chat5r_rf.c`) cut the scatter
+  of K1 stamps from 3.4–5 ms to 2.2 ms (sd).
+- PC stamps come from PortAudio's ADC/DAC buffer times, which are `time.perf_counter` (they
+  agree to 0.01 ms). WASAPI's input times are about 55 ms late against its output times:
+  `SoundcardLink(rx_delay_ms=54.7)`.
+- Calibration (`tools/clock_test.py cal`, 12 PC/K1 frame pairs, SDR for the PC's own
+  error): remaining error c (receive − transmit stamp error) PC 0.8 ms (sd 2.0),
+  K1 −1.0 ms (sd 2.2 / 1.8). Constants: K1/K5 `C5R_RX_REF_MS 13`, `C5R_TX_LAT_MS 9`.
+- Acceptance, K1 and PC (`clock_test.py agree`, sync rounds 120 s apart): K1 − PC over 19/20
+  PC frames mean −5.7 ms, max 12 ms. After 10 min without TIME frames: −151 ms.
+
+## Repeater mode (spec 4.2)
+
+- Busy on a radio: `REG_6F<6:0>` falls with received audio: silent carrier 56–76, tones and
+  voice 8–20, no carrier 16–22 (squelch closed, `REG_0C` bit 1 clear). `REG_64` stayed at
+  384 throughout. Audio = squelch open and `REG_6F` < 40. A 12 wpm CW ID reads clear between
+  letters and words (up to 700 ms), so activity is held 1 s; with 50 ms the K1 transmitted
+  into a repeater ID, with 1 s it waited and sent 0.8 s after the ID, in the silent hang.
+- Software repeater (`tools/sw_repeater.py`): `rtl_fm`'s default downsampling let the KT on
+  146.580 MHz leak into the 146.430 MHz input (no-carrier noise 0.22 → 0.045 when keyed, read
+  as a carrier: the repeater kept itself keyed); `-F 9` holds it at 0.37 either way. Its
+  pipeline delay is 167 ms on top of `--delay` (K1 echo: 1170, 1165, 1168 ms at
+  `--delay 1000`). Relayed K5 frames: K1 8/8.
 
 ## Sync tolerance
 

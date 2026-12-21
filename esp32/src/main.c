@@ -63,7 +63,17 @@ static void cfg_load(void)
     if (nvs_get_u8(h, "ssid", &b) == ESP_OK)
         c5r_my_ssid = b;
     if (nvs_get_u16(h, "txd", &v) == ESP_OK)
-        c5r_txd_ms = v;
+        c5r_txd_mode[0] = v;
+    if (nvs_get_u16(h, "txdr", &v) == ESP_OK)
+        c5r_txd_mode[1] = v;
+    if (nvs_get_u16(h, "bl0", &v) == ESP_OK)
+        c5r_busylim_s[0] = v;
+    if (nvs_get_u16(h, "bl1", &v) == ESP_OK)
+        c5r_busylim_s[1] = v;
+    if (nvs_get_u16(h, "rptd", &v) == ESP_OK)
+        c5r_rpt_delay_ms = v;
+    if (nvs_get_u8(h, "rpt", &b) == ESP_OK)
+        c5r_link_set_rpt(b);    /* also selects the lead-in for the mode */
     if (nvs_get_u16(h, "busy", &v) == ESP_OK)
         busy_level = v;
     if (nvs_get_u8(h, "amp", &b) == ESP_OK)
@@ -79,7 +89,13 @@ static void cfg_save(void)
     nvs_set_u32(h, "call_hi", c5r_my_call.hi);
     nvs_set_u32(h, "call_lo", c5r_my_call.lo);
     nvs_set_u8(h, "ssid", c5r_my_ssid);
-    nvs_set_u16(h, "txd", c5r_txd_ms);
+    nvs_set_u16(h, "txd", c5r_txd_mode[0]);
+    nvs_set_u16(h, "txdr", c5r_txd_mode[1]);
+    nvs_set_u16(h, "bl0", c5r_busylim_s[0]);
+    nvs_set_u16(h, "bl1", c5r_busylim_s[1]);
+    nvs_set_u16(h, "rptd", c5r_rpt_delay_ms);
+    nvs_set_u8(h, "rpt", c5r_rpt);
+    busy.tail = c5r_rpt ? 100 : 0;  /* repeater mode: busy until 1 s after the audio (spec 4.2) */
     nvs_set_u16(h, "busy", busy_level);
     nvs_set_u8(h, "amp", amp);
     nvs_commit(h);
@@ -94,6 +110,11 @@ void c5r_port_tx(const uint8_t *frame, uint16_t len)
     gpio_set_level(PIN_LED, 1);
     tx_on = true;
     c5r_tx_start(&tx, frame, len, c5r_txd_ms, amp);   /* the timer ISR plays it */
+}
+
+uint32_t c5r_port_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
 uint8_t c5r_port_channel_busy(void)
@@ -257,6 +278,7 @@ void app_main(void)
     cfg_load();
     c5r_rx_init(&rx);
     c5r_busy_init(&busy, busy_level);
+    busy.tail = c5r_rpt ? 100 : 0;      /* repeater mode: busy until 1 s after the audio */
 
     audio_out_init();
     adc = audio_in_init();
@@ -274,14 +296,18 @@ void app_main(void)
         int64_t now;
 
         while (adc_continuous_read(adc, buf, sizeof buf, &got, 0) == ESP_OK) {
+            /* the last sample of this block was taken about now (one channel: every result is ours) */
+            const uint32_t t_ms = c5r_port_ms(), n_end = rx.n + got / SOC_ADC_DIGI_RESULT_BYTES;
             for (i = 0; i + SOC_ADC_DIGI_RESULT_BYTES <= got; i += SOC_ADC_DIGI_RESULT_BYTES) {
                 const adc_digi_output_data_t *d = (const adc_digi_output_data_t *)&buf[i];
                 const int16_t x = (int16_t)d->type2.data;
                 if (d->type2.channel != ADC_CH)
                     continue;
                 c5r_busy_sample(&busy, x);
-                if (!tx_on && c5r_rx_sample(&rx, x))
+                if (!tx_on && c5r_rx_sample(&rx, x)) {
+                    c5r_rx_ref_ms = t_ms - (n_end - rx.sync_n) * 1000u / C5R_RX_FS;
                     c5r_link_on_frame(rx.frame, rx.len);
+                }
             }
         }
 

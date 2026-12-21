@@ -22,6 +22,7 @@ typedef struct {
     int32_t si1, sq1, si0, sq0;     /* one-bit moving sums */
     int32_t prev_s;
     uint32_t n;                     /* samples fed */
+    uint32_t sync_n;                /* n when the sync word ended (shared clock, spec 4.1) */
     uint32_t pll;                   /* bit clock phase, one wrap per bit */
     uint32_t bits;                  /* last 32 bits */
     uint8_t state, nbits;
@@ -34,12 +35,13 @@ void c5r_rx_init(c5r_rx_t *r);
  * (bytes after sync, header checked) is in r->frame[0..r->len). */
 int c5r_rx_sample(c5r_rx_t *r, int16_t x);
 
-/* Channel busy: mean absolute deviation above `level` for 50 ms (10 ms blocks). */
+/* Channel busy: mean absolute deviation above `level` for 50 ms (10 ms blocks), then for
+ * `tail` more blocks after the audio stops (repeater mode: 100, spec 4.2). */
 typedef struct {
     int32_t dc;
     uint32_t acc;
     uint16_t cnt, level, last;
-    uint8_t run, busy;
+    uint8_t run, busy, tail, left;
 } c5r_busy_t;
 
 void c5r_busy_init(c5r_busy_t *b, uint16_t level);

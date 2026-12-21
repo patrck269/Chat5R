@@ -134,10 +134,10 @@ def test_frame_survives_burst():
 
 def test_vectors_file():
     vectors = json.loads((SPEC / "vectors.json").read_text())
-    assert len(vectors) == 22
+    assert len(vectors) == 23
     types = {v["type"] for v in vectors}
     encs = {v["enc"] for v in vectors if v["type"] == "TEXT"}
-    assert types == {"TEXT", "ACK", "PING", "PONG"} and encs == {0, 1, 2}
+    assert types == {"TEXT", "ACK", "PING", "PONG", "TIME"} and encs == {0, 1, 2}
     for v in vectors:
         data = bytes.fromhex(v["frame"])
         hdr, payload = f.parse(data)

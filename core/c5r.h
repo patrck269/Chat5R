@@ -16,7 +16,7 @@
 #define C5R_MAX_WORDS 68             /* payload Golay words, max */
 #define C5R_SSID_ANY 15
 
-enum { C5R_TEXT = 0, C5R_ACK = 1, C5R_PING = 2, C5R_PONG = 3 };
+enum { C5R_TEXT = 0, C5R_ACK = 1, C5R_PING = 2, C5R_PONG = 3, C5R_TIME = 4 };
 enum { C5R_ENC_RAW = 0, C5R_ENC_PACK7 = 1, C5R_ENC_HUFF = 2 };
 
 /* Station name as two base-40 halves: hi = characters 0-4, lo = characters 5-9 (each
@@ -101,10 +101,38 @@ int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text);
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
 uint8_t c5r_link_busy(void);         /* outgoing message in progress */
 
+/* ---- shared clock (spec section 4.1) ---- */
+#define C5R_PRE_SYNC_MS 133          /* preamble + sync: 20 bytes at 1200 baud (133.3 ms) */
+extern uint32_t c5r_clock_ofs;       /* shared time = c5r_port_ms() + c5r_clock_ofs */
+extern uint8_t c5r_clock_synced;
+/* Set by the port before c5r_link_on_frame: local ms at the frame's reference instant
+ * (end of the sync word on air). */
+extern uint32_t c5r_rx_ref_ms;
+extern uint8_t c5r_trace;            /* print !SYNCT for every received header */
+uint32_t c5r_clock(void);
+/* Shared time at local ms `local` (offset plus the learned rate correction). */
+uint32_t c5r_clock_at(uint32_t local);
+/* Queue a TIME frame to CQ. Returns id or C5R_ERR_QFULL. */
+int c5r_link_time(void);
+/* Ports call this during c5r_port_tx, as late as possible before the first bit leaves:
+ * if the frame being sent is TIME, it is rebuilt in place (same length) for a reference
+ * instant at local ms `ref` (end of sync on air). Otherwise nothing happens. Without the
+ * call a TIME frame carries now + lead-in + C5R_PRE_SYNC_MS, taken when it was built. */
+void c5r_link_tx_stamp(uint32_t ref);
+
+/* ---- repeater mode (spec section 4.2) ---- */
+extern uint8_t c5r_rpt;              /* in repeater mode (read only: use c5r_link_set_rpt) */
+extern uint8_t c5r_rpt_auto;         /* the port decides (radios: split channel); !RPT 0|1 refused */
+extern uint16_t c5r_rpt_delay_ms;    /* repeater delay D */
+extern uint16_t c5r_busylim_s[2];    /* BUSY limit in s: simplex, repeater */
+extern uint16_t c5r_txd_mode[2];     /* lead-in in ms: simplex, repeater (c5r_txd_ms = current) */
+void c5r_link_set_rpt(uint8_t on);
+
 /* ---- host line protocol ---- */
 void c5r_line_rx(uint8_t byte);
 void c5r_line_msg(const c5r_hdr_t *h, const char *text);
 void c5r_line_status(uint8_t status, uint8_t id, c5r_call_t call, uint8_t ssid);
+void c5r_line_synct(const c5r_hdr_t *h);
 
 #include "c5r_port.h"
 

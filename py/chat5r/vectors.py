@@ -32,13 +32,17 @@ _CASES = [
     (f.T_PING, "N0CALL", 3, "N0CALL", 15, 41, None, None),
     (f.T_TEXT, "N0CALL-PC", 0, "ABCDEFGHIJ", 3, 42, "usernames up to 10", None),
     (f.T_PONG, "ABCDEFGHIJ", 3, "N0CALL-PC", 0, 42, None, None),
+    # TIME (spec 4.1): text = None, the payload is the shared time in the last field
+    (f.T_TIME, "N0CALL", 1, "CQ", 0, 43, None, 0x0123ABCD),
 ]
 
 
 def make():
     out = []
     for typ, src, ss, dst, ds, mid, text, forced in _CASES:
-        if text is None:
+        if typ == f.T_TIME:
+            hdr, payload = f.make_time(src, ss, mid, forced)
+        elif text is None:
             hdr, payload = f.Header(typ, 0, False, 0, mid, src, ss, dst, ds), b""
         else:
             allowed = (forced,) if forced is not None else (0, 1, 2)

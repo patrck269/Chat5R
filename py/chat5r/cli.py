@@ -45,7 +45,13 @@ def add_link_args(p):
     p.add_argument("--call", default=None, help="own CALL-ssid (default <callsign>-0 for soundcard, "
                    "callsign from local.env or $CHAT5R_CALL)")
     p.add_argument("--baud", type=int, default=None, help="serial baud (38400 for COM8 K-plug, else 115200)")
-    p.add_argument("--txd", type=int, default=300, help="lead-in ms (soundcard)")
+    p.add_argument("--txd", type=int, default=300, help="lead-in ms (soundcard, simplex)")
+    p.add_argument("--repeater", action="store_true",
+                   help="the radio is on a repeater channel (soundcard; spec 4.2): 700 ms lead-in, "
+                        "listen before answering, timers count from the end of channel activity")
+    p.add_argument("--busy-limit", type=int, default=None,
+                   help="s of busy channel before giving up (default 10 simplex, 60 repeater)")
+    p.add_argument("--repeater-delay", type=int, default=0, help="repeater delay D in ms (spec 4.1)")
     p.add_argument("--tx-level", type=float, default=0.5)
     p.add_argument("--busy-level", type=float, default=0.02)
 
@@ -59,7 +65,9 @@ def make_link(a, on_event):
     if a.link != "soundcard":
         raise SystemExit(f"unknown link {a.link!r}")
     call, ssid = F.parse_addr(a.call or callsign() + "-0")
-    return SoundcardLink(a.audio, a.ptt, call, ssid, on_event, a.txd, a.tx_level, a.busy_level)
+    return SoundcardLink(a.audio, a.ptt, call, ssid, on_event, a.txd, a.tx_level, a.busy_level,
+                         repeater=a.repeater, busy_limit_s=a.busy_limit,
+                         repeater_delay_ms=a.repeater_delay)
 
 
 def fmt_event(e):
@@ -74,13 +82,20 @@ def fmt_event(e):
         return f"  #{e['id']} PONG from {e['from']}"
     if t == "fail":
         return f"  #{e['id']} FAIL {e['reason']}"
+    if t == "synct":
+        return f"  sync end of {e['from']} #{e['id']} at shared {e['ms']}"
+    if t == "txref":
+        return f"  our sync end at shared {e['ms']}"
     return f"  {e.get('text', e)}"
 
 
 def cmd_chat(a):
     lock = threading.Lock()
+    trace = [False]
 
     def show(e):
+        if e["type"] in ("synct", "txref") and not trace[0]:
+            return
         with lock:
             print("\r" + fmt_event(e))
 
@@ -89,6 +104,7 @@ def cmd_chat(a):
     print(f"Chat5R as {lk.me}. Type text to send to the current peer ({peer}).")
     print("  /to CALL-ssid [text]   change peer, optionally send (CQ = broadcast)")
     print("  /ping CALL-ssid   /ping CQ (every station answers)   /quit")
+    print("  /clock   /clock sync (send TIME)   /trace on|off (shared time of every frame)")
     try:
         for line in sys.stdin:
             line = line.rstrip("\r\n")
@@ -106,6 +122,15 @@ def cmd_chat(a):
                         lk.send(peer, text.strip())
                 elif line.startswith("/ping "):
                     lk.ping(line[6:].strip().strip("\"'"))
+                elif line == "/clock":
+                    ms, synced = lk.clock()
+                    print(f"  shared clock {ms} ms, {'synced' if synced else 'not synced'}")
+                elif line == "/clock sync":
+                    lk.clock_sync()
+                elif line in ("/trace on", "/trace off"):
+                    trace[0] = line.endswith("on")
+                    if hasattr(lk, "trace"):
+                        lk.trace(trace[0])
                 elif line in ("/quit", "/q"):
                     break
                 else:

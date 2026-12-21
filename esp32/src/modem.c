@@ -91,6 +91,7 @@ int c5r_rx_sample(c5r_rx_t *r, int16_t x)
 
     if (r->state == HUNT) {
         if (popcount32(r->bits ^ SYNC32) <= C5R_SYNC_TOL) {
+            r->sync_n = r->n;
             r->state = READ;
             r->nbits = 0;
             r->len = r->need = 0;
@@ -141,7 +142,11 @@ void c5r_busy_sample(c5r_busy_t *b, int16_t x)
     } else {
         b->run = 0;
     }
-    b->busy = b->run >= 5;
+    if (b->run >= 5)
+        b->left = b->tail;
+    else if (b->left)
+        b->left--;
+    b->busy = b->run >= 5 || b->left;
 }
 
 void c5r_tx_start(c5r_tx_t *t, const uint8_t *frame, uint16_t len, uint16_t lead_ms, uint8_t amp)

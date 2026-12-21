@@ -5,8 +5,11 @@
   {"type": "ack" | "sent", "id": 7}
   {"type": "pong", "id": 7, "from": "N0CALL-5"}
   {"type": "fail", "id": 7, "reason": "NOACK" | "BUSY"}
+  {"type": "synct", "ms": 123456, "from": "N0CALL-5", "id": 7}  (trace: shared ms at a frame's end of sync)
+  {"type": "txref", "ms": 123456}       (soundcard: shared ms at the end of sync of our transmission)
   {"type": "log", "text": "..."}
 """
+import collections
 import queue
 import threading
 import time
@@ -54,16 +57,27 @@ def find_audio_device(name, kind):
 
 
 class SoundcardLink:
-    """Digirig (or any soundcard + RTS PTT) running the Python modem and link layer."""
+    """Digirig (or any soundcard + RTS PTT) running the Python modem and link layer.
+
+    Shared clock (spec 4.1): the local clock is time.perf_counter in ms. PortAudio reports the
+    ADC time of every input buffer and the DAC time of every output buffer; with those, a
+    received sync end is stamped from its sample position, and a transmission is started on a
+    chosen output sample whose DAC time is known before the TIME payload is built.
+    rx_delay_ms / tx_delay_ms are the radio's audio-path delays (air -> ADC, DAC -> air),
+    measured on air (spec/phy-measurements.md)."""
+
+    TX_MARGIN_S = 0.15  # schedule a transmission this far ahead of the buffer being filled
 
     def __init__(self, audio, ptt, call, ssid, on_event, txd_ms=300, tx_level=0.5,
-                 busy_level=0.02, phy=M.DEFAULT_PHY):
+                 busy_level=0.02, phy=M.DEFAULT_PHY, rx_delay_ms=54.7, tx_delay_ms=0.0,
+                 repeater=False, busy_limit_s=None, repeater_delay_ms=0):
         import sounddevice as sd
         self.sd = sd
         self.on_event = on_event
         self.txd_ms = txd_ms
         self.tx_level = tx_level
         self.phy = phy
+        self.rx_delay_ms, self.tx_delay_ms = rx_delay_ms, tx_delay_ms
         self.in_dev = find_audio_device(audio, "input")
         self.out_dev = find_audio_device(audio, "output")
         self.ptt = open_ptt(ptt) if ptt else None
@@ -71,8 +85,20 @@ class SoundcardLink:
         self.busy = M.BusyDetector(busy_level)
         self.transmitting = False
         self.rxq = queue.Queue()
+        self._st_ofs = None     # perf_counter - PortAudio stream time, seconds (minimum seen)
+        self._out_map = None    # (absolute output sample of the current block, its DAC time in local ms)
+        self._out_n = 0
+        self._play_at = 0
         self.link = L.Link(call, ssid, self._tx, lambda: self.busy.busy or self.transmitting,
-                           self._msg, self._status)
+                           self._msg, self._status, txd_ms=txd_ms, on_synct=self._synct)
+        # repeater mode (spec 4.2): the PC cannot read the radio's split, so the user says so;
+        # busy is input audio either way, so a repeater's silent hang carrier counts as clear
+        self.link.set_rpt(repeater)
+        if repeater:
+            self.busy.tail = M.FS  # busy until 1 s after the last audio (spec 4.2)
+        if busy_limit_s:
+            self.link.busylim_s[self.link.rpt] = busy_limit_s
+        self.link.rpt_delay_ms = repeater_delay_ms
         self.running = True
         self.stream = sd.InputStream(device=self.in_dev, samplerate=M.FS, channels=1, dtype="float32",
                                      blocksize=2400, callback=self._audio_cb)
@@ -93,30 +119,55 @@ class SoundcardLink:
     def me(self):
         return _addr(self.link.call, self.link.ssid)
 
+    def _stream_ms(self, st):
+        """PortAudio stream time (s) -> local ms."""
+        return (st + self._st_ofs) * 1000.0
+
+    def _track(self, t):
+        o = time.perf_counter() - t.currentTime  # callback runs a little after currentTime
+        if self._st_ofs is None or o < self._st_ofs:
+            self._st_ofs = o
+
     def _audio_cb(self, indata, frames, t, status):
-        self.rxq.put(indata[:, 0].copy())
+        self._track(t)
+        adc = t.inputBufferAdcTime or t.currentTime
+        self.rxq.put((indata[:, 0].copy(), self._stream_ms(adc)))
 
     def _out_cb(self, outdata, frames, t, status):
+        self._track(t)
+        n0 = self._out_n
+        self._out_map = (n0, self._stream_ms(t.outputBufferDacTime or t.currentTime))
+        self._out_n += frames
+        outdata.fill(0)
         p = self._play
         if p is None:
-            outdata.fill(0)
             return
-        n = min(frames, len(p) - self._pos)
-        outdata[:n, 0] = p[self._pos:self._pos + n]
-        outdata[n:] = 0
+        k = max(0, self._play_at - n0)  # first sample of the transmission in this block
+        if k >= frames:
+            return
+        n = min(frames - k, len(p) - self._pos)
+        outdata[k:k + n, 0] = p[self._pos:self._pos + n]
         self._pos += n
         if self._pos >= len(p):
             self._play = None
             self._played.set()
 
     def _rx_loop(self):
+        demod, n, blocks = None, 0, collections.deque(maxlen=64)
         while self.running:
-            x = self.rxq.get()
+            x, adc_ms = self.rxq.get()
             if self.transmitting:
                 continue
+            if demod is not self.demod:  # new receiver after a transmission: sample count restarts
+                demod, n = self.demod, 0
+                blocks.clear()
+            blocks.append((n, adc_ms))
+            n += len(x)
             self.busy.feed(x)
-            for data, _ in self.demod.feed(x):
-                self.link.on_frame(data)
+            for data, first in demod.feed(x):
+                end = first + (len(F.SYNC) * 8 - 1) * M.SPB  # end of the last sync bit
+                b0, ms0 = next((b for b in reversed(blocks) if b[0] <= end), blocks[0])
+                self.link.on_frame(data, ms0 + (end - b0) * 1000.0 / M.FS - self.rx_delay_ms)
 
     def _tick_loop(self):
         last = time.monotonic()
@@ -132,14 +183,23 @@ class SoundcardLink:
         threading.Thread(target=self._tx_thread, args=(data,), daemon=True).start()
 
     def _tx_thread(self, data):
-        audio = M.modulate(data, self.txd_ms, self.phy, self.tx_level)
         self.transmitting = True
         try:
             if self.ptt:
                 self.ptt.rts = True
             time.sleep(0.05)
+            # start on an output sample far enough ahead that it is not yet in a buffer;
+            # its DAC time fixes the end of sync, so a TIME frame is stamped for exactly that
+            n0, ms0 = self._out_map
+            start = n0 + int(self.TX_MARGIN_S * M.FS)
+            txd = self.link.txd_ms
+            ref = ms0 + (start - n0) * 1000.0 / M.FS + txd + F.PRE_SYNC_MS + 1 / 3 + self.tx_delay_ms
+            data = self.link.tx_stamp(ref) or data
+            audio = M.modulate(data, txd, self.phy, self.tx_level)
+            self.on_event({"type": "txref", "ms": self.link.clock(ref)})
             self._played.clear()
             self._pos = 0
+            self._play_at = start
             self._play = audio
             self._played.wait(len(audio) / M.FS + 2)
             time.sleep(self.out.latency + 0.02)     # let the last buffer leave the soundcard
@@ -152,6 +212,18 @@ class SoundcardLink:
             self.busy.busy = False
             self.transmitting = False
             self.link.tx_done()
+
+    def _synct(self, ms, h):
+        self.on_event({"type": "synct", "ms": ms, "from": _addr(h.src, h.src_ssid), "id": h.msg_id})
+
+    def clock(self):
+        """(shared ms, synced)"""
+        return self.link.clock(), self.link.clock_synced
+
+    def clock_sync(self):
+        mid = self.link.time()
+        self.on_event({"type": "queued", "id": mid, "to": "CQ"})
+        return mid
 
     def _msg(self, h, text):
         self.on_event({"type": "msg", "from": _addr(h.src, h.src_ssid), "to": _target(h),
@@ -248,6 +320,10 @@ class SerialLink:
             self.on_event({"type": "pong", "id": int(p[1]), "from": p[2]})
         elif kind == "!FAIL" and len(p) >= 3:
             self.on_event({"type": "fail", "id": int(p[1]), "reason": p[2]})
+        elif kind == "!SYNCT" and len(p) >= 4:
+            self.on_event({"type": "synct", "ms": int(p[1]), "from": p[2], "id": int(p[3])})
+        elif kind == "!TXREF" and len(p) >= 2:  # test builds: our transmission's end of sync
+            self.on_event({"type": "txref", "ms": int(p[1])})
         elif kind.startswith("!P") and kind in ("!PRX", "!PTXOK"):
             self.on_event({"type": "log", "text": line})
         else:
@@ -287,6 +363,17 @@ class SerialLink:
 
     def ping(self, to):
         return self._queued(self.command(f"!PING {to}", ("!QUEUED", "!ERR")), to, None)
+
+    def clock(self):
+        """(shared ms, synced)"""
+        p = self.command("!CLOCK", ("!CLOCK",)).split()
+        return int(p[1]), p[2] == "1"
+
+    def clock_sync(self):
+        return self._queued(self.command("!CLOCK SYNC", ("!QUEUED", "!ERR")), "CQ", None)
+
+    def trace(self, on):
+        self.command(f"!CLOCK TRACE {int(bool(on))}", ("!OK",))
 
     def raw(self, line):
         self.ser.write((line + "\n").encode("ascii"))

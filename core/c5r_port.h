@@ -20,5 +20,7 @@ void c5r_port_host_write(const char *s, uint16_t n);
 void c5r_port_config_changed(void);
 /* Line command not known to the core (e.g. probe commands). Return 1 if handled. */
 uint8_t c5r_port_line_cmd(const char *cmd, const char *args);
+/* Free-running local clock in ms since power-on (wraps at 2^32). */
+uint32_t c5r_port_ms(void);
 
 #endif

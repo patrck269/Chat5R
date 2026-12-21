@@ -14,9 +14,16 @@ MAX_FRAME = HEADER_SPAN + 204
 VERSION = 1
 _HALF = 40 ** 5         # each 5-character half is < 2^27
 
-T_TEXT, T_ACK, T_PING, T_PONG = 0, 1, 2, 3
-TYPE_NAMES = ("TEXT", "ACK", "PING", "PONG")
+T_TEXT, T_ACK, T_PING, T_PONG, T_TIME = 0, 1, 2, 3, 4
+TYPE_NAMES = ("TEXT", "ACK", "PING", "PONG", "TIME")
 SSID_ANY = 15
+PRE_SYNC_MS = 133       # preamble + sync, 20 bytes at 1200 baud (133.3 ms); spec 4.1
+
+
+def time_payload(t: int) -> bytes:
+    """TIME payload: shared ms at the reference instant (end of sync), 32-bit big-endian."""
+    return (int(t) & 0xFFFFFFFF).to_bytes(4, "big")
+
 
 ALPHABET = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/."
 
@@ -279,6 +286,11 @@ def parse(data: bytes):
     if payload is None:
         return None
     return hdr, payload
+
+
+def make_time(src, src_ssid, msg_id, t):
+    """TIME frame header and payload (spec 4.1): to CQ, shared time t at the end of sync."""
+    return Header(T_TIME, 0, False, 4, msg_id, src, src_ssid, "CQ", 0), time_payload(t)
 
 
 def make_text(src, src_ssid, dst, dst_ssid, msg_id, text, allowed=(0, 1, 2)):

@@ -66,6 +66,34 @@ last status. A message arriving while the radio is idle on the main screen opens
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
+## Shared clock
+
+Stations keep a shared millisecond clock in step (spec section 4.1); it is not the time of day.
+`!CLOCK` (or `/clock` in the PC chat) shows it, `!CLOCK SYNC` (`/clock sync`) sends a TIME
+frame, and every station moves to the fastest clock it hears. A station also sends one TIME
+by itself 30 s after power-on if it heard none. Cheap radios' clocks run up to about 0.1 %
+off; after a second TIME at least 20 s after the first they correct their rate too, so sync
+twice a couple of minutes apart before relying on it. `!CLOCK TRACE 1` (`/trace on`) prints
+`!SYNCT <shared ms> <from> <id>` for every frame received.
+
+## Repeaters
+
+On a repeater channel (transmit and receive frequencies differ) the radios switch to repeater
+mode by themselves; for the PC program add `--repeater`, for the ESP32 send `!RPT 1`. Repeater
+mode uses a 700 ms lead-in, keeps the channel's CTCSS/DCS on, treats only audio (not the
+repeater's silent hang carrier) as a busy channel, and waits out courtesy beeps and repeater
+IDs before answering. Chat5R sends no CW ID of its own: identify by voice before and after
+the conversation. A repeater channel can be set over the serial port:
+`!RADIO 146580000 W 1 3 RPT 146430000 88.5` (receive Hz, bandwidth, power, squelch, `RPT`,
+transmit Hz, CTCSS Hz, `D023N` DCS or `-`).
+
+Through a repeater the shared clock needs the repeater's delay D: `!RPT DELAY <ms>`
+(`--repeater-delay`). Slow repeaters (store-and-forward, digital) let a station hear its own
+frame come back, and it then measures D itself (`!RPT` shows it).
+
+`tools/sw_repeater.py` turns the RTL-SDR plus the Digirig and KT-8900D into a test repeater
+with configurable delay, hang time, courtesy beep and ID.
+
 ## ESP32-C3 modem
 
 Turns any FM radio into a Chat5R station. It speaks the host line protocol on its USB port

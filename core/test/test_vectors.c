@@ -17,7 +17,15 @@ static char last_text[128];
 static char host_out[4096];
 static uint16_t rnd = 1;
 
-void c5r_port_tx(const uint8_t *f, uint16_t n) { memcpy(last_tx, f, n); last_tx_len = n; tx_count++; c5r_link_tx_done(); }
+static uint32_t local_ms;               /* test clock, advanced by ticks() */
+static uint32_t tx_local, stamp_ref;    /* local ms at the last TX; re-stamp TIME at this if set */
+void c5r_port_tx(const uint8_t *f, uint16_t n)
+{
+    tx_local = local_ms;
+    if (stamp_ref)
+        c5r_link_tx_stamp(stamp_ref);   /* rebuilds the frame f points to */
+    memcpy(last_tx, f, n); last_tx_len = n; tx_count++; c5r_link_tx_done();
+}
 uint8_t c5r_port_channel_busy(void) { return (uint8_t)busy; }
 uint16_t c5r_port_rand(void) { rnd = (uint16_t)(rnd * 25173 + 13849); return rnd; }
 void c5r_port_on_msg(const c5r_hdr_t *h, const char *t) { (void)h; msg_count++; strcpy(last_text, t); c5r_line_msg(h, t); }
@@ -25,6 +33,7 @@ void c5r_port_on_status(uint8_t st, uint8_t id, c5r_call_t call, uint8_t ssid) {
 void c5r_port_host_write(const char *s, uint16_t n) { strncat(host_out, s, n); }
 void c5r_port_config_changed(void) {}
 uint8_t c5r_port_line_cmd(const char *c, const char *a) { (void)c; (void)a; return 0; }
+uint32_t c5r_port_ms(void) { return local_ms; }
 
 /* Independent of the core's parser: 27-bit fields at header bit offset `at`, MSB first. */
 static uint32_t bits27(const uint8_t *b, int at)
@@ -159,7 +168,259 @@ static void test_addr(void)
     CHECK(c5r_call_enc("CQ", &c) == 2 && c5r_call_eq(c, C5R_CALL_CQ), "CQ constant");
 }
 
-static void ticks(int ms) { while (ms > 0) { c5r_link_tick(10); ms -= 10; } }
+static void ticks(int ms) { while (ms > 0) { local_ms += 10; c5r_link_tick(10); ms -= 10; } }
+
+/* TIME frame from src-ssid carrying shared time t */
+static uint16_t time_frame(c5r_call_t src, uint8_t ssid, uint32_t t, uint8_t *f)
+{
+    c5r_hdr_t h;
+    uint8_t p[4];
+    p[0] = (uint8_t)(t >> 24); p[1] = (uint8_t)(t >> 16); p[2] = (uint8_t)(t >> 8); p[3] = (uint8_t)t;
+    memset(&h, 0, sizeof h);
+    h.type = C5R_TIME; h.len = 4; h.src = src; h.src_ssid = ssid; h.dst = C5R_CALL_CQ;
+    return c5r_build(&h, p, f);
+}
+
+/* Shared time in a transmitted TIME frame (or ~0u if it is not one) */
+static uint32_t sent_time(void)
+{
+    uint8_t f[C5R_MAX_FRAME], hb[C5R_HDR_BYTES], fail[9], p[4];
+    uint16_t words[C5R_MAX_WORDS];
+    c5r_hdr_t h;
+    memcpy(f, last_tx, last_tx_len);
+    if (c5r_parse_header(f, &h, hb) || h.type != C5R_TIME || h.len != 4 || !c5r_call_eq(h.dst, C5R_CALL_CQ) ||
+        c5r_payload_words(f, 4, words, fail) || c5r_payload_check(hb, 4, words, p))
+        return ~0u;
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static void test_clock(void)
+{
+    uint8_t f[C5R_MAX_FRAME];
+    uint16_t n;
+    c5r_call_t me, peer;
+
+    c5r_call_enc("N0CALL", &me);
+    c5r_call_enc("W1AW", &peer);
+    c5r_link_init(me, 5);
+    local_ms = 1000;
+    tx_count = 0;
+    host_out[0] = 0;
+
+    /* sender 5 s ahead: adopt, transmit nothing */
+    c5r_rx_ref_ms = 900;
+    n = time_frame(peer, 1, 900 + 5000, f);
+    c5r_link_on_frame(f, n);
+    CHECK(c5r_clock_ofs == 5000 && c5r_clock_synced, "ahead: offset %u", c5r_clock_ofs);
+    ticks(8000);
+    CHECK(tx_count == 0, "answered a TIME that was ahead");
+
+    /* within 5 ms either way: no change, no answer */
+    c5r_rx_ref_ms = local_ms;
+    n = time_frame(peer, 1, local_ms + 5000 + 5, f);
+    c5r_link_on_frame(f, n);
+    n = time_frame(peer, 1, local_ms + 5000 - 5, f);
+    c5r_link_on_frame(f, n);
+    ticks(8000);
+    CHECK(c5r_clock_ofs == 5000 && tx_count == 0, "tolerance: offset %u, %d tx", c5r_clock_ofs, tx_count);
+
+    /* sender 100 ms behind: answer with our TIME within 7 s, stamped for its own sync end */
+    c5r_rx_ref_ms = local_ms;
+    n = time_frame(peer, 1, local_ms + 5000 - 100, f);
+    c5r_link_on_frame(f, n);
+    CHECK(c5r_clock_ofs == 5000, "moved back to a slower clock");
+    ticks(7500);
+    CHECK(tx_count == 1 && sent_time() == tx_local + c5r_txd_ms + C5R_PRE_SYNC_MS + 5000,
+          "answer: %d tx, time %u (tx at %u)", tx_count, sent_time(), tx_local);
+
+    /* across the 32-bit wrap: a sender just past 0 is ahead of one just before it */
+    c5r_clock_ofs = 0u - local_ms - 1000u;      /* shared time 1 s before the wrap */
+    c5r_rx_ref_ms = local_ms;
+    n = time_frame(peer, 1, 500, f);
+    c5r_link_on_frame(f, n);
+    CHECK(c5r_clock() == 500, "wrap: shared %u", c5r_clock());
+    c5r_clock_ofs = 5000;
+
+    /* !CLOCK SYNC: TIME to CQ; a late re-stamp by the port replaces the build-time stamp */
+    tx_count = 0;
+    stamp_ref = local_ms + 777;
+    {
+        const char *in = "!CLOCK\n!CLOCK SYNC\n!CLOCK TRACE 1\n!CLOCK FOO\n";
+        while (*in)
+            c5r_line_rx((uint8_t)*in++);
+    }
+    ticks(600);
+    CHECK(tx_count == 1 && sent_time() == stamp_ref + 5000, "re-stamp: %d tx, time %u", tx_count, sent_time());
+    stamp_ref = 0;
+    CHECK(strstr(host_out, " 1\r\n!QUEUED ") && strstr(host_out, "!CLOCK ") == host_out, "CLOCK: %s", host_out);
+    CHECK(strstr(host_out, "!SENT ") && strstr(host_out, "!OK\r\n!ERR BADCMD"), "CLOCK cmds: %s", host_out);
+
+    /* trace: every received header gives !SYNCT <shared at its end of sync> <from> <id> */
+    host_out[0] = 0;
+    c5r_rx_ref_ms = 1234;
+    n = time_frame(peer, 2, 1234 + 5000, f);
+    c5r_link_on_frame(f, n);
+    CHECK(!strcmp(host_out, "!SYNCT 6234 W1AW-2 0\r\n"), "SYNCT: %s", host_out);
+    c5r_trace = 0;
+
+    /* rate: a sender whose clock runs 1000 ppm faster; two TIMEs 60 s apart teach it */
+    c5r_link_init(me, 5);
+    c5r_clock_ofs = 0;
+    local_ms = 100000;
+    c5r_rx_ref_ms = local_ms;
+    n = time_frame(peer, 1, 200000, f);             /* first: offset only */
+    c5r_link_on_frame(f, n);
+    CHECK(c5r_clock_at(local_ms) == 200000, "rate: first offset");
+    c5r_rx_ref_ms = local_ms + 60000;
+    n = time_frame(peer, 1, 200000 + 60060, f);     /* 60 ms ahead after 60 s */
+    c5r_link_on_frame(f, n);
+    {
+        const uint32_t later = c5r_clock_at(local_ms + 60000 + 600000);
+        const int32_t err = (int32_t)(later - (200000u + 60060u + 600600u));
+        CHECK(err >= -2 && err <= 2, "rate: error after 10 min %d ms", err);
+    }
+
+    /* power-on: one TIME after 30 s if none heard, never again */
+    c5r_link_init(me, 5);
+    c5r_clock_ofs = 0;
+    tx_count = 0;
+    ticks(29900);
+    CHECK(tx_count == 0, "start-up TIME too early");
+    ticks(700);
+    CHECK(tx_count == 1 && sent_time() != ~0u, "no start-up TIME");
+    ticks(60000);
+    CHECK(tx_count == 1, "periodic TIME");
+}
+
+static void test_repeater(void)
+{
+    uint8_t f[C5R_MAX_FRAME];
+    c5r_call_t me, peer;
+    uint8_t pssid;
+    int k;
+    const vec_t *v = &VECTORS[0];   /* N0CALL-0 -> N0CALL-5 "hello" */
+
+    c5r_call_enc("N0CALL", &me);
+    c5r_addr_parse("N0CALL-1", &peer, &pssid, 0);
+    c5r_link_init(me, 5);
+    c5r_trace = 0;
+    c5r_rx_ref_ms = local_ms;
+    c5r_link_on_frame(f, time_frame(me, 9, c5r_clock(), f));    /* heard a TIME: no start-up TIME */
+
+    /* simplex: the ACK goes at 250 ms even on a busy channel (spec 4) */
+    c5r_link_set_rpt(0);
+    CHECK(c5r_txd_ms == 300, "simplex lead-in %u", c5r_txd_ms);
+    tx_count = 0;
+    busy = 1;
+    memcpy(f, v->frame, v->flen);
+    c5r_link_on_frame(f, v->flen);
+    ticks(260);
+    CHECK(tx_count == 1, "simplex ACK not at 250 ms");
+    busy = 0;
+
+    /* repeater mode: the ACK waits for the repeater's tail/ID, then listens 100 ms + slot */
+    c5r_link_set_rpt(1);
+    CHECK(c5r_txd_ms == 700, "repeater lead-in %u", c5r_txd_ms);
+    tx_count = 0;
+    {   /* a new TEXT for us from N0CALL-0 with another id: rebuild vector 0 with id 77 */
+        c5r_hdr_t h;
+        uint8_t hb[C5R_HDR_BYTES], p[100], enc;
+        memcpy(f, v->frame, v->flen);
+        c5r_parse_header(f, &h, hb);
+        h.id = 77;
+        h.len = c5r_text_encode("rpt", p, &enc);
+        h.enc = enc;
+        k = c5r_build(&h, p, f);
+    }
+    busy = 1;
+    c5r_link_on_frame(f, (uint16_t)k);
+    ticks(5000);
+    CHECK(tx_count == 0, "repeater: ACK sent while the channel was busy");
+    busy = 0;
+    ticks(100 + 7 * 50 + 20);
+    CHECK(tx_count == 1, "repeater: no ACK after the channel cleared");
+
+    /* repeater mode: a responder whose channel stays busy 30 s drops the answer */
+    tx_count = 0;
+    memcpy(f, v->frame, v->flen);
+    {
+        c5r_hdr_t h;
+        uint8_t hb[C5R_HDR_BYTES], p[100], enc;
+        c5r_parse_header(f, &h, hb);
+        h.id = 78;
+        h.len = c5r_text_encode("drop", p, &enc);
+        h.enc = enc;
+        k = c5r_build(&h, p, f);
+    }
+    busy = 1;
+    c5r_link_on_frame(f, (uint16_t)k);
+    ticks(31000);
+    busy = 0;
+    ticks(2000);
+    CHECK(tx_count == 0, "repeater: answer not dropped after 30 s busy");
+
+    /* repeater mode: the sender's ACK wait counts from the end of channel activity */
+    tx_count = 0;
+    CHECK(c5r_link_send(peer, pssid, "wait out the ID") >= 0, "repeater: send refused");
+    ticks(600);
+    CHECK(tx_count == 1, "repeater: first attempt missing");
+    busy = 1;           /* a 15 s repeater ID right after our frame */
+    ticks(15000);
+    CHECK(tx_count == 1, "repeater: retried during the repeater ID");
+    busy = 0;
+    ticks(2400);
+    CHECK(tx_count == 1, "repeater: retried before 2.5 s of quiet");
+    ticks(2500);
+    CHECK(tx_count == 2, "repeater: no retry after the quiet wait (%d)", tx_count);
+    ticks(20000);       /* let it fail out */
+
+    /* BUSY limit: 60 s in repeater mode (simplex: 10 s, test_link) */
+    tx_count = 0;
+    busy = 1;
+    CHECK(c5r_link_send(C5R_CALL_CQ, 0, "after the chatter") >= 0, "repeater: CQ refused");
+    ticks(30000);
+    CHECK(last_status != C5R_ST_FAIL_BUSY || tx_count, "repeater: BUSY after 30 s");
+    ticks(31000);
+    CHECK(last_status == C5R_ST_FAIL_BUSY && tx_count == 0, "repeater: no BUSY after 60 s");
+    busy = 0;
+
+    /* D from our own frame heard back (slow repeater), then TIME carries +D */
+    stamp_ref = local_ms + 5000;
+    CHECK(c5r_link_send(C5R_CALL_CQ, 0, "echo") >= 0, "echo: refused");
+    ticks(600);
+    CHECK(tx_count == 1, "echo: not sent");
+    memcpy(f, last_tx, last_tx_len);
+    c5r_rx_ref_ms = stamp_ref + 812;
+    c5r_link_on_frame(f, last_tx_len);
+    CHECK(c5r_rpt_delay_ms == 812, "echo: D %u", c5r_rpt_delay_ms);
+    stamp_ref = 0;
+    tx_count = 0;
+    c5r_link_time();
+    ticks(600);
+    CHECK(tx_count == 1 && sent_time() == c5r_clock_at(tx_local + c5r_txd_ms + C5R_PRE_SYNC_MS) + 812,
+          "TIME +D: %u", sent_time());
+
+    /* line commands */
+    host_out[0] = 0;
+    {
+        const char *in = "!RPT\n!RPT DELAY 30\n!BUSYLIM 90\n!TXD 800\n!RPT 0\n!RPT\n!BUSYLIM 0\n";
+        while (*in)
+            c5r_line_rx((uint8_t)*in++);
+    }
+    CHECK(!strcmp(host_out, "!RPT 1 812\r\n!OK\r\n!OK\r\n!OK\r\n!OK\r\n!RPT 0 30\r\n!ERR BADCMD\r\n"),
+          "RPT lines: %s", host_out);
+    CHECK(c5r_busylim_s[1] == 90 && c5r_txd_mode[1] == 800 && c5r_txd_ms == 300, "RPT settings");
+    c5r_rpt_auto = 1;
+    host_out[0] = 0;
+    c5r_line_rx('!'); c5r_line_rx('R'); c5r_line_rx('P'); c5r_line_rx('T'); c5r_line_rx(' ');
+    c5r_line_rx('1'); c5r_line_rx('\n');
+    CHECK(!strcmp(host_out, "!ERR BADCMD\r\n") && !c5r_rpt, "RPT 1 accepted on an auto port");
+    c5r_rpt_auto = 0;
+    c5r_busylim_s[1] = 60;
+    c5r_txd_mode[1] = 700;
+    c5r_rpt_delay_ms = 0;
+    c5r_link_set_rpt(0);
+}
 
 static void test_link(void)
 {
@@ -172,6 +433,9 @@ static void test_link(void)
 
     c5r_call_enc("N0CALL", &me);
     c5r_link_init(me, 5);
+    /* an in-tolerance TIME: counts as heard, so no start-up TIME disturbs this 36 s scenario */
+    c5r_rx_ref_ms = local_ms;
+    c5r_link_on_frame(f, time_frame(me, 9, local_ms + c5r_clock_ofs, f));
     memcpy(f, v->frame, v->flen);
     c5r_link_on_frame(f, v->flen);
     CHECK(msg_count == 1 && !strcmp(last_text, "hello"), "message not delivered");
@@ -290,6 +554,8 @@ int main(void)
 #ifdef C5R_COMBINE
     test_combine();
 #endif
+    test_clock();
+    test_repeater();
     if (!vok || failures) {
         printf("%d check(s) failed\n", failures + !vok);
         return 1;

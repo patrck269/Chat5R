@@ -233,11 +233,14 @@ def decode_audio(x: np.ndarray, **kw):
 
 
 class BusyDetector:
-    """Channel busy = input RMS above level for 50 ms."""
+    """Channel busy = input RMS above level for 50 ms; with tail_ms (repeater mode, spec 4.2)
+    it stays busy that long after the audio stops, bridging pauses in speech and CW."""
 
-    def __init__(self, level=0.02, hold_ms=50):
+    def __init__(self, level=0.02, hold_ms=50, tail_ms=0):
         self.level = level
         self.need = int(FS * hold_ms / 1000)
+        self.tail = int(FS * tail_ms / 1000)
+        self.left = 0
         self.run = 0
         self.busy = False
 
@@ -249,4 +252,11 @@ class BusyDetector:
             self.run += len(x)
         else:
             self.run = 0
-        self.busy = self.run >= self.need
+        if self.run >= self.need:
+            self.left = self.tail
+            self.busy = True
+        elif self.left > 0:
+            self.left -= len(x)
+            self.busy = True
+        else:
+            self.busy = False

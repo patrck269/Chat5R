@@ -112,3 +112,18 @@ def test_busy_detector():
     assert not b.busy  # 25 ms
     b.feed(tone[1200:2400])
     assert b.busy  # 50 ms
+
+
+def test_busy_detector_tail_bridges_gaps():
+    """Repeater mode (spec 4.2): busy until 1 s after the audio, across a CW word gap."""
+    b = M.BusyDetector(0.02, tail_ms=1000)
+    tone = M.modulate_bits([1, 0] * 120)  # 200 ms
+    for k in range(0, len(tone), 480):
+        b.feed(tone[k:k + 480])
+    gap = np.zeros(480, np.float32)  # 10 ms blocks
+    for _ in range(70):  # a 700 ms word gap
+        b.feed(gap)
+    assert b.busy
+    for _ in range(40):
+        b.feed(gap)
+    assert not b.busy  # 1.1 s of quiet

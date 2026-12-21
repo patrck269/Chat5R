@@ -141,8 +141,9 @@ class AirNet:
     def __init__(self):
         self.stations, self.on_air, self.now = [], [], 0
 
-    def add(self, call, ssid, seed):
-        st = {"msgs": [], "status": [], "pongs": []}
+    def add(self, call, ssid, seed, ofs=0, ppm=0):
+        """The station's local clock = channel time * (1 + ppm/1e6) + ofs (ms)."""
+        st = {"msgs": [], "status": [], "pongs": [], "clk": lambda t: t * (1 + ppm / 1e6) + ofs}
 
         def tx(data, st=st):
             dur = 300 + (20 + len(data)) * 8 * 1000 // 1200
@@ -157,7 +158,7 @@ class AirNet:
                 st["pongs"].append((c, ss))
 
         st["link"] = L.Link(call, ssid, tx, busy, lambda h, t, st=st: st["msgs"].append((h, t)),
-                            status, rng=random.Random(seed))
+                            status, rng=random.Random(seed), ms=lambda: st["clk"](self.now))
         self.stations.append(st)
         return st
 
@@ -171,9 +172,10 @@ class AirNet:
             for t in [t for t in self.on_air if t["end"] <= self.now]:
                 self.on_air.remove(t)
                 if not t["hit"]:
+                    ref = t["start"] + 300 + F.PRE_SYNC_MS  # end of sync on air, channel time
                     for o in self.stations:
                         if o is not t["st"]:
-                            o["link"].on_frame(t["data"])
+                            o["link"].on_frame(t["data"], o["clk"](ref))
                 t["st"]["link"].tx_done()
             for st in self.stations:
                 st["link"].tick(10)
@@ -212,6 +214,108 @@ def _bcast_rate(answering, trials):
         assert a["status"][-1][0] == L.ST_SENT
         got += len(set(a["pongs"]))
     return got / (answering * trials)
+
+
+def _shared(st):
+    return st["link"].clock()
+
+
+def test_clock_converges_on_fastest():
+    """The slowest station asks; both faster ones answer; everyone ends on the fastest clock."""
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1, ofs=0)
+    b = n.add("N0CALL", 1, 2, ofs=5000)
+    c = n.add("N0CALL", 3, 3, ofs=12000)
+    a["link"].time()
+    n.run(15000)
+    want = _shared(c)
+    assert all(_shared(s) == want for s in (a, b, c))
+    assert all(s["link"].clock_synced for s in (a, b, c))
+    assert c["link"].clock_ofs == 0  # the fastest clock never moves
+
+
+def test_clock_adopt_ahead_without_answer():
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1, ofs=7000)
+    b = n.add("N0CALL", 1, 2, ofs=0)
+    mid = a["link"].time()
+    n.run(9000)
+    assert _shared(b) == _shared(a) and b["link"].clock_ofs == 7000
+    assert a["status"] == [(L.ST_SENT, mid)]
+    assert not n.on_air and b["status"] == []  # b only adopted; it transmitted nothing
+
+
+def test_clock_within_tolerance_no_change():
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1, ofs=0)
+    b = n.add("N0CALL", 1, 2, ofs=4)  # 4 ms ahead: inside +-5 ms
+    a["link"].time()
+    n.run(9000)
+    assert b["link"].clock_ofs == 0 and a["link"].clock_ofs == 0
+    assert b["link"].clock_synced
+    assert len(a["status"]) == 1 and b["status"] == []
+
+
+def test_clock_wraps_at_32_bits():
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1, ofs=(1 << 32) - 1000)  # about to wrap
+    b = n.add("N0CALL", 1, 2, ofs=10)                # ahead of a across the wrap
+    a["link"].time()
+    n.run(15000)
+    assert _shared(a) == _shared(b)
+    assert b["link"].clock_ofs == 0  # b was ahead: a moved to b
+
+
+def test_clock_learns_rate():
+    """b's clock runs 1000 ppm slow (about 1 ms/s). One TIME syncs the offset only; a second
+    one 60 s later teaches b the rate, so 10 minutes on the two still agree."""
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1)
+    b = n.add("N0CALL", 1, 2, ofs=-3000, ppm=-1000)
+    a["link"].time()
+    n.run(60000)
+    drift_without = (_shared(a) - _shared(b) + (1 << 31)) % (1 << 32) - (1 << 31)
+    assert 50 <= drift_without <= 70  # offset only: ~1 ms/s
+    a["link"].time()
+    n.run(600000)
+    err = (_shared(a) - _shared(b) + (1 << 31)) % (1 << 32) - (1 << 31)
+    assert abs(err) <= 5, err
+    assert b["link"].rate > 0 and a["link"].rate == 0
+
+
+def test_clock_time_once_after_start():
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1)
+    n.run(29000)
+    assert a["status"] == []
+    n.run(10000)
+    assert [s for s, _ in a["status"]] == [L.ST_SENT]
+    n.run(60000)
+    assert len(a["status"]) == 1  # no periodic beacons
+
+
+def test_clock_no_start_time_after_hearing_one():
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1)
+    b = n.add("N0CALL", 1, 2, ofs=3)
+    n.run(10000)
+    a["link"].time()
+    n.run(60000)
+    assert b["status"] == []  # heard a TIME within 30 s: no start-up TIME of its own
+
+
+def test_tx_stamp_rebuilds_time_frame():
+    sent = []
+    lk = L.Link("N0CALL", 0, sent.append, lambda: False, None, lambda *a: None, ms=lambda: 1000.0)
+    lk.time()
+    for _ in range(100):  # channel access: 100 ms clear plus a random slot
+        lk.tick(10)
+    assert len(sent) == 1
+    assert F.parse(sent[0])[1] == F.time_payload(1000 + 300 + F.PRE_SYNC_MS)
+    late = lk.tx_stamp(2345.4)
+    assert len(late) == len(sent[0]) and F.parse(late)[1] == F.time_payload(2345)
+    lk.tx_done()
+    assert lk.tx_stamp(5000) is None  # nothing in flight
 
 
 def test_broadcast_ping_answers_avoid_collisions():

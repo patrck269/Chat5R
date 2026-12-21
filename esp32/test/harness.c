@@ -13,7 +13,8 @@ void c5r_port_tx(const uint8_t *f, uint16_t n) { (void)f; (void)n; }
 uint8_t c5r_port_channel_busy(void) { return 0; }
 uint16_t c5r_port_rand(void) { return 0; }
 void c5r_port_on_msg(const c5r_hdr_t *h, const char *t) { (void)h; (void)t; }
-void c5r_port_on_status(uint8_t s, uint8_t i, uint32_t c, uint8_t ss) { (void)s; (void)i; (void)c; (void)ss; }
+void c5r_port_on_status(uint8_t s, uint8_t i, c5r_call_t c, uint8_t ss) { (void)s; (void)i; (void)c; (void)ss; }
+uint32_t c5r_port_ms(void) { return 0; }
 void c5r_port_host_write(const char *s, uint16_t n) { (void)s; (void)n; }
 void c5r_port_config_changed(void) {}
 uint8_t c5r_port_line_cmd(const char *c, const char *a) { (void)c; (void)a; return 0; }

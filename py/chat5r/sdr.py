@@ -27,11 +27,15 @@ def find_rtl_fm():
 class SdrSource:
     """Streams float32 audio blocks at 48 kHz to on_audio(x) from an rtl_fm subprocess."""
 
-    def __init__(self, freq_hz, on_audio, gain=None, ppm=0, squelch=0):
+    def __init__(self, freq_hz, on_audio, gain=None, ppm=0, squelch=0, fir=None):
+        """fir=9: rtl_fm's low-leakage downsampling filter; needed when a strong transmitter is
+        nearby on another frequency (it otherwise leaks in and reads as a carrier)."""
         cmd = [find_rtl_fm(), "-f", str(int(freq_hz)), "-M", "fm", "-s", str(M.FS),
                "-l", str(squelch), "-p", str(ppm)]
         if gain is not None:
             cmd += ["-g", str(gain)]
+        if fir:
+            cmd += ["-F", str(fir)]
         cmd.append("-")
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
         atexit.register(self.close)  # rtl_fm would otherwise outlive a crashed caller and hold the dongle

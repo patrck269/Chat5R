@@ -18,9 +18,9 @@ significant bit of a byte.
 - FM voice channel, wide (25 kHz) setting. FFSK, 1200 baud, tones 1200 Hz and 1800 Hz,
   continuous phase.
 - A transmission is: lead-in, preamble, sync, coded bytes, fill.
-  - Lead-in: `TXD` ms (default 300, range 100–1000) of unmodulated carrier (transmitter
-    keyed, no audio). Alternating bits here make the BK4829 receiver miss about one frame
-    in four (`spec/phy-measurements.md`).
+  - Lead-in: `TXD` ms (default 300, 700 in repeater mode (section 4.2), range 100–1000) of
+    unmodulated carrier (transmitter keyed, no audio). Alternating bits here make the
+    BK4829 receiver miss about one frame in four (`spec/phy-measurements.md`).
   - Preamble: 16 bytes `55`.
   - Sync: 4 bytes `1A CF FC 1D`, always transmitted in full. Receivers should tolerate bit
     errors in it. The reference chip receivers synchronise on `1A CF` and accept `FC 1D`
@@ -54,7 +54,7 @@ inserting `new` at bit 8. The first 16 bytes are
 | Byte | Bits | Field |
 |---|---|---|
 | 0 | 7–6 | version = 1 |
-| 0 | 5–3 | type: 0 TEXT, 1 ACK, 2 PING, 3 PONG |
+| 0 | 5–3 | type: 0 TEXT, 1 ACK, 2 PING, 3 PONG, 4 TIME (section 4.1); 5–7 reserved |
 | 0 | 2–1 | text encoding: 0 raw 8-bit, 1 packed 7-bit, 2 Huffman v1, 3 reserved |
 | 0 | 0 | ack requested |
 | 1 | 7 | reserved = 0 |
@@ -182,6 +182,91 @@ Maximum frame after sync: 40 + 204 = 244 bytes. A 44-character message is 106 by
   previously failed TEXT (same source, SSID, id, length), each payload Golay word that
   failed is replaced by the stored copy if that one decoded, before the CRC check.
 
+### 4.1 Shared clock
+
+Stations keep a shared millisecond clock in step with each other. It is not the time of
+day and starts from no particular epoch; it gives every station the same time base.
+
+- Every station has a free-running local clock in milliseconds, counted from power-on, an
+  offset that starts at 0, and a rate correction that starts at 0.
+  Shared time = local + offset + rate × (local − anchor), where anchor is the local time of
+  the last TIME frame received. Times are 32-bit values that wrap; two shared times are
+  compared by their difference taken as a signed 32-bit number.
+- **Reference instant** of a transmission: the end of the last bit of the sync word on air.
+- **TIME frame**: type 4, destination `CQ` SSID 0, ack not requested, encoding 0, payload 4
+  bytes: the sender's shared time at the reference instant of this transmission, big-endian.
+  The sender computes it as its shared time when it starts the transmission, plus the
+  lead-in, plus the preamble and sync (20 bytes, 133.3 ms), plus the delay its own hardware
+  adds between starting and the signal leaving the antenna (a measured constant per device
+  type).
+- **Receiving**: the receiver notes its local clock at the reference instant (corrected by
+  the measured receive delay of its hardware), then takes
+  `d = T − (local at reference instant + offset)`, signed, where `T` is the received time.
+  - `d > 5 ms`: the sender is ahead; set offset = offset + d.
+  - `d < −5 ms`: the sender is behind; answer with a TIME frame of its own, timed like a
+    broadcast PING answer (section 4: start 250 ms + k × 50 ms after the frame, k random in
+    0–111, check the channel first, drop the answer if it cannot start within 7 s).
+  - In every case the station now counts as synchronized.
+
+  Before applying `d`, the station re-anchors: offset becomes its current shared time at the
+  reference instant minus the local time there, and anchor becomes that local time. If it
+  was already synchronized, the previous anchor is at least 20 s back, and |d| < 2 s, `d` is
+  error that built up from a rate difference since then, so the station also sets
+  rate = rate + d / (anchor − previous anchor), limited to ±5000 ppm. The reference
+  implementations keep the rate in units of 2⁻²⁰ (about 1 ppm) and compute the correction
+  as (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 29 hours.
+
+  So every station converges on the fastest clock it hears, with no master, and shared time
+  never steps backwards. Cheap radios' processor clocks are off by up to about 0.1 %
+  (spec/phy-measurements.md); the rate correction keeps them in step between TIME frames
+  once two have been heard.
+- **When to send TIME**: when the host asks (`!CLOCK SYNC`), and once after power-on if no
+  TIME frame has been heard within 30 s. Stations send no periodic TIME beacons.
+- TIME frames are not acknowledged, not retried and not passed through the duplicate filter.
+- Through a repeater (section 4.2) every receiver hears a frame D ms after the sender sent
+  it. The sender therefore adds D to the time it puts in a TIME frame, so that it matches
+  the receivers' reference instant.
+
+### 4.2 Repeater mode
+
+A station is in repeater mode when it transmits on a different frequency from the one it
+receives on: radios decide this from the current channel at every channel change; other
+stations are told (PC program flag `--repeater`, ESP32 `!RPT 1`). In repeater mode:
+
+- **Identification**: Chat5R sends no CW identification; the operator identifies by voice
+  before and after conversations, as for any repeater contact.
+- **Tones**: the channel's CTCSS or DCS stays on during data transmissions, so the repeater
+  opens.
+- **Lead-in**: 700 ms by default (`!TXD` sets it), so the repeater has opened before the
+  preamble.
+- **Channel busy** means audio activity (tones or voice) on the received signal within the
+  last 1 s, not squelch or carrier: a repeater's silent hang carrier counts as clear. The 1 s
+  bridges the pauses inside speech and CW (a word gap at 12 wpm is 700 ms), which would
+  otherwise look clear.
+- **Repeater tails and IDs**: after any transmission a repeater may send a courtesy beep,
+  hang for several seconds, or read its own identification (CW or voice, up to about 15 s),
+  and not necessarily every time. So these timers count from the end of channel activity
+  instead of the end of the station's own frame:
+  - the 2.5 s ACK/PONG wait of the sender (capped at the BUSY limit);
+  - the 8 s window of a broadcast PING at the sender (capped at the BUSY limit), and the
+    7 s limit of each station's answer to it (paused while the channel is busy, at most
+    30 s after the PING).
+- **Answers**: ACK and directed PONG listen first: at least 250 ms after the received frame,
+  then 100 ms of clear channel, then a random 0–7 slots of 50 ms; if the channel is busy
+  again, repeat. An answer whose channel stays busy for more than 30 s is dropped; the
+  sender's retries cover it. (On simplex the fixed 250 ms delay without listening stays: the
+  responder has just received the frame, so the channel is its own.) Broadcast PONG and TIME
+  answers already listen first and are unchanged.
+- **BUSY limit** (giving up on channel access): 60 s (10 s on simplex). `!BUSYLIM <s>` sets
+  it for the current mode.
+- **Repeater delay D** (section 4.1): 0 ms by default (analog repeaters add a few ms); set
+  with `!RPT DELAY <ms>`. When a station hears its own frame come back (same source
+  address and id, within 2 s), D is measured from it: the local time of the echo's
+  reference instant minus that of its own transmission. That needs a repeater that delays
+  the signal by more than the rest of the frame after the sync (store-and-forward and
+  digital repeaters), since a station cannot receive while still transmitting. A station
+  otherwise ignores its own frames.
+
 ## 5. Host line protocol (serial, USB CDC, BLE)
 
 ASCII lines, each starting with `!`, ending with `\n` (`\r` ignored), at most 160 bytes.
@@ -197,8 +282,19 @@ section 2.1.1 (a name of up to 10 characters).
 | `!CQ <text>` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!PING <CALL-ssid>` | `!QUEUED <id>` | `!PONG <id> <CALL-ssid>` or `!FAIL <id> NOACK\|BUSY` |
 | `!PING CQ` | `!QUEUED <id>` | one `!PONG <id> <CALL-ssid>` per station that answers, then `!SENT <id>` (or `!FAIL <id> BUSY`) |
+| `!CLOCK` | `!CLOCK <shared ms> <synced 0\|1>` | |
+| `!CLOCK SYNC` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
+| `!CLOCK TRACE <0\|1>` | `!OK` | |
+| `!RPT` | `!RPT <0\|1> <D ms>` (repeater mode, delay) | |
+| `!RPT <0\|1>` | `!OK`; on radios the channel decides, so `!ERR BADCMD` | |
+| `!RPT DELAY <ms>` | `!OK` | |
+| `!BUSYLIM <s>` | `!OK` (1–600, current mode) | |
 
-Unsolicited: `!MSG <FROM-ssid> <TO-ssid or CQ> <id> <text>`.
+Unsolicited: `!MSG <FROM-ssid> <TO-ssid or CQ> <id> <text>`. The TIME frame a station sends by
+itself after power-on reports `!SENT <id>` like one the host asked for.
+With trace on, every received frame whose header decodes also gives
+`!SYNCT <shared ms> <FROM-ssid> <id>`: the receiver's shared time at that frame's reference
+instant (section 4.1). Trace is off at power-on, except in test builds.
 Errors: `!ERR BADCMD|BADCALL|TOOLONG|QFULL` (one outgoing message at a time).
 
 Default station addresses used by the reference build: PC/Digirig `N0CALL-0`, UV-K1
