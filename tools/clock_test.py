@@ -12,6 +12,11 @@ the K1 (!SYNCT, !TXREF), the Digirig + KT-8900D on the PC and, for `cal`, the RT
   python tools/clock_test.py agree [--frames 20] [--radios K1,K5] [--drift-min 10]
       Sync (two TIME rounds 30 s apart, so rates are learned), then PC frames stamped by the
       PC (its claim) and by every radio (!SYNCT); optionally wait and repeat for drift.
+  python tools/clock_test.py profile [--minutes 20] [--every 5] [--heat-at 5 --heat-n 30]
+      No TIME frames: PC frames every few seconds, each radio's stamp minus the PC's claim
+      and the K1's MCU temperature (probe !VRN), so each radio's clock drift against the PC
+      and its temperature can be compared; --heat-at makes the K1 transmit --heat-n CQs.
+      Rows go to build/clock-profile-<time>.json.
 Every run ends with a CQ "DE <callsign>" from each transmitter used.
 """
 import argparse
@@ -237,6 +242,55 @@ def cmd_agree(a):
             "pc_rx_delay": a.pc_rx_delay, "pc_tx_delay": a.pc_tx_delay, "rows": rows})
 
 
+def temp_c(raw):
+    """K1 probe temperature field (sensor << 16 | vref, 12-bit) to deg C, as App/apps/sysinfo."""
+    t, v = raw >> 16, raw & 0xFFFF
+    return None if not v else 30 + (t * 1200 / v - 760) / 2.5
+
+
+def cmd_profile(a):
+    pc = pc_station(a)
+    radios = [radio_station(n) for n in a.radios.split(",")]
+    rows = []
+    path = ROOT / "build" / f"clock-profile-{time.strftime('%Y%m%d-%H%M')}.json"
+    t0 = time.monotonic()
+    heated = False
+    try:
+        i = 0
+        while time.monotonic() - t0 < a.minutes * 60:
+            if a.heat_at and not heated and time.monotonic() - t0 >= a.heat_at * 60:
+                k1 = next(r for r in radios if r.name == "K1")
+                print(f"heating: the K1 sends {a.heat_n} CQs", flush=True)
+                for h in range(a.heat_n):
+                    m = k1.mark()
+                    k1.link.send("CQ", f"heat {h} " + "x" * 30)
+                    k1.wait(m, lambda e: e["type"] in ("sent", "fail"), 15)
+                heated = True
+            marks = {r.name: r.mark() for r in radios}
+            claim, stamps, _ = send(pc, f"prof {i}", radios)
+            row = {"t": round(time.monotonic() - t0, 1), "claim": claim}
+            for r in radios:
+                row[r.name] = None if claim is None or stamps[r.name] is None else signed(stamps[r.name] - claim)
+                vrn = [e for e in r.events[marks[r.name]:]
+                       if e["type"] == "log" and e["text"].startswith("!VRN")]
+                if vrn:
+                    f = vrn[-1]["text"].split()
+                    if len(f) > 7:
+                        row[r.name + "_temp"] = temp_c(int(f[7]))
+            rows.append(row)
+            if i % 6 == 0:
+                print(" ".join(f"{k} {v:.1f}" if isinstance(v, float) else f"{k} {v}"
+                               for k, v in row.items() if k != "claim"), flush=True)
+            i += 1
+            time.sleep(max(0.0, a.every - 1.5))
+        ident([pc] + radios)
+    finally:
+        for st in [pc] + radios:
+            st.link.close()
+        path.write_text(json.dumps({"radios": a.radios, "every": a.every, "rows": rows}))
+        print("rows:", path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pc-rx-delay", type=float, default=0.0)
@@ -250,8 +304,14 @@ def main():
     g.add_argument("--drift-min", type=float, default=0)
     g.add_argument("--sync-gap", type=float, default=40,
                    help="s between TIME rounds (the K5 misses more frames after >= 60 s of silence)")
+    p = sub.add_parser("profile")
+    p.add_argument("--radios", default="K1,K5")
+    p.add_argument("--minutes", type=float, default=20)
+    p.add_argument("--every", type=float, default=5)
+    p.add_argument("--heat-at", type=float, default=0, help="minutes in; 0 = no heating")
+    p.add_argument("--heat-n", type=int, default=30)
     a = ap.parse_args()
-    {"cal": cmd_cal, "agree": cmd_agree}[a.cmd](a)
+    {"cal": cmd_cal, "agree": cmd_agree, "profile": cmd_profile}[a.cmd](a)
 
 
 if __name__ == "__main__":

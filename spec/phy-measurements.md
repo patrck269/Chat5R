@@ -140,6 +140,15 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   TIME rounds 40 s apart, 20 PC frames): K1 − PC 19/20 frames, mean −7.2 ms, max 15 ms;
   K5 − PC 20/20, mean −5.3 ms, max 29 ms (one frame; the other 19 within 8 ms); K5 − K1
   mean −1.8 ms, max 24 ms.
+- Oscillator stability limits the time between TIMEs. K1 against the PC's USB frame clock
+  (probe build, `!UCK`, no radio traffic, 21 min, 60 s windows): −733 to −1199 ppm while
+  the MCU temperature sensor stayed between 37.5 and 38.7 °C; a 40-CQ burst warmed it about
+  0.8 °C with no consistent rate change. Tick increments form one smooth distribution, so
+  no ticks are lost. On air (`clock_test.py profile`, 30 min quiet, one frame per 30 s),
+  K1 − K5 wandered between about 0 and −240 ppm in 5–10 min stretches: both MCUs' RC
+  clocks wander independently (neither MCU has a crystal).
+  With the rate learned over the previous minute, two radios stay within 20 ms (95 %) for
+  only 30–80 s after a TIME.
 
 ## Repeater mode (spec 4.2)
 
