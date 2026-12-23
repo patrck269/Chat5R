@@ -150,6 +150,21 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   With the rate learned over the previous minute, two radios stay within 20 ms (95 %) for
   only 30–80 s after a TIME.
 
+- Header time (protocol version 2, 2026-12-22; `clock_test.py profile --every 30`, 15 min,
+  no TIME frames after the power-on ones): the PC sends a frame every 30 s and every radio
+  stamps it. K1 − PC stayed within −9…+13 ms (one −33 ms at 65 s, before the rate was
+  learned), K5 − PC within 0…+14 ms (on the 15 of 29 frames the K5 reported; it misses
+  frames after silences, as above). The same run without header times had drifted to
+  −177 ms (K1) and −1033 ms (K5) in 13 min. The first try showed a gap in the rules: a PC
+  whose power-on TIME the radios adopted was never "synchronized", so its header times
+  were ignored; sending a TIME now counts as synchronizing (spec 4.1).
+- Cost on the UV-K5 V1 (60 KB flash): the header time first took 912 bytes; with the leaner
+  rules, one frame builder and shared number parsing/printing, 528. The K5 release then fits
+  by leaving `!CLOCK TRACE` to test builds and compiling the Chat5R sources with
+  `-fno-ipa-sra -fno-inline-small-functions -fno-ipa-pure-const -fno-tree-tail-merge`
+  (`tools/wsl-build.sh`; same behaviour, measured smallest), 20 bytes free. With LTO a small
+  change elsewhere moves the total by ±30–70 bytes, so measure after every change.
+
 ## Repeater mode (spec 4.2)
 
 - Busy on a radio: `REG_6F<6:0>` follows received audio, in opposite directions on the two
@@ -238,6 +253,42 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   at the K1's frame tail) are lost; on air the exchange is complete (K1 ↔ K5 simplex: every
   K5 → K1 message TEXT ×1 ACK ×1). K1 ↔ PC and K5 ↔ PC simplex: 10/10 first try each, the
   44-character message and its ACK in 2.72–2.94 s.
+
+## Squelch and range
+
+`tools/squelch_test.py` (2026-12-22): the K5 sends CQ frames at a lowered PA bias (low-power
+calibration as in `tools/margin.py`, restored after); the K1 rotates its squelch level frame
+by frame; the KT-8900D's audio (the PC's receiver) is recorded raw; the RTL-SDR (no squelch)
+shows which frames were on the air.
+
+| K5 bias | SDR saw | K1 squelch 0 | K1 squelch 9 | KT decoded | KT audio RMS |
+|---|---|---|---|---|---|
+| 7 | 23/24 | 6/12 | 7/11 | 0/23 | 0.0046 (muted) |
+| 9 | 24/24 | 11/12 | 12/12 | 24/24 | 0.65 |
+| 11 | 24/24 | 12/12 | 12/12 | 24/24 | 0.65 |
+| 15 (normal) | 24/24 | 11/12 | 12/12 | 24/24 | 0.61 |
+
+An earlier run at bias 7 with squelch 0/3/6/9 gave 5, 0, 4, 2 of 10: no trend.
+
+- The radios' FFSK receiver does not depend on the squelch setting: squelch 9 decoded as
+  well as squelch 0 at the edge of range. Squelch still matters on simplex for channel
+  busy (listen before talk uses the squelch-open flag; squelch 0 reads as always busy, so
+  broadcast answers and own messages wait).
+- The PC's receive path is gated by the KT's squelch: at bias 7 the KT's audio stayed muted
+  (RMS 0.0046 against 0.65 when open, idle 0.0011) for every frame the SDR received and the
+  K1 decoded half of. Weak stations' frames never reach the PC's modem, while the stations
+  hear the 50 W KT well: pings and messages from the PC to a distant radio arrive, its
+  answers do not. Lowering the KT's squelch helps only as far as the PC's busy detector
+  tolerates the noise it then passes (it treats audio as a busy channel); an unsquelched
+  receive path (the RTL-SDR, or a discriminator output) avoids the trade-off.
+
+## PC pings (2026-12-22)
+
+On the bench every PC ping was answered: CQ and direct, both radios, 8/8 each, also after
+90 s of silence (6/6), with the radios in their stored settings (K5 power 7, dual watch 2;
+K1 dual watch 1, 6/6 direct and 6/6 CQ). No firmware fault reproduced; the failure the user
+saw fits the KT squelch result above (answers too weak to open the PC side), and test runs
+had left the radios at power level 1 in RAM (`!RADIO … W 1 3` in the tools) until a restart.
 
 ## Sync tolerance
 

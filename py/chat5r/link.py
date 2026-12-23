@@ -1,6 +1,7 @@
 """Chat5R link layer (Python port of core/c5r_link.c): ACK/retry, PING/PONG, duplicates,
 channel access, retry combining, shared clock. Driven by tick(ms); the owner supplies the
 callbacks."""
+import dataclasses
 import random
 import threading
 import time
@@ -22,6 +23,8 @@ BCAST_STEPS = 112
 BCAST_ANSWER_MS = 7000
 BCAST_WAIT_MS = 8000
 TIME_TOL_MS = 5         # spec 4.1: adopt or answer beyond +-5 ms
+HDR_TOL_MS = 10         # header time: answer a sender behind by more than this
+HDR_WINDOW_MS = 2000    # header time: used within +-2 s (16 bits wrap at 65.536 s)
 TIME_BOOT_MS = 30000    # send one TIME if none heard this long after start
 RATE_MIN_MS = 20000     # learn the clock rate over at least this span
 RATE_SPAN_MAX = 1 << 25  # 9.3 h: measure from a new base beyond (as the C core's 32-bit math)
@@ -63,7 +66,8 @@ class Link:
         self.base_shared = 0
         self.rate = 0               # clock rate correction, units of 2^-20
         self.time_done = False      # a TIME was heard or sent: no start-up TIME
-        self.tx_hdr = None          # header of the frame being transmitted
+        self.tx_hdr = None          # header of the frame being transmitted (with its time)
+        self.tx_payload = b""
         self.tx_ref = 0             # local ms of the end of sync of our last transmission
         self.rpt = False            # repeater mode (spec 4.2); use set_rpt()
         self.rpt_delay_ms = 0       # repeater delay D
@@ -150,20 +154,35 @@ class Link:
         with self.lock:
             self.txd_ms = self.txd_mode[self.rpt] = ms
 
-    def _time_payload(self, ref_ms):
+    def _shared_at_rx(self, ref_ms):
         # through a repeater the receivers hear it D later (spec 4.1)
-        return F.time_payload(self.clock(ref_ms) + (self.rpt_delay_ms if self.rpt else 0))
+        return (self.clock(ref_ms) + (self.rpt_delay_ms if self.rpt else 0)) & 0xFFFFFFFF
+
+    def _stamped(self, hdr, payload, ref_ms):
+        """Frame for a reference instant at local ms ref_ms: the header time (spec 2.1) and, for
+        TIME, the payload."""
+        if hdr.type == F.T_TIME and not self.clock_synced:
+            # sending a TIME synchronizes (spec 4.1); no rate yet, so shared = local + offset
+            # holds at any instant and the rate can be measured from here
+            ref = int(round(ref_ms))
+            self.base_local, self.base_shared = ref & 0xFFFFFFFF, self.clock(ref)
+            self.clock_synced = True
+        t = self._shared_at_rx(ref_ms)
+        self.tx_hdr = dataclasses.replace(hdr, time=t & 0xFFFF if self.clock_synced else None)
+        if hdr.type == F.T_TIME:
+            payload = F.time_payload(t)
+        self.tx_payload = payload
+        return F.pad_tx(F.build(self.tx_hdr, payload))
 
     def tx_stamp(self, ref_ms):
         """Called by the owner as late as possible before the first bit leaves, with the local
-        ms of this transmission's end of sync on air. If the frame being sent is TIME, returns it
-        rebuilt (same length) for that instant; otherwise None."""
+        ms of this transmission's end of sync on air. Returns the frame being sent rebuilt (same
+        length) for that instant, or None if nothing is in flight."""
         with self.lock:
             self.tx_ref = ref_ms
-            h = self.tx_hdr
-            if not self.tx_active or h is None or h.type != F.T_TIME:
+            if not self.tx_active or self.tx_hdr is None:
                 return None
-            return F.pad_tx(F.build(h, self._time_payload(ref_ms)))
+            return self._stamped(self.tx_hdr, self.tx_payload, ref_ms)
 
     def busy_out(self):
         return self.state != O_IDLE
@@ -197,10 +216,7 @@ class Link:
 
     def _transmit(self, which, hdr, payload):
         self.tx_ref = self.ms() + self.txd_ms + F.PRE_SYNC_MS
-        if hdr.type == F.T_TIME:
-            payload = self._time_payload(self.tx_ref)
-        data = F.pad_tx(F.build(hdr, payload))
-        self.tx_hdr = hdr
+        data = self._stamped(hdr, payload, self.tx_ref)
         self.tx_active = which
         if which == "out":
             self.state = O_TX
@@ -287,7 +303,22 @@ class Link:
         self.resp = {"due": due, "hdr": hdr, "sense": sense, "limit": limit, "lbt": [0, -1],
                      "cap": self.now + RPT_ANSWER_MS}
 
-    def _time_rx(self, t, h, ref_ms):
+    def _respond_time(self, h):
+        """Answer with our TIME, timed like a broadcast PING answer (spec 4.1)."""
+        self._respond(F.T_TIME, F.Header(h.type, 0, False, 0, h.msg_id, h.src, h.src_ssid, "CQ", 0))
+        self.resp["hdr"] = F.make_time(self.call, self.ssid, h.msg_id, 0)[0]
+
+    def _clock_rx(self, h, ref_ms):
+        """A synchronized sender's header time within +-2 s of our clock counts like a TIME
+        frame (spec 4.1); TIME frames are handled with their payload."""
+        if h.type == F.T_TIME or h.time is None:
+            return
+        ref = int(round(ref_ms))
+        d = (h.time - self.clock(ref) + (1 << 15)) % (1 << 16) - (1 << 15)
+        if abs(d) <= HDR_WINDOW_MS:  # 16 bits wrap at 65.536 s
+            self._time_rx((self.clock(ref) + d) & 0xFFFFFFFF, h, ref_ms, HDR_TOL_MS)
+
+    def _time_rx(self, t, h, ref_ms, answer_tol=TIME_TOL_MS):
         ref = int(round(ref_ms))
         d = (t - self.clock(ref) + (1 << 31)) % (1 << 32) - (1 << 31)
         since = (ref - self.anchor) & 0xFFFFFFFF
@@ -308,9 +339,8 @@ class Link:
             self.rate = -r if err < 0 else r  # in units of 2^-20, as the C core
         if d > TIME_TOL_MS:  # sender is ahead: adopt
             self.clock_ofs = (self.clock_ofs + d) & 0xFFFFFFFF
-        elif d < -TIME_TOL_MS:  # sender is behind: answer with ours, like a broadcast PING answer
-            self._respond(F.T_TIME, h)
-            self.resp["hdr"] = F.make_time(self.call, self.ssid, h.msg_id, 0)[0]
+        elif d < -answer_tol:  # sender is behind: answer with ours, like a broadcast PING answer
+            self._respond_time(h)
         if rebase:
             self.base_local = ref & 0xFFFFFFFF
             self.base_shared = (ref + self.clock_ofs) & 0xFFFFFFFF  # shared time at ref, as adopted
@@ -348,6 +378,7 @@ class Link:
                         and 0 <= ref_ms - self.tx_ref < ECHO_MS):
                     self.rpt_delay_ms = int(round(ref_ms - self.tx_ref))
                 return
+            self._clock_rx(h, ref_ms)
             directed = h.dst == self.call and h.dst_ssid in (self.ssid, F.SSID_ANY)
             if not directed and F.call_encode(h.dst) != F.CQ:
                 return

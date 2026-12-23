@@ -47,6 +47,7 @@ static uint32_t bits27(const uint8_t *b, int at)
 
 static void hdr_from_bytes(const uint8_t *b, c5r_hdr_t *h)
 {
+    memset(h, 0, sizeof *h);
     h->type = (b[0] >> 3) & 7; h->enc = (b[0] >> 1) & 3; h->ack_req = b[0] & 1; h->len = b[1]; h->id = b[2];
     h->src_ssid = b[3] >> 4; h->dst_ssid = b[3] & 15;
     h->src.hi = bits27(b, 32); h->src.lo = bits27(b, 59);
@@ -66,6 +67,8 @@ static int test_vectors(void)
         uint16_t n;
 
         hdr_from_bytes(v->header, &h);
+        h.tvalid = v->tvalid;
+        h.time = v->time;
         n = c5r_build(&h, v->payload, out);
         good &= n == v->flen && !memcmp(out, v->frame, n);
         good &= c5r_tx_pad(out, n) == v->txlen && !memcmp(out, v->tx, v->txlen);
@@ -74,7 +77,7 @@ static int test_vectors(void)
         memcpy(frame, v->frame, v->flen);
         good &= c5r_parse_header(frame, &hp, hb) == 0 && !memcmp(hb, v->header, C5R_HDR_BYTES);
         good &= c5r_call_eq(hp.src, h.src) && c5r_call_eq(hp.dst, h.dst) && hp.src_ssid == h.src_ssid &&
-                hp.dst_ssid == h.dst_ssid;
+                hp.dst_ssid == h.dst_ssid && hp.tvalid == v->tvalid && hp.time == v->time;
         if (h.len) {
             good &= c5r_payload_words(frame, h.len, words, fail) == 0;
             good &= c5r_payload_check(hb, h.len, words, payload) == 0 && !memcmp(payload, v->payload, h.len);
@@ -170,14 +173,34 @@ static void test_addr(void)
 
 static void ticks(int ms) { while (ms > 0) { local_ms += 10; c5r_link_tick(10); ms -= 10; } }
 
-/* TIME frame from src-ssid carrying shared time t */
-static uint16_t time_frame(c5r_call_t src, uint8_t ssid, uint32_t t, uint8_t *f)
+/* TIME frame from src-ssid carrying shared time t; synced: the sender is synchronized */
+static uint16_t time_frame_s(c5r_call_t src, uint8_t ssid, uint32_t t, uint8_t synced, uint8_t *f)
 {
     c5r_hdr_t h;
     uint8_t p[4];
     p[0] = (uint8_t)(t >> 24); p[1] = (uint8_t)(t >> 16); p[2] = (uint8_t)(t >> 8); p[3] = (uint8_t)t;
     memset(&h, 0, sizeof h);
     h.type = C5R_TIME; h.len = 4; h.src = src; h.src_ssid = ssid; h.dst = C5R_CALL_CQ;
+    h.tvalid = synced;
+    h.time = synced ? (uint16_t)t : 0;
+    return c5r_build(&h, p, f);
+}
+
+static uint16_t time_frame(c5r_call_t src, uint8_t ssid, uint32_t t, uint8_t *f)
+{
+    return time_frame_s(src, ssid, t, 1, f);
+}
+
+/* TEXT to CQ from src-ssid whose header carries time `t` (low 16 bits) */
+static uint16_t text_frame(c5r_call_t src, uint8_t ssid, uint8_t synced, uint16_t t, uint8_t *f)
+{
+    c5r_hdr_t h;
+    uint8_t p[C5R_MAX_PAYLOAD];
+    memset(&h, 0, sizeof h);
+    h.type = C5R_TEXT; h.src = src; h.src_ssid = ssid; h.dst = C5R_CALL_CQ; h.id = 77;
+    h.len = c5r_text_encode("hi", p, &h.enc);
+    h.tvalid = synced;
+    h.time = synced ? t : 0;
     return c5r_build(&h, p, f);
 }
 
@@ -311,6 +334,68 @@ static void test_clock(void)
         CHECK(drift >= -3 && drift <= 3, "rate: jittered TIMEs, %d ms off after 80 s", drift);
     }
 
+    /* header time (spec 4.1): a synchronized station follows the header time of any frame */
+    c5r_link_init(me, 5);
+    c5r_clock_ofs = 0;
+    local_ms = 100000;
+    c5r_rx_ref_ms = local_ms;
+    n = time_frame(peer, 1, 500000, f);             /* synced to the network */
+    c5r_link_on_frame(f, n);
+    tx_count = 0;
+    c5r_rx_ref_ms = local_ms + 1000;
+    n = text_frame(peer, 1, 1, (uint16_t)(500000 + 1000 + 40), f);  /* sender 40 ms ahead */
+    c5r_link_on_frame(f, n);
+    CHECK(c5r_clock_at(local_ms + 1000) == 500000 + 1000 + 40, "header time ahead: %u",
+          c5r_clock_at(local_ms + 1000));
+    c5r_rx_ref_ms = local_ms + 2000;
+    n = text_frame(peer, 1, 1, (uint16_t)(500000 + 2000 + 40 - 8), f); /* 8 ms behind: in tolerance */
+    c5r_link_on_frame(f, n);
+    ticks(8000);
+    CHECK(tx_count == 0 && c5r_clock_at(local_ms - 8000 + 2000) == 500000 + 2040,
+          "header time 8 ms behind: %d tx", tx_count);
+    c5r_rx_ref_ms = local_ms;
+    n = text_frame(peer, 1, 1, (uint16_t)(c5r_clock_at(local_ms) - 30), f);  /* 30 ms behind */
+    c5r_link_on_frame(f, n);
+    ticks(7500);
+    CHECK(tx_count == 1 && sent_time() != ~0u, "header time 30 ms behind: %d tx, no TIME", tx_count);
+    /* beyond +-2 s (16 bits wrap at 65.536 s) or from a sender not synchronized: ignored */
+    tx_count = 0;
+    {
+        const uint32_t before = c5r_clock_at(local_ms);
+        c5r_rx_ref_ms = local_ms;
+        n = text_frame(peer, 1, 1, (uint16_t)(before + 9000), f);
+        c5r_link_on_frame(f, n);
+        n = text_frame(peer, 1, 0, 0, f);
+        c5r_link_on_frame(f, n);
+        ticks(7500);
+        CHECK(c5r_clock_at(local_ms - 7500) == before && tx_count == 0,
+              "header time 9 s off or unsynchronized: used, %d tx", tx_count);
+    }
+    /* our frames carry the header time: S set once synchronized, low 16 bits of shared time
+     * at the (late re-stamped) reference instant */
+    tx_count = 0;
+    stamp_ref = local_ms + 555;
+    c5r_link_send(peer, 1, "hi");
+    ticks(600);
+    stamp_ref = 0;
+    {
+        uint8_t g[C5R_MAX_FRAME], hb[C5R_HDR_BYTES];
+        c5r_hdr_t q;
+        memcpy(g, last_tx, last_tx_len);
+        CHECK(tx_count == 1 && !c5r_parse_header(g, &q, hb) && q.tvalid &&
+              q.time == (uint16_t)c5r_clock_at(local_ms - 600 + 555), "TX header time %u", q.time);
+    }
+
+    /* a station not yet synchronized takes a header time within +-2 s like a TIME frame */
+    c5r_link_init(me, 5);
+    c5r_clock_ofs = 0;
+    local_ms = 5000;
+    tx_count = 0;
+    c5r_rx_ref_ms = local_ms;
+    n = text_frame(peer, 1, 1, (uint16_t)(local_ms + 40), f);
+    c5r_link_on_frame(f, n);
+    CHECK(c5r_clock_synced && c5r_clock_at(local_ms) == local_ms + 40, "unsynced: header time");
+
     /* power-on: one TIME after 30 s if none heard, never again */
     c5r_link_init(me, 5);
     c5r_clock_ofs = 0;
@@ -319,6 +404,7 @@ static void test_clock(void)
     CHECK(tx_count == 0, "start-up TIME too early");
     ticks(700);
     CHECK(tx_count == 1 && sent_time() != ~0u, "no start-up TIME");
+    CHECK(c5r_clock_synced, "sending a TIME did not synchronize");
     ticks(60000);
     CHECK(tx_count == 1, "periodic TIME");
 }
@@ -530,7 +616,7 @@ static void test_link(void)
         while (*in)
             c5r_line_rx((uint8_t)*in++);
     }
-    CHECK(strstr(host_out, "!INFO Chat5R 1 PC 0.1.0 N0CALL-5\r\n") != 0, "INFO: %s", host_out);
+    CHECK(strstr(host_out, "!INFO Chat5R 2 PC 0.1.0 N0CALL-5\r\n") != 0, "INFO: %s", host_out);
     CHECK(strstr(host_out, "!QUEUED ") != 0, "QUEUED missing");
     CHECK(strstr(host_out, "!ERR BADCALL") != 0, "BADCALL missing");
     CHECK(strstr(host_out, "!ERR QFULL") != 0, "QFULL missing");

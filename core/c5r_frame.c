@@ -138,7 +138,7 @@ void c5r_hdr_pack(const c5r_hdr_t *h, uint8_t hb[C5R_HDR_BYTES])
 {
     uint8_t pos = 32;
     memset(hb, 0, C5R_HDR_BYTES);
-    hb[0] = (uint8_t)(0x40 | (h->type << 3) | (h->enc << 1) | (h->ack_req ? 1 : 0));   /* version 1 */
+    hb[0] = (uint8_t)(0x80 | (h->type << 3) | (h->enc << 1) | (h->ack_req ? 1 : 0));   /* version 2 */
     hb[1] = h->len;
     hb[2] = h->id;
     hb[3] = (uint8_t)((h->src_ssid << 4) | (h->dst_ssid & 0xF));
@@ -213,22 +213,26 @@ static void word_put(uint8_t *t, uint8_t odd, uint16_t d)
 
 uint16_t c5r_build(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out)
 {
-    uint8_t hb[C5R_HDR_BYTES + 3];
-    uint16_t chk, n = C5R_HDR_SPAN;
+    uint8_t hx[C5R_HDR_BYTES + 3];
+    uint16_t chk, hcrc, n = C5R_HDR_SPAN;
 
-    c5r_hdr_pack(h, hb);
-    chk = c5r_crc16(hb, C5R_HDR_BYTES, 0xFFFF) & 0xFFF;
-    hb[C5R_HDR_BYTES] = (uint8_t)(chk >> 4);
-    hb[C5R_HDR_BYTES + 1] = (uint8_t)(chk << 4);
-    hb[C5R_HDR_BYTES + 2] = 0;
-    /* 13 words: 12 from the header bytes; word 12 (even) = the check */
-    encode_block(out, 13, hb);
-    out[C5R_HDR_CODED] = 0;
-
+    /* 14 words: 12 from the header bytes, word 12 (even) = time bits 11-0, word 13 = check.
+     * The time is 0 when not valid; the payload CRC starts from the header without it. */
+    c5r_hdr_pack(h, hx);
+    hcrc = c5r_crc16(hx, C5R_HDR_BYTES, 0xFFFF);
+    if (h->tvalid)
+        hx[1] |= 0x80;
+    hx[C5R_HDR_BYTES - 1] |= (uint8_t)(h->time >> 12);
+    hx[C5R_HDR_BYTES] = (uint8_t)(h->time >> 4);
+    hx[C5R_HDR_BYTES + 1] = (uint8_t)(h->time << 4);
+    chk = c5r_crc16(hx, C5R_HDR_BYTES + 2, 0xFFFF) & 0xFFF;
+    hx[C5R_HDR_BYTES + 1] |= (uint8_t)(chk >> 8);
+    hx[C5R_HDR_BYTES + 2] = (uint8_t)chk;
+    encode_block(out, 14, hx);
     if (h->len) {
         uint8_t info[C5R_MAX_PAYLOAD + 2];
         uint16_t n3 = n3_of(h->len);
-        uint16_t crc = c5r_crc16(payload, h->len, c5r_crc16(hb, C5R_HDR_BYTES, 0xFFFF));
+        uint16_t crc = c5r_crc16(payload, h->len, hcrc);
         memcpy(info, payload, h->len);
         info[h->len] = (uint8_t)(crc >> 8);
         info[h->len + 1] = (uint8_t)crc;
@@ -251,20 +255,26 @@ uint16_t c5r_tx_pad(uint8_t *buf, uint16_t n)
 int c5r_parse_header(const uint8_t *in, c5r_hdr_t *h, uint8_t hb[C5R_HDR_BYTES])
 {
     uint8_t raw[C5R_HDR_CODED], t[C5R_HDR_BYTES + 3], w, pos = 32;
-    uint16_t d;
+    uint16_t d, chk;
     memset(t, 0, sizeof t);
     memcpy(raw, in, C5R_HDR_CODED);
     whiten(raw, C5R_HDR_CODED, 0);
-    for (w = 0; w < 13; w++) {
-        if (c5r_golay_dec(take_cw(raw, 13, w), &d) < 0)
+    for (w = 0; w < 14; w++) {
+        if (c5r_golay_dec(take_cw(raw, 14, w), &d) < 0)
             return -1;
         word_put(t + (w >> 1) * 3, w & 1, d);
     }
-    /* word 12 (even) landed in t[18] and the high nibble of t[19] */
-    if ((c5r_crc16(t, C5R_HDR_BYTES, 0xFFFF) & 0xFFF) !=
-        (uint16_t)((t[C5R_HDR_BYTES] << 4) | (t[C5R_HDR_BYTES + 1] >> 4)))
+    /* word 13 (odd), the check, is the low nibble of t[19] and t[20] */
+    chk = (uint16_t)(((t[C5R_HDR_BYTES + 1] & 0xF) << 8) | t[C5R_HDR_BYTES + 2]);
+    t[C5R_HDR_BYTES + 1] &= 0xF0;
+    if ((c5r_crc16(t, C5R_HDR_BYTES + 2, 0xFFFF) & 0xFFF) != chk)
         return -1;
-    if ((t[0] >> 6) != 1 || (t[1] & 0x80) || t[1] > C5R_MAX_PAYLOAD || (t[C5R_HDR_BYTES - 1] & 0x0F))
+    h->tvalid = t[1] >> 7;
+    h->time = (uint16_t)(((t[C5R_HDR_BYTES - 1] & 0xF) << 12) | (t[C5R_HDR_BYTES] << 4) |
+                         (t[C5R_HDR_BYTES + 1] >> 4));
+    t[1] &= 0x7F;
+    t[C5R_HDR_BYTES - 1] &= 0xF0;
+    if ((t[0] >> 6) != 2 || t[1] > C5R_MAX_PAYLOAD || (!h->tvalid && h->time))
         return -1;
     h->src.hi = get27(t, &pos);
     h->src.lo = get27(t, &pos);

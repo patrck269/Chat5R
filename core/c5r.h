@@ -10,9 +10,9 @@
 #define C5R_NAME_LEN 10              /* station name: callsign or username, base-40 */
 #define C5R_ADDR_MAX 14              /* "NAME-ssid" + NUL */
 #define C5R_HDR_BYTES 18
-#define C5R_HDR_CODED 39             /* 13 Golay words */
-#define C5R_HDR_SPAN 40              /* coded header + filler */
-#define C5R_MAX_FRAME 244            /* bytes after sync */
+#define C5R_HDR_CODED 42             /* 14 Golay words */
+#define C5R_HDR_SPAN 42              /* the payload block follows the header block */
+#define C5R_MAX_FRAME 246            /* bytes after sync */
 #define C5R_MAX_WORDS 68             /* payload Golay words, max */
 #define C5R_SSID_ANY 15
 
@@ -33,6 +33,8 @@ static inline uint8_t c5r_call_eq(c5r_call_t a, c5r_call_t b)
 typedef struct {
     uint8_t type, enc, ack_req, len, id;
     uint8_t src_ssid, dst_ssid;
+    uint8_t tvalid;                  /* sender synchronized: time is valid (spec 2.1) */
+    uint16_t time;                   /* low 16 bits of the sender's shared time (0 if !tvalid) */
     c5r_call_t src, dst;
 } c5r_hdr_t;
 
@@ -57,15 +59,18 @@ int c5r_addr_parse(const char *s, c5r_call_t *call, uint8_t *ssid, uint8_t *used
 /* name+ssid -> "NAME-ssid"; out needs C5R_ADDR_MAX bytes. Returns length. */
 uint8_t c5r_addr_fmt(c5r_call_t call, uint8_t ssid, char *out);
 
+/* The 18 header bytes without the time (byte 1 bit 7 and the last 4 bits zero); the payload
+ * CRC covers these. */
 void c5r_hdr_pack(const c5r_hdr_t *h, uint8_t hb[C5R_HDR_BYTES]);
 uint16_t c5r_frame_len(uint8_t payload_len);
-/* Build bytes after sync into out (C5R_MAX_FRAME). Returns length. */
+/* Build bytes after sync into out (C5R_MAX_FRAME). Returns length. h->time must be 0 when
+ * !h->tvalid. */
 uint16_t c5r_build(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out);
 /* Append the whitened tail fill (spec section 1) to a built frame of n bytes; buf must hold
  * the result (at most C5R_MAX_FRAME + 6). Returns the padded length m, with m + 2 a multiple of 8. */
 uint16_t c5r_tx_pad(uint8_t *buf, uint16_t n);
 /* Parse the first C5R_HDR_CODED bytes after sync (whitened). Returns 0 on success; hb gets
- * the C5R_HDR_BYTES header bytes. */
+ * the C5R_HDR_BYTES header bytes without the time (as c5r_hdr_pack). */
 int c5r_parse_header(const uint8_t *in, c5r_hdr_t *h, uint8_t hb[C5R_HDR_BYTES]);
 /* Decode the payload block of a complete received frame. Dewhitens frame[C5R_HDR_SPAN..] in place.
  * words gets 12-bit values; bit w of fail (9 bytes) set for failed words. Returns failed count. */
@@ -114,10 +119,10 @@ uint32_t c5r_clock(void);
 uint32_t c5r_clock_at(uint32_t local);
 /* Queue a TIME frame to CQ. Returns id or C5R_ERR_QFULL. */
 int c5r_link_time(void);
-/* Ports call this during c5r_port_tx, as late as possible before the first bit leaves:
- * if the frame being sent is TIME, it is rebuilt in place (same length) for a reference
- * instant at local ms `ref` (end of sync on air). Otherwise nothing happens. Without the
- * call a TIME frame carries now + lead-in + C5R_PRE_SYNC_MS, taken when it was built. */
+/* Ports call this during c5r_port_tx, as late as possible before the first bit leaves: the
+ * frame being sent is rebuilt in place (same length) with its header time (and a TIME frame's
+ * payload) for a reference instant at local ms `ref` (end of sync on air). Without the call a
+ * frame carries now + lead-in + C5R_PRE_SYNC_MS, taken when it was built. */
 void c5r_link_tx_stamp(uint32_t ref);
 
 /* ---- repeater mode (spec section 4.2) ---- */
@@ -133,6 +138,14 @@ void c5r_line_rx(uint8_t byte);
 void c5r_line_msg(const c5r_hdr_t *h, const char *text);
 void c5r_line_status(uint8_t status, uint8_t id, c5r_call_t call, uint8_t ssid);
 void c5r_line_synct(const c5r_hdr_t *h);
+/* Build a reply line for the host: begin with a prefix, add text and decimal numbers, end
+ * (adds CR LF and writes it with c5r_port_host_write). */
+void c5r_o_begin(const char *s);
+void c5r_o_str(const char *s);
+void c5r_o_num(uint32_t v);
+void c5r_o_end(void);
+/* Decimal digits at s into *v (saturating at ~0u); returns the end, or 0 if none. */
+const char *c5r_parse_u32(const char *s, uint32_t *v);
 
 #include "c5r_port.h"
 

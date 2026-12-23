@@ -271,6 +271,7 @@ def test_clock_learns_rate():
     one 60 s later teaches b the rate, so 10 minutes on the two still agree."""
     n = AirNet()
     a = n.add("N0CALL", 0, 1)
+    a["link"].clock_synced = True  # the network's time: its TIMEs are not requests
     b = n.add("N0CALL", 1, 2, ofs=-3000, ppm=-1000)
     a["link"].time()
     n.run(60000)
@@ -288,6 +289,7 @@ def test_clock_rate_ignores_sender_behind():
     others a rate: they answer it, it adopts, and their own rate stays as it was."""
     n = AirNet()
     a = n.add("N0CALL", 0, 1)
+    a["link"].clock_synced = True  # the network's time: its TIMEs are not requests
     b = n.add("N0CALL", 1, 2, ofs=-3000, ppm=-1000)
     a["link"].time()
     n.run(60000)
@@ -360,6 +362,76 @@ def test_clock_no_start_time_after_hearing_one():
     a["link"].time()
     n.run(60000)
     assert b["status"] == []  # heard a TIME within 30 s: no start-up TIME of its own
+
+
+def _diff(a, b):
+    return (_shared(a) - _shared(b) + (1 << 31)) % (1 << 32) - (1 << 31)
+
+
+def _times_on_air(n, sent):
+    return [d for d in sent if F.parse_header(d)[0].type == F.T_TIME]
+
+
+def _sync_pair(n, slow_ppm):
+    """a sends the first TIME (b, behind, adopts it and does not answer): sending makes a
+    synchronized, so its later header times count. b: clock slow_ppm off, no rate yet."""
+    a = n.add("N0CALL", 0, 1)
+    b = n.add("N0CALL", 1, 2, ofs=-3000, ppm=slow_ppm)
+    a["link"].time()
+    n.run(9000)
+    assert b["link"].clock_synced and abs(_diff(a, b)) <= 5 + abs(slow_ppm) * 9 // 1000
+    return a, b
+
+
+def test_header_time_keeps_clocks_in_step_without_time_frames():
+    """Spec 4.1: every frame's header time counts. b's clock is 1000 ppm slow; a and b chat
+    every 30 s for 10 min; once the second frame has taught b the rate they stay within
+    10 ms of each other, with no TIME frame sent (without the header time they would end
+    ~600 ms apart)."""
+    n = AirNet()
+    a, b = _sync_pair(n, -1000)
+    sent = []
+    for st in (a, b):
+        tx = st["link"]._tx
+        st["link"]._tx = lambda d, tx=tx: (sent.append(d), tx(d))
+    worst = 0
+    for k in range(20):
+        src, dst = (a, b) if k % 2 == 0 else (b, a)
+        src["link"].send("N0CALL", dst["link"].ssid, f"msg {k}")
+        n.run(30000)
+        if k >= 2:
+            worst = max(worst, abs(_diff(a, b)))
+    assert worst <= 10, worst
+    assert not _times_on_air(n, sent)
+    assert all([s for s, _ in st["status"]].count(L.ST_ACK) == 10 for st in (a, b))
+
+
+def test_header_time_out_of_window_is_ignored():
+    """Two clocks 100 s apart: header times differ by more than 2 s modulo 65.536 s (16 bits
+    cannot tell how far), so neither moves and no TIME is sent; TIME frames merge them."""
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1)
+    b = n.add("N0CALL", 1, 2, ofs=100_000)
+    for st in (a, b):
+        st["link"].clock_synced = st["link"].time_done = True
+    before = _diff(a, b)
+    a["link"].send("N0CALL", 1, "hello")
+    n.run(10000)
+    assert _diff(a, b) == before and not n.on_air
+    assert [s for s, _ in a["status"]] == [L.ST_ACK]
+
+
+def test_header_time_syncs_a_station_close_enough():
+    """A station not yet synchronized whose clock is within 2 s takes a header time like a
+    TIME frame, and from then on marks its own frames synchronized."""
+    n = AirNet()
+    a = n.add("N0CALL", 0, 1)
+    a["link"].clock_synced = True
+    b = n.add("N0CALL", 1, 2, ofs=-700)
+    b["link"].time_done = True
+    a["link"].send("CQ", 0, "hello")
+    n.run(5000)
+    assert b["link"].clock_synced and abs(_diff(a, b)) <= 2
 
 
 def test_tx_stamp_rebuilds_time_frame():

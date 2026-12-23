@@ -66,6 +66,27 @@ last status. A message arriving while the radio is idle on the main screen opens
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
+### Channels and radio settings
+
+Two memory channels, simplex, FM wide, high power, no tones:
+
+| Name | Frequency | Why |
+|---|---|---|
+| `C5R PRI` | 144.930 MHz | T-MARC (Maryland/DC) "Simplex / Packet" segment 144.91–144.95; clear of APRS (144.390), the 145.01–145.09 packet segment used by the Maryland Winlink network (e.g. K3DO on 145.090) and the 144.97–144.99 hotspot segment |
+| `C5R SEC` | 145.570 MHz | T-MARC FM simplex segment 145.50–145.76, away from the 146.52 calling frequency and the 145.77–145.79 hotspot and 145.80+ satellite segments |
+
+A 17-minute RTL-SDR scan of 144.9–147.6 MHz at home found no activity on either (nor on the
+rest of the simplex and packet segments) apart from our own transmissions; a short scan
+from one indoor antenna is weak evidence, so listen before using them.
+`python tools/channels.py program K5|K1` writes them into the first free memory channels
+(K5: 45 and 46; K1: 1 and 2) and never overwrites a used one.
+
+For Chat5R, turn **dual watch off**: a radio watching two channels misses frames sent while
+it listens to the other one. The radios' FFSK receiver does not depend on the squelch
+setting (decoding was the same at squelch 0 and 9), but simplex Chat5R uses squelch to see a
+busy channel, so leave it at a normal level (not 0). On the PC side the KT-8900D's squelch
+does matter: the PC only hears what the KT lets through (see `spec/phy-measurements.md`).
+
 Updating without the PTT-at-power-on combination, radio on normally with its cable in:
 `python tools/k1flash.py update` (K1) and `python tools/k5flash.py update` (K5 V1). The K5
 needs the PTT combination once, for a build that has the bootloader reset; after that the
@@ -77,10 +98,12 @@ PTT) while the radio restarts into its bootloader.
 Stations keep a shared millisecond clock in step (spec section 4.1); it is not the time of day.
 `!CLOCK` (or `/clock` in the PC chat) shows it, `!CLOCK SYNC` (`/clock sync`) sends a TIME
 frame, and every station moves to the fastest clock it hears. A station also sends one TIME
-by itself 30 s after power-on if it heard none. Cheap radios' clocks run up to about 0.1 %
-off; after a second TIME at least 20 s after the first they correct their rate too, so sync
-twice a couple of minutes apart before relying on it. `!CLOCK TRACE 1` (`/trace on`) prints
-`!SYNCT <shared ms> <from> <id>` for every frame received.
+by itself 30 s after power-on if it heard none. Every frame also carries the low 16 bits of
+its sender's clock, so stations that exchange any traffic stay in step without more TIME
+frames. Cheap radios' clocks run up to about 0.1 % off and wander; after times at least
+20 s apart they correct their rate too. `!CLOCK TRACE 1` (`/trace on`) prints
+`!SYNCT <shared ms> <from> <id>` for every frame received (not on the UV-K5 V1 release
+build, which is short of flash: use a test build there).
 
 ## Repeaters
 

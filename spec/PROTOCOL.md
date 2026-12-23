@@ -1,4 +1,4 @@
-# Chat5R protocol, version 1
+# Chat5R protocol, version 2
 
 Chat5R is a text-chat protocol for FM voice radios. It is publicly documented so that any
 station can decode it. It carries no encryption: every field below is sent in the clear and
@@ -39,29 +39,34 @@ significant bit of a byte.
 ## 2. Frame (after sync)
 
 ```
-[ header block: 39 coded bytes ][ filler 00 ][ payload block: 0 or 2*N3 coded bytes ]
+[ header block: 42 coded bytes ][ payload block: 0 or 2*N3 coded bytes ]
 ```
 
-All bytes after sync, including the filler, are XORed with the PN9 whitening sequence:
+All bytes after sync are XORed with the PN9 whitening sequence:
 a 9-bit LFSR, initial value `1FF`; for each byte, output the low 8 bits of the register,
 then shift 8 times, each time computing `new = bit0 XOR bit5`, shifting right by one and
 inserting `new` at bit 8. The first 16 bytes are
 `FF E1 1D 9A ED 85 33 24 EA 7A D2 39 70 97 57 0A`. The sequence restarts for every frame
 (it starts at the first header byte).
 
-### 2.1 Header (18 bytes)
+### 2.1 Header (18 bytes and a time)
 
 | Byte | Bits | Field |
 |---|---|---|
-| 0 | 7–6 | version = 1 |
+| 0 | 7–6 | version = 2 |
 | 0 | 5–3 | type: 0 TEXT, 1 ACK, 2 PING, 3 PONG, 4 TIME (section 4.1); 5–7 reserved |
 | 0 | 2–1 | text encoding: 0 raw 8-bit, 1 packed 7-bit, 2 Huffman v1, 3 reserved |
 | 0 | 0 | ack requested |
-| 1 | 7 | reserved = 0 |
+| 1 | 7 | S: the sender is synchronized (section 4.1) and the time field is valid |
 | 1 | 6–0 | payload length in bytes, 0–100 (before CRC) |
 | 2 | | message id (0–255, per-station counter) |
 | 3 | 7–4 / 3–0 | source SSID / destination SSID (0–14; 15 as destination = any SSID) |
-| 4–17 | | source name (54 bits), destination name (54 bits), 4 zero bits; MSB first |
+| 4–17 | | source name (54 bits), destination name (54 bits), time bits 15–12; MSB first |
+
+- **Time**: 16 bits, the low 16 bits of the sender's shared time (section 4.1) at the
+  reference instant of this transmission, computed as for a TIME frame's payload. Bits
+  15–12 are the last 4 bits of byte 17; bits 11–0 are header word 12 (below). When S = 0
+  the time is 0.
 
 - A station name is a callsign or, on bands that need none, a username: 1–10 characters
   from the base-40 alphabet, index 0–39: space, `A`–`Z`, `0`–`9`, `-`, `/`, `.`. Names are
@@ -71,17 +76,20 @@ inserting `new` at bit 8. The first 16 bytes are
   (each half is below 40⁵ < 2²⁷).
   `N0CALL` = `11EA87A1D4C000` (halves `23D50F4`, `1D4C000`); `CQ` = `42E5000000000`
   (halves `85CA00`, `0`). Destination `CQ` = broadcast.
+- Header information = 14 twelve-bit words (21 bytes by the byte-to-word rule of 2.2): the
+  18 header bytes form words 0–11, time bits 11–0 are word 12, the check is word 13.
 - Header check = low 12 bits of CRC-16/CCITT-FALSE (poly `1021`, init `FFFF`, no
-  reflection, no final XOR; `"123456789"` → `29B1`) over the 18 header bytes.
-- Header information = 18 bytes + 12-bit check = 13 twelve-bit words: the 18 bytes form
-  words 0–11 (see 2.2 for the byte-to-word rule), the check is word 12.
-  Example: TEXT, Huffman, ack requested, length 5, id `2A`, from `N0CALL-1` to `N0CALL-5`:
-  header `45 05 2A 15 47 AA 1E 87 53 00 01 1E A8 7A 1D 4C 00 00`, check `C04`.
-- A receiver rejects a header whose check fails, whose version is not 1, whose byte 1
-  bit 7 is set, whose length exceeds 100, whose last 4 bits are not zero, or whose names
-  are empty (first character a space) or have a half of 40⁵ or more.
-- Version 0 (6-character callsigns, 12-byte header) is obsolete; version 1 stations do not
-  decode it.
+  reflection, no final XOR; `"123456789"` → `29B1`) over the first 20 bytes of the header
+  information with the check's place zero: the 18 header bytes, time bits 11–4, then time
+  bits 3–0 followed by four zero bits.
+  Example: TEXT, Huffman, ack requested, length 5, id `2A`, from `N0CALL-1` to `N0CALL-5`,
+  synchronized, time `BEEF`: information
+  `85 85 2A 15 47 AA 1E 87 53 00 01 1E A8 7A 1D 4C 00 0B EE F1 9B` (check `19B`).
+- A receiver rejects a header whose check fails, whose version is not 2, whose length
+  exceeds 100, whose S bit is 0 with a time that is not 0, or whose names are empty (first
+  character a space) or have a half of 40⁵ or more.
+- Versions 0 (6-character callsigns, 12-byte header) and 1 (13-word header without the
+  time) are obsolete; version 2 stations do not decode them.
 
 ### 2.1.1 Text form of an address
 
@@ -97,7 +105,9 @@ Devices always display the SSID, so displayed addresses read back unchanged.
 Absent when length = 0 (ACK, PING and PONG always have length 0).
 
 information = payload ‖ CRC-16/CCITT-FALSE(header 18 bytes ‖ payload), big-endian ‖ zero
-padding to a multiple of 3 bytes (call that size N3).
+padding to a multiple of 3 bytes (call that size N3). The CRC covers the header bytes with
+the time cleared (byte 1 bit 7 and the last 4 bits of byte 17 zero), so every transmission
+of a frame carries the same payload block (retry combining, section 4).
 
 Every 3 bytes `b0 b1 b2` form two 12-bit words: `w0 = b0<<4 | b1>>4`,
 `w1 = (b1&0xF)<<8 | b2`.
@@ -122,11 +132,12 @@ A decoder corrects up to 3 bit errors per codeword and reports the word as faile
 
 Per block of W codewords: coded bit `k = w*24 + b` (word w, bit b, b = 0 is the codeword's
 most significant bit) is transmitted at position `p = b*W + w`; position p is bit
-`7 − (p mod 8)` of byte `p div 8`. Header block W = 13 (39 bytes). Payload block
+`7 − (p mod 8)` of byte `p div 8`. Header block W = 14 (42 bytes). Payload block
 W = 2·N3/3 (2·N3 bytes).
 
-Maximum frame after sync: 40 + 204 = 244 bytes. A 44-character message is 106 bytes
-(0.84 s with preamble and sync, plus the lead-in); ACK, PING and PONG are 40 bytes.
+Maximum frame after sync: 42 + 204 = 246 bytes. A 44-character message is 108 bytes
+(0.85 s with preamble and sync, plus the lead-in); ACK, PING and PONG are 42 bytes. With
+the fill of section 1 both take as long on air as in version 1 (110 and 46 bytes).
 
 ## 3. Text encodings
 
@@ -180,7 +191,8 @@ Maximum frame after sync: 40 + 204 = 244 bytes. A 44-character message is 106 by
   of 50 ms; if the channel is busy again, repeat. Give up after 10 s ("BUSY").
 - Retry combining (optional for receivers): when a TEXT arrives whose header matches a
   previously failed TEXT (same source, SSID, id, length), each payload Golay word that
-  failed is replaced by the stored copy if that one decoded, before the CRC check.
+  failed is replaced by the stored copy if that one decoded, before the CRC check. Retries
+  carry a new header time but the same payload block (section 2.2).
 
 ### 4.1 Shared clock
 
@@ -190,8 +202,8 @@ day and starts from no particular epoch; it gives every station the same time ba
 - Every station has a free-running local clock in milliseconds, counted from power-on, an
   offset that starts at 0, and a rate correction that starts at 0.
   Shared time = local + offset + rate × (local − anchor), where anchor is the local time of
-  the last TIME frame received. Times are 32-bit values that wrap; two shared times are
-  compared by their difference taken as a signed 32-bit number.
+  the last time received (TIME frame or header time). Times are 32-bit values that wrap;
+  two shared times are compared by their difference taken as a signed 32-bit number.
 - **Reference instant** of a transmission: the end of the last bit of the sync word on air.
 - **TIME frame**: type 4, destination `CQ` SSID 0, ack not requested, encoding 0, payload 4
   bytes: the sender's shared time at the reference instant of this transmission, big-endian.
@@ -199,21 +211,35 @@ day and starts from no particular epoch; it gives every station the same time ba
   lead-in, plus the preamble and sync (20 bytes, 133.3 ms), plus the delay its own hardware
   adds between starting and the signal leaving the antenna (a measured constant per device
   type).
-- **Receiving**: the receiver notes its local clock at the reference instant (corrected by
-  the measured receive delay of its hardware), then takes
+- **Synchronized**: a station counts as synchronized once it has received a time (a TIME
+  frame, or a header time as below) or sent a TIME frame (the others adopt or answer it).
+  A station that becomes synchronized by sending takes its own reference instant as the
+  base the rate is measured from (below). Every frame's header says whether its sender is
+  (S bit) and carries the low 16 bits of the sender's shared time (section 2.1), so every
+  frame heard keeps the clocks in step, not only TIME frames.
+- **Receiving a TIME frame**: the receiver notes its local clock at the reference instant
+  (corrected by the measured receive delay of its hardware), then takes
   `d = T − (local at reference instant + offset)`, signed, where `T` is the received time.
   - `d > 5 ms`: the sender is ahead; set offset = offset + d.
   - `d < −5 ms`: the sender is behind; answer with a TIME frame of its own, timed like a
     broadcast PING answer (section 4: start 250 ms + k × 50 ms after the frame, k random in
     0–111, check the channel first, drop the answer if it cannot start within 7 s).
   - In every case the station now counts as synchronized.
+- **Receiving any other frame with S = 1** (any destination, including frames for other
+  stations): the station takes `d16` = (header time − low 16 bits of its own shared time at
+  the reference instant), as a signed 16-bit number. If |`d16`| ≤ 2000 ms it handles
+  `T` = its own shared time at the reference instant + `d16` exactly like a TIME frame,
+  except that it answers a sender behind only beyond 10 ms (`d < −10 ms`); an ACK or PONG it
+  sends for the same frame takes the place of that answer, as it carries the station's own
+  time. Beyond ±2000 ms the header time is ignored: 16 bits cannot tell clocks whole periods
+  of 65.536 s apart; TIME frames (power-on, `!CLOCK SYNC`) bring such clocks together.
 
   Before applying `d`, the station re-anchors: offset becomes its current shared time at the
   reference instant minus the local time there, and anchor becomes that local time.
 
   The rate is measured from a **base**: the local time and the shared time (after applying
-  `d`) at the first TIME frame received. With span = local time at this reference instant
-  − base local time, if the span is at least 20 s the station sets
+  `d`) at the first time received, or at its own first TIME frame. With span = local time
+  at this reference instant − base local time, if the span is at least 20 s the station sets
   rate = ((T − base shared time) − span) / span, limited to ±5000 ppm. Measured over the whole
   span, the error from a few milliseconds of stamping jitter shrinks as TIME frames keep
   coming; a correction from the previous TIME alone stayed up to about 170 ppm off
@@ -223,8 +249,9 @@ day and starts from no particular epoch; it gives every station the same time ba
     have restarted with a clock that jumped, and the station answers it anyway, so the
     sender follows.
   - A sender ahead by more than any drift explains (d > 20 ms + 3900 ppm × time since the
-    previous TIME), a span over 2²⁵ ms (9.3 hours), or the first TIME frame: the station
-    keeps its rate and makes this reference instant the new base.
+    previous TIME), a span over 2²⁵ ms (9.3 hours), or the first time received by a station
+    not yet synchronized: the station keeps its rate and makes this reference instant the
+    new base.
 
   A station whose rate overshoots runs ahead and the others follow it, so the network's
   shared time may run slightly fast; it still agrees, which is what it is for. The reference
@@ -236,12 +263,14 @@ day and starts from no particular epoch; it gives every station the same time ba
   never steps backwards. Cheap radios' processor clocks are off by up to about 0.1 %
   (spec/phy-measurements.md); the rate correction keeps them in step between TIME frames
   once two have been heard.
-- **When to send TIME**: when the host asks (`!CLOCK SYNC`), and once after power-on if no
-  TIME frame has been heard within 30 s. Stations send no periodic TIME beacons.
+- **When to send TIME**: when the host asks (`!CLOCK SYNC`), once after power-on if no
+  TIME frame has been heard within 30 s, and when not synchronized and a synchronized
+  frame is heard (above). Stations send no periodic TIME beacons: while they exchange any
+  frames, the header times keep them in step (spec/phy-measurements.md).
 - TIME frames are not acknowledged, not retried and not passed through the duplicate filter.
 - Through a repeater (section 4.2) every receiver hears a frame D ms after the sender sent
-  it. The sender therefore adds D to the time it puts in a TIME frame, so that it matches
-  the receivers' reference instant.
+  it. The sender therefore adds D to the time it puts in a TIME frame and in every header,
+  so that it matches the receivers' reference instant.
 
 ### 4.2 Repeater mode
 
@@ -291,7 +320,7 @@ section 2.1.1 (a name of up to 10 characters).
 
 | Host → device | Immediate reply | Later |
 |---|---|---|
-| `!INFO` | `!INFO Chat5R 1 <K5V1\|K1\|ESP32\|PC> <version> <CALL-ssid>` | |
+| `!INFO` | `!INFO Chat5R 2 <K5V1\|K1\|ESP32\|PC> <version> <CALL-ssid>` | |
 | `!ME <CALL-ssid>` | `!OK` or `!ERR BADCALL` | |
 | `!TXD <ms>` | `!OK` | |
 | `!SEND <CALL-ssid> <text>` | `!QUEUED <id>` | `!ACK <id>` or `!FAIL <id> NOACK\|BUSY` |
@@ -310,7 +339,9 @@ Unsolicited: `!MSG <FROM-ssid> <TO-ssid or CQ> <id> <text>`. The TIME frame a st
 itself after power-on reports `!SENT <id>` like one the host asked for.
 With trace on, every received frame whose header decodes also gives
 `!SYNCT <shared ms> <FROM-ssid> <id>`: the receiver's shared time at that frame's reference
-instant (section 4.1). Trace is off at power-on, except in test builds.
+instant (section 4.1). Trace is off at power-on, except in test builds. Devices short of
+flash may leave `!CLOCK TRACE` to test builds (the UV-K5 V1 release does; it answers
+`!ERR BADCMD`).
 Errors: `!ERR BADCMD|BADCALL|TOOLONG|QFULL` (one outgoing message at a time).
 
 Default station addresses used by the reference build: PC/Digirig `N0CALL-0`, UV-K1

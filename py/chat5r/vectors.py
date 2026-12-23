@@ -37,6 +37,14 @@ _CASES = [
 ]
 
 
+def _hdr_time(mid):
+    """Header time of a case (spec 2.1): none (sender not synchronized) for ids 5 and 40,
+    0 for id 0, otherwise spread over all 16 bits."""
+    if mid in (5, 40):
+        return None
+    return (mid * 0x9E37) & 0xFFFF
+
+
 def make():
     out = []
     for typ, src, ss, dst, ds, mid, text, forced in _CASES:
@@ -47,6 +55,8 @@ def make():
         else:
             allowed = (forced,) if forced is not None else (0, 1, 2)
             hdr, payload = f.make_text(src, ss, dst, ds, mid, text, allowed)
+        if typ != f.T_TIME:
+            hdr.time = _hdr_time(mid)
         data = f.build(hdr, payload)
         out.append({
             "type": f.TYPE_NAMES[typ],
@@ -56,7 +66,9 @@ def make():
             "src": src, "src_ssid": ss,
             "dst": dst, "dst_ssid": ds,
             "text": text,
+            "time": hdr.time,
             "header": hdr.pack().hex().upper(),
+            "info": hdr.info().hex().upper(),
             "payload": payload.hex().upper(),
             "frame": data.hex().upper(),
             "tx": f.pad_tx(data).hex().upper(),

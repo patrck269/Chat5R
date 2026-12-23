@@ -12,13 +12,13 @@ static uint8_t state; /* 0 = outside a line, 1 = collecting, 2 = discarding an o
 static char obuf[LINE_MAX + 40];
 static uint8_t olen;
 
-static void o_str(const char *s)
+void c5r_o_str(const char *s)
 {
     while (*s && olen < sizeof obuf - 3)
         obuf[olen++] = *s++;
 }
 
-static void o_num(uint32_t v)
+void c5r_o_num(uint32_t v)
 {
     char t[10];
     uint8_t n = 0;
@@ -34,16 +34,16 @@ static void o_addr(c5r_call_t call, uint8_t ssid)
 {
     char a[C5R_ADDR_MAX];
     c5r_addr_fmt(call, ssid, a);
-    o_str(a);
+    c5r_o_str(a);
 }
 
-static void o_begin(const char *s)
+void c5r_o_begin(const char *s)
 {
     olen = 0;
-    o_str(s);
+    c5r_o_str(s);
 }
 
-static void o_end(void)
+void c5r_o_end(void)
 {
     obuf[olen++] = '\r';
     obuf[olen++] = '\n';
@@ -53,31 +53,41 @@ static void o_end(void)
 
 static void reply_err(const char *e)
 {
-    o_begin("!ERR ");
-    o_str(e);
-    o_end();
+    c5r_o_begin("!ERR ");
+    c5r_o_str(e);
+    c5r_o_end();
 }
 
 static void reply_queued(int r)
 {
     if (r >= 0) {
-        o_begin("!QUEUED ");
-        o_num((uint16_t)r);
-        o_end();
+        c5r_o_begin("!QUEUED ");
+        c5r_o_num((uint16_t)r);
+        c5r_o_end();
     } else {
         reply_err(r == C5R_ERR_BADCALL ? "BADCALL" : r == C5R_ERR_TOOLONG ? "TOOLONG" : "QFULL");
     }
 }
 
+const char *c5r_parse_u32(const char *s, uint32_t *v)
+{
+    uint8_t d;
+    if ((uint8_t)(*s - '0') > 9)
+        return 0;
+    *v = 0;
+    while ((d = (uint8_t)(*s - '0')) <= 9) {
+        *v = *v >= 429496729u ? ~0u : *v * 10u + d;   /* saturates instead of wrapping */
+        s++;
+    }
+    return s;
+}
+
 /* Decimal number filling the whole string, or ~0u. */
 static uint32_t num(const char *s)
 {
-    uint32_t v = 0;
-    if (!*s)
-        return ~0u;
-    while (*s >= '0' && *s <= '9' && v < 100000u)
-        v = v * 10u + (uint32_t)(*s++ - '0');
-    return *s ? ~0u : v;
+    uint32_t v;
+    s = c5r_parse_u32(s, &v);
+    return s && !*s ? v : ~0u;
 }
 
 static uint8_t cmd_is(const char *cmd, const char *name)
@@ -104,9 +114,9 @@ static void dispatch(char *line)
         *args++ = 0;
 
     if (cmd_is(line, "INFO")) {
-        o_begin("!INFO Chat5R 1 " C5R_PLATFORM " " C5R_VERSION " ");
+        c5r_o_begin("!INFO Chat5R 2 " C5R_PLATFORM " " C5R_VERSION " ");
         o_addr(c5r_my_call, c5r_my_ssid);
-        o_end();
+        c5r_o_end();
     } else if (cmd_is(line, "ME")) {
         if (c5r_addr_parse(args, &call, &ssid, &used) || args[used] || ssid > 14 || c5r_call_eq(call, C5R_CALL_CQ)) {
             reply_err("BADCALL");
@@ -115,8 +125,8 @@ static void dispatch(char *line)
         c5r_my_call = call;
         c5r_my_ssid = ssid;
         c5r_port_config_changed();
-        o_begin("!OK");
-        o_end();
+        c5r_o_begin("!OK");
+        c5r_o_end();
     } else if (cmd_is(line, "TXD")) {
         uint16_t v = 0;
         uint8_t k = 0;
@@ -128,16 +138,16 @@ static void dispatch(char *line)
         }
         c5r_txd_ms = c5r_txd_mode[c5r_rpt] = v;
         c5r_port_config_changed();
-        o_begin("!OK");
-        o_end();
+        c5r_o_begin("!OK");
+        c5r_o_end();
     } else if (cmd_is(line, "RPT")) {
         uint32_t v;
         if (!*args) {
-            o_begin("!RPT ");
-            o_num(c5r_rpt);
-            o_str(" ");
-            o_num(c5r_rpt_delay_ms);
-            o_end();
+            c5r_o_begin("!RPT ");
+            c5r_o_num(c5r_rpt);
+            c5r_o_str(" ");
+            c5r_o_num(c5r_rpt_delay_ms);
+            c5r_o_end();
             return;
         }
         if (!strncmp(args, "DELAY ", 6) && (v = num(args + 6)) <= 60000) {
@@ -149,8 +159,8 @@ static void dispatch(char *line)
             return;
         }
         c5r_port_config_changed();
-        o_begin("!OK");
-        o_end();
+        c5r_o_begin("!OK");
+        c5r_o_end();
     } else if (cmd_is(line, "BUSYLIM")) {
         const uint32_t v = num(args);
         if (v < 1 || v > 600) {
@@ -159,8 +169,8 @@ static void dispatch(char *line)
         }
         c5r_busylim_s[c5r_rpt] = (uint16_t)v;
         c5r_port_config_changed();
-        o_begin("!OK");
-        o_end();
+        c5r_o_begin("!OK");
+        c5r_o_end();
     } else if (cmd_is(line, "SEND")) {
         if (c5r_addr_parse(args, &call, &ssid, &used) || args[used] != ' ' || c5r_call_eq(call, C5R_CALL_CQ)) {
             reply_err("BADCALL");
@@ -194,16 +204,18 @@ static void dispatch(char *line)
         if (*v)
             *v++ = 0;
         if (!*args) {
-            o_begin("!CLOCK ");
-            o_num(c5r_clock());
-            o_str(c5r_clock_synced ? " 1" : " 0");
-            o_end();
+            c5r_o_begin("!CLOCK ");
+            c5r_o_num(c5r_clock());
+            c5r_o_str(c5r_clock_synced ? " 1" : " 0");
+            c5r_o_end();
         } else if (cmd_is(args, "SYNC") && !*v) {
             reply_queued(c5r_link_time());
+#ifndef C5R_NO_TRACE
         } else if (cmd_is(args, "TRACE") && (*v == '0' || *v == '1') && !v[1]) {
             c5r_trace = (uint8_t)(*v - '0');
-            o_begin("!OK");
-            o_end();
+            c5r_o_begin("!OK");
+            c5r_o_end();
+#endif
         } else {
             reply_err("BADCMD");
         }
@@ -247,47 +259,49 @@ void c5r_line_rx(uint8_t c)
 
 void c5r_line_msg(const c5r_hdr_t *h, const char *text)
 {
-    o_begin("!MSG ");
+    c5r_o_begin("!MSG ");
     o_addr(h->src, h->src_ssid);
-    o_str(" ");
+    c5r_o_str(" ");
     if (c5r_call_eq(h->dst, C5R_CALL_CQ))
-        o_str("CQ");
+        c5r_o_str("CQ");
     else
         o_addr(h->dst, h->dst_ssid);
-    o_str(" ");
-    o_num(h->id);
-    o_str(" ");
-    o_str(text);
-    o_end();
+    c5r_o_str(" ");
+    c5r_o_num(h->id);
+    c5r_o_str(" ");
+    c5r_o_str(text);
+    c5r_o_end();
 }
 
+#ifndef C5R_NO_TRACE
 void c5r_line_synct(const c5r_hdr_t *h)
 {
-    o_begin("!SYNCT ");
-    o_num(c5r_clock_at(c5r_rx_ref_ms));
-    o_str(" ");
+    c5r_o_begin("!SYNCT ");
+    c5r_o_num(c5r_clock_at(c5r_rx_ref_ms));
+    c5r_o_str(" ");
     o_addr(h->src, h->src_ssid);
-    o_str(" ");
-    o_num(h->id);
-    o_end();
+    c5r_o_str(" ");
+    c5r_o_num(h->id);
+    c5r_o_end();
 }
+#endif
 
 void c5r_line_status(uint8_t st, uint8_t id, c5r_call_t call, uint8_t ssid)
 {
     switch (st) {
-    case C5R_ST_ACK: o_begin("!ACK "); break;
-    case C5R_ST_SENT: o_begin("!SENT "); break;
-    case C5R_ST_PONG: o_begin("!PONG "); break;
-    default: o_begin("!FAIL "); break;
+    case C5R_ST_ACK: c5r_o_begin("!ACK "); break;
+    case C5R_ST_SENT: c5r_o_begin("!SENT "); break;
+    case C5R_ST_PONG: c5r_o_begin("!PONG "); break;
+    default: c5r_o_begin("!FAIL "); break;
     }
-    o_num(id);
+    c5r_o_num(id);
     if (st == C5R_ST_PONG) {
-        o_str(" ");
+        c5r_o_str(" ");
         o_addr(call, ssid);
     } else if (st == C5R_ST_FAIL_NOACK) {
-        o_str(" NOACK");
+        c5r_o_str(" NOACK");
     } else if (st == C5R_ST_FAIL_BUSY) {
-        o_str(" BUSY");
+        c5r_o_str(" BUSY");
     }
-    o_end();
+    c5r_o_end();
 }

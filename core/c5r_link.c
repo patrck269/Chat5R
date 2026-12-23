@@ -17,6 +17,8 @@
 #define BCAST_ANSWER_MS 7000
 #define BCAST_WAIT_MS 8000
 #define TIME_TOL_MS 5               /* spec 4.1: adopt or answer beyond +-5 ms */
+#define HDR_TOL_MS 10               /* header time: answer a sender behind by more than this */
+#define HDR_WIN_MS 2000             /* header time: used within +-2 s (16 bits wrap at 65.536 s) */
 #define TIME_BOOT_MS 30000UL        /* send one TIME if none heard this long after power-on */
 #define RATE_MIN_MS 20000           /* learn the clock rate over at least this span */
 #define RATE_SPAN_MAX (1UL << 25)   /* 9.3 h: measure from a new base beyond (32-bit math) */
@@ -249,36 +251,49 @@ int c5r_link_time(void)
     return queue(&h, 0);
 }
 
-/* TIME frame for a reference instant at local ms `ref` (shared time in the payload) */
-static uint16_t build_time(const c5r_hdr_t *h, uint32_t ref)
+/* Build the frame being sent (tx_active) for a reference instant at local ms `ref`: its header
+ * time and, for TIME, the payload carry the shared time receivers hear it at (through a
+ * repeater D later). Returns the length with fill. */
+static uint16_t build_tx(uint32_t ref)
 {
+    c5r_hdr_t *h = tx_active == TX_OUT ? &out.h : &resp.h;
+    const uint8_t *p = tx_active == TX_OUT ? out.payload : 0;
     uint8_t tp[4];
-    ref = c5r_clock_at(ref) + (c5r_rpt ? c5r_rpt_delay_ms : 0u);   /* receivers hear it D later */
-    tp[0] = (uint8_t)(ref >> 24);
-    tp[1] = (uint8_t)(ref >> 16);
-    tp[2] = (uint8_t)(ref >> 8);
-    tp[3] = (uint8_t)ref;
-    return c5r_tx_pad(txbuf, c5r_build(h, tp, txbuf));
+    tx_ref = ref;
+    if (h->type == C5R_TIME && !c5r_clock_synced) {
+        /* sending a TIME synchronizes (spec 4.1); no rate yet, so shared = local + offset
+         * holds at any instant and the rate can be measured from here */
+        base_local = ref;
+        base_shared = c5r_clock_at(ref);
+        c5r_clock_synced = 1;
+    }
+    ref = c5r_clock_at(ref) + (c5r_rpt ? c5r_rpt_delay_ms : 0u);
+    h->tvalid = c5r_clock_synced;
+    h->time = c5r_clock_synced ? (uint16_t)ref : 0;
+    if (h->type == C5R_TIME) {
+        tp[0] = (uint8_t)(ref >> 24);
+        tp[1] = (uint8_t)(ref >> 16);
+        tp[2] = (uint8_t)(ref >> 8);
+        tp[3] = (uint8_t)ref;
+        p = tp;
+    }
+    return c5r_tx_pad(txbuf, c5r_build(h, p, txbuf));
 }
 
 void c5r_link_tx_stamp(uint32_t ref)
 {
-    const c5r_hdr_t *h = tx_active == TX_OUT ? &out.h : &resp.h;
-    tx_ref = ref;
-    if (tx_active && h->type == C5R_TIME)
-        build_time(h, ref);
+    if (tx_active)
+        build_tx(ref);
+    else
+        tx_ref = ref;
 }
 
-static void transmit(uint8_t which, const c5r_hdr_t *h, const uint8_t *payload)
+static void transmit(uint8_t which)
 {
     uint16_t n;
-    tx_ref = c5r_port_ms() + c5r_txd_ms + C5R_PRE_SYNC_MS;
-    tx_id = h->id;
-    if (h->type == C5R_TIME)
-        n = build_time(h, tx_ref);
-    else
-        n = c5r_tx_pad(txbuf, c5r_build(h, payload, txbuf));
     tx_active = which;
+    tx_id = which == TX_OUT ? out.h.id : resp.h.id;
+    n = build_tx(c5r_port_ms() + c5r_txd_ms + C5R_PRE_SYNC_MS);
     if (which == TX_OUT)
         out.state = O_TX;
     else
@@ -318,20 +333,20 @@ void c5r_link_tick(uint16_t ms)
         resp.limit += ms;
     if (resp.pending && due(resp.due)) {
         if (resp.sense == S_NONE) {
-            transmit(TX_RESP, &resp.h, 0);
+            transmit(TX_RESP);
             return;
         }
         if (due(resp.limit)) {
             resp.pending = 0;
         } else if (resp.sense == S_RPT) {   /* repeater tails and IDs: listen first (spec 4.2) */
             if (lbt_step(&resp.lbt, ms)) {
-                transmit(TX_RESP, &resp.h, 0);
+                transmit(TX_RESP);
                 return;
             }
         } else if (c5r_port_channel_busy()) {   /* someone else is answering: try again after it */
             resp.due = now + CLEAR_MS + (c5r_port_rand() & 7) * SLOT_MS;
         } else {
-            transmit(TX_RESP, &resp.h, 0);
+            transmit(TX_RESP);
             return;
         }
     }
@@ -340,7 +355,7 @@ void c5r_link_tick(uint16_t ms)
         if ((uint32_t)(now - out.access_start) >= busylim_ms())
             finish(C5R_ST_FAIL_BUSY, out.h.dst, out.h.dst_ssid);
         else if (lbt_step(&out.lbt, ms))
-            transmit(TX_OUT, &out.h, out.payload);
+            transmit(TX_OUT);
         break;
     case O_WAIT:
         /* via a repeater the wait counts from the end of channel activity (tails, IDs) */
@@ -367,13 +382,14 @@ void c5r_link_tick(uint16_t ms)
     }
 }
 
-static void respond(uint8_t type, const c5r_hdr_t *rx)
+/* bcast: timed like a broadcast PING answer (every station that heard it may answer) */
+static void respond(uint8_t type, const c5r_hdr_t *rx, uint8_t bcast)
 {
     memset(&resp.h, 0, sizeof resp.h);
     resp.h.type = type;
     resp.h.id = rx->id;
     fill_src(&resp.h, rx->src, rx->src_ssid);
-    resp.sense = is_cq(rx->dst) ? S_BCAST : c5r_rpt ? S_RPT : S_NONE;
+    resp.sense = bcast ? S_BCAST : c5r_rpt ? S_RPT : S_NONE;
     resp.due = now + ACK_DELAY_MS;
     resp.limit = now + BCAST_ANSWER_MS;
     resp.cap = now + RPT_ANSWER_MS;
@@ -383,6 +399,49 @@ static void respond(uint8_t type, const c5r_hdr_t *rx)
         resp.limit = resp.due + RPT_ANSWER_MS;
     lbt_reset(&resp.lbt);
     resp.pending = 1;
+}
+
+/* Shared time t from a received frame (TIME payload, or header time placed near ours);
+ * a sender behind by more than tol is answered with our TIME, timed like a broadcast PING
+ * answer (spec 4.1) */
+static void clock_rx(uint32_t t, const c5r_hdr_t *h, uint8_t tol)
+{
+    const uint32_t ref = c5r_rx_ref_ms, since = ref - anchor, span = ref - base_local;
+    const int32_t d = (int32_t)(t - c5r_clock_at(ref));
+    uint8_t rebase;
+    /* measure from a new base at the first sync, after a step no drift explains (above
+     * 3900 ppm since the last TIME, + 20 ms), or past the 32-bit span */
+    rebase = !c5r_clock_synced || span > RATE_SPAN_MAX || (d > 0 && (uint32_t)d > (since >> 8) + 20);
+    /* re-anchor at this reference instant (spec 4.1) */
+    c5r_clock_ofs = c5r_clock_at(ref) - ref;
+    anchor = ref;
+    /* rate = the sender's time against our local clock since the base. A sender behind by
+     * more than our own overshoot could explain (5 ms + 244 ppm since the last TIME) teaches
+     * nothing: it may have restarted (spec 4.1) */
+    if (!rebase && span >= RATE_MIN_MS && d >= -(int32_t)(TIME_TOL_MS + (since >> 12))) {
+        const int32_t err = (int32_t)(t - base_shared) - (int32_t)span;
+        const uint32_t e = (uint32_t)(err < 0 ? -err : err);
+        /* e / span in units of 2^-20; unsigned division only (Cortex-M0 size) */
+        rate = e > (span >> 8) ? RATE_MAX : (int32_t)((e << 14) / (span >> 6));
+        if (rate > RATE_MAX)
+            rate = RATE_MAX;
+        if (err < 0)
+            rate = -rate;
+    }
+    if (d > TIME_TOL_MS) {
+        c5r_clock_ofs += (uint32_t)d;           /* sender is ahead: adopt */
+    } else if (d < -(int32_t)tol) {
+        respond(C5R_TIME, h, 1);
+        resp.h.dst = C5R_CALL_CQ;
+        resp.h.dst_ssid = 0;
+        resp.h.len = 4;
+    }
+    if (rebase) {
+        base_local = ref;
+        base_shared = ref + c5r_clock_ofs;      /* shared time at ref, as adopted */
+    }
+    c5r_clock_synced = 1;
+    time_done = 1;
 }
 
 /* Returns 1 if (call, ssid, id) was seen within 60 s; records it otherwise. */
@@ -420,13 +479,23 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
 
     if (len < C5R_HDR_SPAN || c5r_parse_header(frame, &h, hb))
         return;
+#ifndef C5R_NO_TRACE
     if (c5r_trace)
         c5r_line_synct(&h);
+#endif
     if (c5r_call_eq(h.src, c5r_my_call) && h.src_ssid == c5r_my_ssid) {
         /* our own frame back through a slow repeater: measure its delay (spec 4.2) */
         if (c5r_rpt && h.id == tx_id && c5r_rx_ref_ms - tx_ref < ECHO_MS)
             c5r_rpt_delay_ms = (uint16_t)(c5r_rx_ref_ms - tx_ref);
         return;
+    }
+    /* a synchronized sender's header time within +-2 s of ours counts like a TIME frame
+     * (spec 4.1); TIME frames use their payload */
+    if (h.tvalid && h.type != C5R_TIME) {
+        const uint32_t s = c5r_clock_at(c5r_rx_ref_ms);
+        const int16_t d = (int16_t)(h.time - (uint16_t)s);
+        if (d >= -HDR_WIN_MS && d <= HDR_WIN_MS)
+            clock_rx(s + (uint32_t)(int32_t)d, &h, HDR_TOL_MS);
     }
     directed = c5r_call_eq(h.dst, c5r_my_call) && (h.dst_ssid == c5r_my_ssid || h.dst_ssid == C5R_SSID_ANY);
     if (!directed && !is_cq(h.dst))
@@ -449,7 +518,7 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
         }
         return;
     case C5R_PING:                      /* directed, or CQ: everyone answers */
-        respond(C5R_PONG, &h);
+        respond(C5R_PONG, &h, is_cq(h.dst));
         return;
     case C5R_TEXT:
     case C5R_TIME:
@@ -499,46 +568,9 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
         return;
     }
     if (h.type == C5R_TIME) {
-        if (h.len == 4) {
-            const uint32_t t = (uint32_t)payload[0] << 24 | (uint32_t)payload[1] << 16 |
-                               (uint32_t)payload[2] << 8 | payload[3];
-            const uint32_t ref = c5r_rx_ref_ms, since = ref - anchor, span = ref - base_local;
-            const int32_t d = (int32_t)(t - c5r_clock_at(ref));
-            /* measure from a new base at the first sync, after a step no drift explains
-             * (above 3900 ppm since the last TIME, + 20 ms), or past the 32-bit span */
-            const uint8_t rebase = !c5r_clock_synced || span > RATE_SPAN_MAX ||
-                                   (d > 0 && (uint32_t)d > (since >> 8) + 20);
-            /* re-anchor at this reference instant (spec 4.1) */
-            c5r_clock_ofs = c5r_clock_at(ref) - ref;
-            anchor = ref;
-            /* rate = the sender's time against our local clock since the base. A sender
-             * behind by more than our own overshoot could explain (5 ms + 244 ppm since the
-             * last TIME) teaches nothing: it may have restarted (spec 4.1) */
-            if (!rebase && span >= RATE_MIN_MS && d >= -(int32_t)(TIME_TOL_MS + (since >> 12))) {
-                const int32_t err = (int32_t)(t - base_shared) - (int32_t)span;
-                const uint32_t e = (uint32_t)(err < 0 ? -err : err);
-                /* e / span in units of 2^-20; unsigned division only (Cortex-M0 size) */
-                rate = e > (span >> 8) ? RATE_MAX : (int32_t)((e << 14) / (span >> 6));
-                if (rate > RATE_MAX)
-                    rate = RATE_MAX;
-                if (err < 0)
-                    rate = -rate;
-            }
-            if (d > TIME_TOL_MS) {
-                c5r_clock_ofs += (uint32_t)d;           /* sender is ahead: adopt */
-            } else if (d < -TIME_TOL_MS) {              /* sender is behind: answer with ours */
-                respond(C5R_TIME, &h);
-                resp.h.dst = C5R_CALL_CQ;
-                resp.h.dst_ssid = 0;
-                resp.h.len = 4;
-            }
-            if (rebase) {
-                base_local = ref;
-                base_shared = ref + c5r_clock_ofs;      /* shared time at ref, as adopted */
-            }
-            c5r_clock_synced = 1;
-            time_done = 1;
-        }
+        if (h.len == 4)
+            clock_rx((uint32_t)payload[0] << 24 | (uint32_t)payload[1] << 16 |
+                     (uint32_t)payload[2] << 8 | payload[3], &h, TIME_TOL_MS);
         return;
     }
 #ifdef C5R_COMBINE
@@ -547,7 +579,7 @@ accepted:
     if (c5r_text_decode(h.enc, payload, h.len, text) < 0)
         return;
     if (directed && h.ack_req)
-        respond(C5R_ACK, &h);
+        respond(C5R_ACK, &h, 0);
     if (!dup_check(&h))
         c5r_port_on_msg(&h, text);
 }

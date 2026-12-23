@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import pathlib
 import random
@@ -46,13 +47,39 @@ def test_parse_addr_rejects(bad):
 
 
 def test_header_layout_and_check():
-    h = f.Header(f.T_TEXT, 2, True, 5, 0x2A, "N0CALL", 1, "N0CALL", 5)
+    h = f.Header(f.T_TEXT, 2, True, 5, 0x2A, "N0CALL", 1, "N0CALL", 5, 0xBEEF)
     hb = h.pack()
-    assert hb.hex(" ").upper() == "45 05 2A 15 47 AA 1E 87 53 00 01 1E A8 7A 1D 4C 00 00"
-    assert f.header_check(hb) == 0xC04
-    assert f.Header.unpack(hb) == h
+    assert hb.hex(" ").upper() == "85 05 2A 15 47 AA 1E 87 53 00 01 1E A8 7A 1D 4C 00 00"
+    # time flag in byte 1, time bits 15-12 in byte 17, bits 11-0 as word 12, check 19B
+    assert h.info().hex(" ").upper() == "85 85 2A 15 47 AA 1E 87 53 00 01 1E A8 7A 1D 4C 00 0B EE F1 9B"
+    assert f.Header.unpack(hb) == dataclasses.replace(h, time=None)
     long = f.Header(f.T_PING, 0, False, 0, 7, "ABCDEFGHIJ", 15, "N0CALL-PC", 3)
     assert f.Header.unpack(long.pack()) == long
+
+
+@pytest.mark.parametrize("t", [None, 0, 1, 0x0FFF, 0x1000, 0xBEEF, 0xFFFF])
+def test_header_time_round_trip(t):
+    h = f.Header(f.T_ACK, 0, False, 0, 9, "N0CALL", 5, "N0CALL", 0, t)
+    assert f.parse_header(f.build(h))[0] == h
+
+
+def test_header_time_absent_must_be_zero():
+    # flag clear but time bits set: rejected (spec 2.1)
+    info = bytearray(f.Header(f.T_ACK, 0, False, 0, 9, "N0CALL", 5, "N0CALL", 0, 0x1234).info())
+    info[1] &= 0x7F
+    chk = f.header_check(bytes(info[:19]) + bytes((info[19] & 0xF0,)))
+    info[19] = (info[19] & 0xF0) | chk >> 8
+    info[20] = chk & 0xFF
+    data = f.whiten(f.interleave([golay.encode(w) for w in f.bytes_to_words(bytes(info))]))
+    assert f.parse_header(data) is None
+
+
+def test_payload_crc_ignores_header_time():
+    # retries carry new times but the same payload block (retry combining, spec 4)
+    hdr, payload = f.make_text("N0CALL", 1, "N0CALL", 5, 7, "same payload")
+    a = f.build(dataclasses.replace(hdr, time=1), payload)
+    b = f.build(dataclasses.replace(hdr, time=0xF00D), payload)
+    assert a[:f.HEADER_SPAN] != b[:f.HEADER_SPAN] and a[f.HEADER_SPAN:] == b[f.HEADER_SPAN:]
 
 
 @pytest.mark.parametrize("d,cw", [(0x001, 0x0018EB), (0x800, 0x800C75), (0xABC, 0xABC23C),
@@ -116,7 +143,7 @@ def test_text_round_trip(enc):
 def test_frame_round_trip_and_max():
     hdr, payload = f.make_text("N0CALL", 1, "N0CALL", 5, 7, "Z" * 100, (0,))
     data = f.build(hdr, payload)
-    assert len(data) == f.MAX_FRAME == 244
+    assert len(data) == f.MAX_FRAME == 246
     assert f.parse(data) == (hdr, payload)
 
 
@@ -126,7 +153,7 @@ def test_frame_survives_burst():
     # A 3-byte burst inside the payload block spreads to <= 1 bit per codeword.
     for i in range(f.HEADER_SPAN + 2, f.HEADER_SPAN + 5):
         data[i] ^= 0xFF
-    # A 2-byte burst in the header block (16 bits over 13 words -> <= 2 per word).
+    # A 2-byte burst in the header block (16 bits over 14 words -> <= 2 per word).
     data[5] ^= 0xFF
     data[6] ^= 0xFF
     assert f.parse(bytes(data)) == (hdr, payload)
@@ -142,6 +169,7 @@ def test_vectors_file():
         data = bytes.fromhex(v["frame"])
         hdr, payload = f.parse(data)
         assert hdr.pack().hex().upper() == v["header"]
+        assert hdr.info().hex().upper() == v["info"] and hdr.time == v["time"]
         assert payload.hex().upper() == v["payload"]
         assert f.build(hdr, payload) == data
         tx = bytes.fromhex(v["tx"])

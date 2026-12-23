@@ -1,17 +1,18 @@
 """Chat5R frame layer: base-40 station names, CRC, Golay blocks, interleaving, PN9 whitening."""
 import re
 from dataclasses import dataclass
+from typing import Optional
 
 from . import golay, huff
 
 SYNC = bytes((0x1A, 0xCF, 0xFC, 0x1D))
 NAME_LEN = 10           # station name: callsign or username
 HEADER_BYTES = 18
-HEADER_WORDS = 13       # 12 from the header bytes + the check
+HEADER_WORDS = 14       # 12 from the header bytes, the low 12 time bits, the check
 HEADER_CODED = 3 * HEADER_WORDS
-HEADER_SPAN = HEADER_CODED + 1  # coded header + filler
+HEADER_SPAN = HEADER_CODED  # the payload block follows the header block
 MAX_FRAME = HEADER_SPAN + 204
-VERSION = 1
+VERSION = 2
 _HALF = 40 ** 5         # each 5-character half is < 2^27
 
 T_TEXT, T_ACK, T_PING, T_PONG, T_TIME = 0, 1, 2, 3, 4
@@ -170,9 +171,11 @@ class Header:
     src_ssid: int = 0
     dst: str = "CQ"
     dst_ssid: int = 0
+    time: Optional[int] = None  # low 16 bits of the sender's shared time; None = not synchronized
 
     def pack(self) -> bytes:
-        """18 bytes: flags, length, id, SSIDs, then src and dst names (54 bits each) and 4 zero bits."""
+        """18 header bytes without the time (byte 1 bit 7 and the last 4 bits zero): flags, length,
+        id, SSIDs, then src and dst names (54 bits each). The payload CRC covers these."""
         if not 0 <= self.length <= 100:
             raise ValueError("payload length out of range")
         b0 = (VERSION << 6) | (self.type << 3) | (self.enc << 1) | int(self.ack_req)
@@ -180,9 +183,24 @@ class Header:
         return (bytes((b0, self.length, self.msg_id & 0xFF, (self.src_ssid << 4) | self.dst_ssid))
                 + names.to_bytes(14, "big"))
 
+    def info(self) -> bytes:
+        """Header information, 21 bytes = 14 twelve-bit words: the 18 header bytes with the time
+        flag (byte 1 bit 7) and time bits 15-12 (byte 17 bits 3-0), time bits 11-0 as word 12,
+        the check as word 13 (spec 2.1)."""
+        hb = bytearray(self.pack())
+        t = 0 if self.time is None else self.time & 0xFFFF
+        if self.time is not None:
+            hb[1] |= 0x80
+            hb[17] |= t >> 12
+        hb += bytes(((t >> 4) & 0xFF, (t & 0xF) << 4))
+        chk = header_check(bytes(hb))
+        hb[19] |= chk >> 8
+        hb.append(chk & 0xFF)
+        return bytes(hb)
+
     @classmethod
     def unpack(cls, b: bytes):
-        if b[0] >> 6 != VERSION or b[1] & 0x80 or (b[1] & 0x7F) > 100:
+        if b[0] >> 6 != VERSION or (b[1] & 0x7F) > 100:
             return None
         names = int.from_bytes(b[4:18], "big")
         if names & 0xF:
@@ -220,8 +238,7 @@ def build(hdr: Header, payload: bytes = b"") -> bytes:
     if hdr.length != len(payload):
         raise ValueError("header length does not match payload")
     hb = hdr.pack()
-    hwords = bytes_to_words(hb) + [header_check(hb)]
-    out = interleave([golay.encode(w) for w in hwords]) + b"\x00"
+    out = interleave([golay.encode(w) for w in bytes_to_words(hdr.info())])
     if payload:
         info = payload + crc16(hb + payload).to_bytes(2, "big")
         info += bytes((-len(info)) % 3)
@@ -240,12 +257,18 @@ def parse_header(data: bytes):
             return None
         words.append(r[0])
         fixed += r[1]
-    hb = words_to_bytes(words[:HEADER_WORDS - 1])
-    if header_check(hb) != words[HEADER_WORDS - 1]:
+    info = words_to_bytes(words)
+    if header_check(info[:19] + bytes((info[19] & 0xF0,))) != words[HEADER_WORDS - 1]:
         return None
+    synced = info[1] >> 7
+    t = (info[17] & 0xF) << 12 | info[18] << 4 | info[19] >> 4
+    if not synced and t:
+        return None
+    hb = bytes((info[0], info[1] & 0x7F)) + info[2:17] + bytes((info[17] & 0xF0,))
     hdr = Header.unpack(hb)
     if hdr is None:
         return None
+    hdr.time = t if synced else None
     return hdr, hb, fixed
 
 
@@ -288,9 +311,11 @@ def parse(data: bytes):
     return hdr, payload
 
 
-def make_time(src, src_ssid, msg_id, t):
-    """TIME frame header and payload (spec 4.1): to CQ, shared time t at the end of sync."""
-    return Header(T_TIME, 0, False, 4, msg_id, src, src_ssid, "CQ", 0), time_payload(t)
+def make_time(src, src_ssid, msg_id, t, synced=True):
+    """TIME frame header and payload (spec 4.1): to CQ, shared time t at the end of sync; the
+    header carries t's low 16 bits when the sender is synchronized."""
+    return (Header(T_TIME, 0, False, 4, msg_id, src, src_ssid, "CQ", 0, t & 0xFFFF if synced else None),
+            time_payload(t))
 
 
 def make_text(src, src_ssid, dst, dst_ssid, msg_id, text, allowed=(0, 1, 2)):
