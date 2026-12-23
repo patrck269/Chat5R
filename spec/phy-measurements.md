@@ -164,6 +164,11 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   `-fno-ipa-sra -fno-inline-small-functions -fno-ipa-pure-const -fno-tree-tail-merge`
   (`tools/wsl-build.sh`; same behaviour, measured smallest), 20 bytes free. With LTO a small
   change elsewhere moves the total by ±30–70 bytes, so measure after every change.
+- Time of day (2026-12-23): about 165 bytes in the core and 165 for the chat screen's clock
+  and message times on the UV-K5 V1, 332 over. The release fits by leaving out wide RX, the
+  more sensitive squelch table, the inverted display option and the Huffman encoder (no
+  smaller set measured to fit; 76 bytes free). On air at 144.930 MHz the PC sent one TIME and
+  both radios' `!CLOCK` then gave the PC's minute of the day.
 
 ## Repeater mode (spec 4.2)
 

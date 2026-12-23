@@ -117,6 +117,10 @@ extern uint8_t c5r_trace;            /* print !SYNCT for every received header *
 uint32_t c5r_clock(void);
 /* Shared time at local ms `local` (offset plus the learned rate correction). */
 uint32_t c5r_clock_at(uint32_t local);
+/* Time of day (spec 4.1), learned from TIME frames: minute of the day 0-1439, or C5R_TOD_NONE */
+#define C5R_TOD_NONE 0xFFFFu
+extern uint8_t c5r_tod_valid;
+uint16_t c5r_tod_min(void);
 /* Queue a TIME frame to CQ. Returns id or C5R_ERR_QFULL. */
 int c5r_link_time(void);
 /* Ports call this during c5r_port_tx, as late as possible before the first bit leaves: the

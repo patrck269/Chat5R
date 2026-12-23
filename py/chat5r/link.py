@@ -32,6 +32,7 @@ RATE_MAX = 5243         # +-5000 ppm, in units of 2^-20 (as the C core)
 RATE_Q_MAX = 409600     # 256 ms steps: the C product stays within 32 bits (29 h)
 RPT_ANSWER_MS = 30000   # repeater mode: drop an ACK/PONG whose channel stays busy this long
 ECHO_MS = 2000          # repeater mode: own frame heard back within this = echo (spec 4.2)
+DAY_MS = 86400000
 
 ST_ACK, ST_SENT, ST_PONG, ST_FAIL_NOACK, ST_FAIL_BUSY = range(1, 6)
 STATUS_NAMES = {ST_ACK: "ack", ST_SENT: "sent", ST_PONG: "pong", ST_FAIL_NOACK: "NOACK", ST_FAIL_BUSY: "BUSY"}
@@ -47,13 +48,25 @@ def _mono_ms():
     return time.perf_counter() * 1000.0
 
 
+def wall_tod(ms=_mono_ms):
+    """Time-of-day source for Link(tod=...): the computer's local time of day in ms at local
+    clock ms(), so a PC stamps its own clock into TIME frames (spec 4.1)."""
+    def tod(local_ms):
+        now = time.time()
+        lt = time.localtime(now)
+        return int((now + lt.tm_gmtoff) * 1000 + local_ms - ms()) % DAY_MS
+    return tod
+
+
 class Link:
     def __init__(self, call, ssid, tx, busy, on_msg, on_status, rng=None, combine=True,
-                 ms=_mono_ms, txd_ms=300, on_synct=None):
+                 ms=_mono_ms, txd_ms=300, on_synct=None, tod=None):
         """tx(frame_bytes) must eventually call tx_done(); busy() -> bool;
         on_msg(Header, text); on_status(status, id, call, ssid).
         ms() is the local clock in milliseconds (float); on_synct(shared_ms, Header) is
-        called for every received header (spec 5, !SYNCT)."""
+        called for every received header (spec 5, !SYNCT). tod(local_ms) -> ms since midnight
+        for a station with a clock of its own (wall_tod); without it the time of day is
+        learned from TIME frames (spec 4.1)."""
         self.call, self.ssid = call.upper(), ssid
         self._tx, self._busy, self._on_msg, self._on_status = tx, busy, on_msg, on_status
         self.rng = rng or random.Random()
@@ -61,6 +74,8 @@ class Link:
         self.ms, self.txd_ms, self._on_synct = ms, txd_ms, on_synct
         self.clock_ofs = 0          # shared time = local + clock_ofs + rate correction (mod 2^32)
         self.clock_synced = False
+        self.tod = tod
+        self.tod_rx = None          # (shared ms, ms of day) of the last time of day received
         self.anchor = 0             # local ms of the last TIME received
         self.base_local = 0         # local and shared ms the rate is measured from
         self.base_shared = 0
@@ -168,11 +183,21 @@ class Link:
             self.base_local, self.base_shared = ref & 0xFFFFFFFF, self.clock(ref)
             self.clock_synced = True
         t = self._shared_at_rx(ref_ms)
-        self.tx_hdr = dataclasses.replace(hdr, time=t & 0xFFFF if self.clock_synced else None)
         if hdr.type == F.T_TIME:
-            payload = F.time_payload(t)
+            payload = F.time_payload(t, self.tod_at(t, ref_ms))
+            hdr = dataclasses.replace(hdr, length=len(payload))
+        self.tx_hdr = dataclasses.replace(hdr, time=t & 0xFFFF if self.clock_synced else None)
         self.tx_payload = payload
         return F.pad_tx(F.build(self.tx_hdr, payload))
+
+    def tod_at(self, t, ref_ms):
+        """Time of day in ms at shared time t (local ms ref_ms), or None if unknown."""
+        if self.tod:
+            return self.tod(ref_ms + (self.rpt_delay_ms if self.rpt else 0))
+        if self.tod_rx:
+            s0, m0 = self.tod_rx
+            return ((t - s0) % (1 << 32) + m0) % DAY_MS
+        return None
 
     def tx_stamp(self, ref_ms):
         """Called by the owner as late as possible before the first bit leaves, with the local
@@ -405,8 +430,13 @@ class Link:
             words = F.payload_words(data, h.length)
             payload = F.check_payload(hb, h.length, words)
             if h.type == F.T_TIME:
-                if payload is not None and h.length == 4:
-                    self._time_rx(int.from_bytes(payload, "big"), h, ref_ms)
+                if payload is not None and h.length in (4, 8):
+                    t = int.from_bytes(payload[:4], "big")
+                    self._time_rx(t, h, ref_ms)
+                    if h.length == 8:  # learn the time of day (spec 4.1)
+                        self.tod_rx = (t, int.from_bytes(payload[4:], "big") % DAY_MS)
+                    elif (self.tod or self.tod_rx) and self.resp is None:
+                        self._respond_time(h)  # teach it the time of day
                 return
             if payload is None:
                 if not self.combine:

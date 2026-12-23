@@ -90,7 +90,8 @@ class SoundcardLink:
         self._out_n = 0
         self._play_at = 0
         self.link = L.Link(call, ssid, self._tx, lambda: self.busy.busy or self.transmitting,
-                           self._msg, self._status, txd_ms=txd_ms, on_synct=self._synct)
+                           self._msg, self._status, txd_ms=txd_ms, on_synct=self._synct,
+                           tod=L.wall_tod())
         # repeater mode (spec 4.2): the PC cannot read the radio's split, so the user says so;
         # busy is input audio either way, so a repeater's silent hang carrier counts as clear
         self.link.set_rpt(repeater)

@@ -173,17 +173,30 @@ static void test_addr(void)
 
 static void ticks(int ms) { while (ms > 0) { local_ms += 10; c5r_link_tick(10); ms -= 10; } }
 
-/* TIME frame from src-ssid carrying shared time t; synced: the sender is synchronized */
-static uint16_t time_frame_s(c5r_call_t src, uint8_t ssid, uint32_t t, uint8_t synced, uint8_t *f)
+static void put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+
+/* TIME frame from src-ssid carrying shared time t and, unless ~0, time of day tod (ms);
+ * synced: the sender is synchronized */
+static uint16_t time_frame_tod(c5r_call_t src, uint8_t ssid, uint32_t t, uint32_t tod, uint8_t synced, uint8_t *f)
 {
     c5r_hdr_t h;
-    uint8_t p[4];
-    p[0] = (uint8_t)(t >> 24); p[1] = (uint8_t)(t >> 16); p[2] = (uint8_t)(t >> 8); p[3] = (uint8_t)t;
+    uint8_t p[8];
+    put32(p, t);
+    put32(p + 4, tod);
     memset(&h, 0, sizeof h);
-    h.type = C5R_TIME; h.len = 4; h.src = src; h.src_ssid = ssid; h.dst = C5R_CALL_CQ;
+    h.type = C5R_TIME; h.len = tod == ~0u ? 4 : 8; h.src = src; h.src_ssid = ssid; h.dst = C5R_CALL_CQ;
     h.tvalid = synced;
     h.time = synced ? (uint16_t)t : 0;
     return c5r_build(&h, p, f);
+}
+
+/* TIME frame from src-ssid carrying shared time t; synced: the sender is synchronized */
+static uint16_t time_frame_s(c5r_call_t src, uint8_t ssid, uint32_t t, uint8_t synced, uint8_t *f)
+{
+    return time_frame_tod(src, ssid, t, ~0u, synced, f);
 }
 
 static uint16_t time_frame(c5r_call_t src, uint8_t ssid, uint32_t t, uint8_t *f)
@@ -204,16 +217,22 @@ static uint16_t text_frame(c5r_call_t src, uint8_t ssid, uint8_t synced, uint16_
     return c5r_build(&h, p, f);
 }
 
-/* Shared time in a transmitted TIME frame (or ~0u if it is not one) */
+static uint32_t sent_tod;   /* time of day in the last TIME sent, ~0 if none */
+
+/* Shared time in a transmitted TIME frame (or ~0u if it is not one); sets sent_tod */
 static uint32_t sent_time(void)
 {
-    uint8_t f[C5R_MAX_FRAME], hb[C5R_HDR_BYTES], fail[9], p[4];
+    uint8_t f[C5R_MAX_FRAME], hb[C5R_HDR_BYTES], fail[9], p[8];
     uint16_t words[C5R_MAX_WORDS];
     c5r_hdr_t h;
     memcpy(f, last_tx, last_tx_len);
-    if (c5r_parse_header(f, &h, hb) || h.type != C5R_TIME || h.len != 4 || !c5r_call_eq(h.dst, C5R_CALL_CQ) ||
-        c5r_payload_words(f, 4, words, fail) || c5r_payload_check(hb, 4, words, p))
+    sent_tod = ~0u;
+    if (c5r_parse_header(f, &h, hb) || h.type != C5R_TIME || (h.len != 4 && h.len != 8) ||
+        !c5r_call_eq(h.dst, C5R_CALL_CQ) ||
+        c5r_payload_words(f, h.len, words, fail) || c5r_payload_check(hb, h.len, words, p))
         return ~0u;
+    if (h.len == 8)
+        sent_tod = (uint32_t)p[4] << 24 | (uint32_t)p[5] << 16 | (uint32_t)p[6] << 8 | p[7];
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
@@ -405,8 +424,35 @@ static void test_clock(void)
     ticks(700);
     CHECK(tx_count == 1 && sent_time() != ~0u, "no start-up TIME");
     CHECK(c5r_clock_synced, "sending a TIME did not synchronize");
+    CHECK(sent_tod == ~0u && c5r_tod_min() == C5R_TOD_NONE, "time of day without a source");
     ticks(60000);
     CHECK(tx_count == 1, "periodic TIME");
+
+    /* time of day (spec 4.1): learned from an 8-byte TIME, runs with the shared clock, is
+     * shown by !CLOCK and taught to a station that sends a 4-byte TIME */
+    c5r_rx_ref_ms = local_ms;
+    c5r_link_on_frame(f, time_frame_tod(peer, 0, c5r_clock(), 49530000u, 1, f));   /* 13:45:30 */
+    CHECK(c5r_tod_min() == 825, "time of day %u", c5r_tod_min());
+    ticks(30000);
+    CHECK(c5r_tod_min() == 826, "time of day after 30 s %u", c5r_tod_min());
+    host_out[0] = 0;
+    {
+        const char *in = "!CLOCK\n";
+        while (*in)
+            c5r_line_rx((uint8_t)*in++);
+    }
+    CHECK(strstr(host_out, " 1 826\r\n") != 0, "!CLOCK: %s", host_out);
+    tx_count = 0;
+    c5r_rx_ref_ms = local_ms;
+    c5r_link_on_frame(f, time_frame_s(peer, 0, c5r_clock(), 1, f));    /* in step, no time of day */
+    ticks(8000);
+    CHECK(tx_count == 1 && sent_time() != ~0u && sent_tod / 1000 >= 49560 && sent_tod / 1000 <= 49570,
+          "TIME answer with time of day: %u tx, tod %u", tx_count, sent_tod);
+    tx_count = 0;
+    c5r_rx_ref_ms = local_ms;
+    c5r_link_on_frame(f, time_frame_tod(peer, 0, c5r_clock(), 1000u, 1, f));
+    ticks(8000);
+    CHECK(tx_count == 0 && c5r_tod_min() == 0, "8-byte TIME answered, or not adopted: %u", c5r_tod_min());
 }
 
 static void test_repeater(void)

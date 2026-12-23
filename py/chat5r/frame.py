@@ -21,9 +21,11 @@ SSID_ANY = 15
 PRE_SYNC_MS = 133       # preamble + sync, 20 bytes at 1200 baud (133.3 ms); spec 4.1
 
 
-def time_payload(t: int) -> bytes:
-    """TIME payload: shared ms at the reference instant (end of sync), 32-bit big-endian."""
-    return (int(t) & 0xFFFFFFFF).to_bytes(4, "big")
+def time_payload(t: int, tod=None) -> bytes:
+    """TIME payload: shared ms at the reference instant (end of sync), 32-bit big-endian, then
+    the time of day there (ms since midnight) if known (spec 4.1)."""
+    p = (int(t) & 0xFFFFFFFF).to_bytes(4, "big")
+    return p if tod is None else p + int(tod).to_bytes(4, "big")
 
 
 ALPHABET = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/."

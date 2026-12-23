@@ -206,11 +206,22 @@ day and starts from no particular epoch; it gives every station the same time ba
   two shared times are compared by their difference taken as a signed 32-bit number.
 - **Reference instant** of a transmission: the end of the last bit of the sync word on air.
 - **TIME frame**: type 4, destination `CQ` SSID 0, ack not requested, encoding 0, payload 4
-  bytes: the sender's shared time at the reference instant of this transmission, big-endian.
-  The sender computes it as its shared time when it starts the transmission, plus the
-  lead-in, plus the preamble and sync (20 bytes, 133.3 ms), plus the delay its own hardware
-  adds between starting and the signal leaving the antenna (a measured constant per device
-  type).
+  or 8 bytes: the sender's shared time at the reference instant of this transmission,
+  big-endian, followed, if the sender knows the time of day, by the time of day at that
+  instant in milliseconds since midnight (0–86,399,999), big-endian.
+  The sender computes the shared time as its shared time when it starts the transmission,
+  plus the lead-in, plus the preamble and sync (20 bytes, 133.3 ms), plus the delay its own
+  hardware adds between starting and the signal leaving the antenna (a measured constant
+  per device type).
+- **Time of day**: the shared clock carries no date or time of day; stations that have a
+  clock of their own (the PC program) put theirs, in their local time zone, into every TIME
+  frame they send. A station without one learns it from the last 8-byte TIME frame received:
+  time of day = (received time of day + (shared time now − received shared time)) mod
+  86,400,000, the difference taken as an unsigned 32-bit number (good for 48 days), and puts
+  it into its own TIME frames from then on. A station that knows the time of day answers a
+  4-byte TIME frame with its TIME, timed like a broadcast PING answer, as it does for a
+  sender behind (below), so a station switched on later learns it within seconds. Displays
+  show it as hours and minutes; nothing else depends on it.
 - **Synchronized**: a station counts as synchronized once it has received a time (a TIME
   frame, or a header time as below) or sent a TIME frame (the others adopt or answer it).
   A station that becomes synchronized by sending takes its own reference instant as the
@@ -327,7 +338,7 @@ section 2.1.1 (a name of up to 10 characters).
 | `!CQ <text>` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!PING <CALL-ssid>` | `!QUEUED <id>` | `!PONG <id> <CALL-ssid>` or `!FAIL <id> NOACK\|BUSY` |
 | `!PING CQ` | `!QUEUED <id>` | one `!PONG <id> <CALL-ssid>` per station that answers, then `!SENT <id>` (or `!FAIL <id> BUSY`) |
-| `!CLOCK` | `!CLOCK <shared ms> <synced 0\|1>` | |
+| `!CLOCK` | `!CLOCK <shared ms> <synced 0\|1> [<minute of day, 0–1439>]` (the last field when the time of day is known, section 4.1) | |
 | `!CLOCK SYNC` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!CLOCK TRACE <0\|1>` | `!OK` | |
 | `!RPT` | `!RPT <0\|1> <D ms>` (repeater mode, delay) | |

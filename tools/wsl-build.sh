@@ -26,6 +26,9 @@ K5_FLAGS=(ENABLE_CHAT5R=1 ENABLE_SPECTRUM=0 ENABLE_FMRADIO=0 ENABLE_VOX=0 ENABLE
   ENABLE_FEAT_F4HWN_CA=0 ENABLE_FEAT_F4HWN_CTR=0 ENABLE_FEAT_F4HWN_RX_TX_TIMER=0
   ENABLE_FEAT_F4HWN_NARROWER=0 ENABLE_COPY_CHAN_TO_VFO=0
   ENABLE_AM_FIX=0 ENABLE_RSSI_BAR=0 ENABLE_SCAN_RANGES=0
+  # time of day on the chat screen: wide RX, the more sensitive squelch table, the inverted
+  # display option and the Huffman encoder (sends packed 7-bit text; still reads Huffman)
+  ENABLE_WIDE_RX=0 ENABLE_SQUELCH_MORE_SENSITIVE=0 ENABLE_FEAT_F4HWN_INV=0 C5R_NO_HUFF_ENC=1
   # Release only: !CLOCK TRACE/!SYNCT left to test builds (C5R_NO_TRACE=0 in K5_EXTRA), and
   # compiler options for the Chat5R sources that measured smallest (same behaviour).
   C5R_NO_TRACE=1

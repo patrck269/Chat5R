@@ -141,7 +141,7 @@ class AirNet:
     def __init__(self):
         self.stations, self.on_air, self.now = [], [], 0
 
-    def add(self, call, ssid, seed, ofs=0, ppm=0):
+    def add(self, call, ssid, seed, ofs=0, ppm=0, tod=None):
         """The station's local clock = channel time * (1 + ppm/1e6) + ofs (ms)."""
         st = {"msgs": [], "status": [], "pongs": [], "clk": lambda t: t * (1 + ppm / 1e6) + ofs}
 
@@ -158,7 +158,7 @@ class AirNet:
                 st["pongs"].append((c, ss))
 
         st["link"] = L.Link(call, ssid, tx, busy, lambda h, t, st=st: st["msgs"].append((h, t)),
-                            status, rng=random.Random(seed), ms=lambda: st["clk"](self.now))
+                            status, rng=random.Random(seed), ms=lambda: st["clk"](self.now), tod=tod)
         self.stations.append(st)
         return st
 
@@ -245,6 +245,29 @@ def test_clock_adopt_ahead_without_answer():
     assert not n.on_air and b["status"] == []  # b only adopted; it transmitted nothing
 
 
+def test_time_of_day_reaches_stations_without_a_clock():
+    """b (no clock of its own, ahead) sends a 4-byte TIME; the PC adopts b's shared time and
+    still answers, with its time of day; b learns it, keeps it running and passes it on."""
+    n = AirNet()
+    noon = 12 * 3600000
+    a = n.add("N0CALL", 0, 1, tod=lambda local: (local + noon) % L.DAY_MS)
+    b = n.add("N0CALL", 1, 2, ofs=7000)
+    c = n.add("N0CALL", 2, 3, ofs=3000)
+    n.stations.remove(c)  # c is switched on later
+    b["link"].time()
+    n.run(9000)
+    assert len(n.on_air) == 0 and b["link"].tod_rx is not None
+    pc_tod = n.now + noon
+    assert abs(b["link"].tod_at(_shared(b), 0) - pc_tod) <= 5
+    n.run(60000)  # b's time of day keeps running with its shared clock
+    assert abs(b["link"].tod_at(_shared(b), 0) - (n.now + noon)) <= 5
+    n.stations.remove(a)  # the PC goes away; c starts and asks
+    n.stations.append(c)
+    c["link"].time()
+    n.run(9000)
+    assert abs(c["link"].tod_at(_shared(c), 0) - (n.now + noon)) <= 10
+
+
 def test_clock_within_tolerance_no_change():
     n = AirNet()
     a = n.add("N0CALL", 0, 1, ofs=0)
@@ -254,6 +277,12 @@ def test_clock_within_tolerance_no_change():
     assert b["link"].clock_ofs == 0 and a["link"].clock_ofs == 0
     assert b["link"].clock_synced
     assert len(a["status"]) == 1 and b["status"] == []
+
+
+def test_time_frame_carries_time_of_day():
+    payload = F.time_payload(0x12345678, 45296789)
+    assert payload.hex() == "12345678" + "02b32c95"
+    assert F.time_payload(0x12345678) == bytes.fromhex("12345678")
 
 
 def test_clock_wraps_at_32_bits():

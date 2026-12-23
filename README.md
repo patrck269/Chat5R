@@ -105,6 +105,17 @@ frames. Cheap radios' clocks run up to about 0.1 % off and wander; after times a
 `!SYNCT <shared ms> <from> <id>` for every frame received (not on the UV-K5 V1 release
 build, which is short of flash: use a test build there).
 
+**Time of day.** The PC program puts its local time into every TIME frame it sends; radios
+learn it, keep it running with the shared clock and pass it on in their own TIME frames, so
+a radio switched on later gets it within seconds (it sends a TIME 30 s after power-on, and
+any station that knows the time answers). The chat screen then shows `HH:MM` in the header
+and before every message; until then it shows neither. `!CLOCK` adds the minute of the day.
+The time is lost at power-off and comes back with the next TIME from the PC. To make room
+on the UV-K5 V1 its release build leaves out wide-band receive, F4HWN's more sensitive
+squelch table, the inverted display option and the Huffman encoder (the K5 sends packed
+7-bit text, a 44-character message 18–24 bytes, 0.12–0.16 s, longer on air; it still reads
+Huffman).
+
 ## Repeaters
 
 On a repeater channel (transmit and receive frequencies differ) the radios switch to repeater

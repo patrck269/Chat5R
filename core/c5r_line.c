@@ -207,6 +207,10 @@ static void dispatch(char *line)
             c5r_o_begin("!CLOCK ");
             c5r_o_num(c5r_clock());
             c5r_o_str(c5r_clock_synced ? " 1" : " 0");
+            if (c5r_tod_valid) {
+                c5r_o_str(" ");
+                c5r_o_num(c5r_tod_min());
+            }
             c5r_o_end();
         } else if (cmd_is(args, "SYNC") && !*v) {
             reply_queued(c5r_link_time());

@@ -26,6 +26,7 @@
 #define RATE_Q_MAX 409600           /* 256 ms steps: rate x q stays within 32 bits (29 h) */
 #define RPT_ANSWER_MS 30000UL       /* repeater mode: drop an ACK/PONG busy this long */
 #define ECHO_MS 2000                /* repeater mode: own frame heard back within this = echo */
+#define TOD_DAY_MS 86400000UL
 
 enum { O_IDLE, O_ACCESS, O_TX, O_WAIT, O_BACKOFF };
 enum { TX_NONE, TX_OUT, TX_RESP };
@@ -35,6 +36,7 @@ uint8_t c5r_my_ssid;
 uint16_t c5r_txd_ms = 300;
 uint32_t c5r_clock_ofs;
 uint8_t c5r_clock_synced;
+uint8_t c5r_tod_valid;
 uint32_t c5r_rx_ref_ms;
 uint8_t c5r_rpt, c5r_rpt_auto;
 uint16_t c5r_rpt_delay_ms;
@@ -54,6 +56,7 @@ static uint32_t tx_ref;
 static uint32_t anchor;             /* local ms of the last TIME received */
 static uint32_t base_local, base_shared; /* local and shared ms the rate is measured from */
 static int32_t rate;                /* clock rate correction, units of 2^-20 (0.95 ppm) */
+static uint32_t tod_ofs;            /* time of day = (shared + tod_ofs) mod 1 day (32-bit wrap) */
 static uint8_t tx_active;
 static uint8_t txbuf[C5R_MAX_FRAME + 6 + 1]; /* frame + fill, + 1: radios load the FIFO in pairs of 16-bit words */
 
@@ -111,6 +114,7 @@ void c5r_link_init(c5r_call_t call, uint8_t ssid)
     now = 0;
     time_done = 0;
     c5r_clock_synced = 0;
+    c5r_tod_valid = 0;
     rate = 0;
     next_id = (uint8_t)c5r_port_rand();
 #ifdef C5R_COMBINE
@@ -244,11 +248,34 @@ int c5r_link_time(void)
 {
     c5r_hdr_t h;
     memset(&h, 0, sizeof h);
-    h.type = C5R_TIME;
-    h.len = 4;                      /* payload is stamped in transmit() */
+    h.type = C5R_TIME;              /* payload and length are set in build_tx */
     fill_src(&h, C5R_CALL_CQ, 0);
     time_done = 1;
     return queue(&h, 0);
+}
+
+static void put32(uint8_t *p, uint32_t v)
+{
+    uint8_t i;
+    for (i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (24 - 8 * i));
+}
+
+static uint32_t get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* Time of day in ms at shared time t, from the last one received (spec 4.1): received time of
+ * day + (t - received shared time), the difference unsigned 32-bit */
+static uint32_t tod_at(uint32_t t)
+{
+    return (t + tod_ofs) % TOD_DAY_MS;
+}
+
+uint16_t c5r_tod_min(void)
+{
+    return c5r_tod_valid ? (uint16_t)(tod_at(c5r_clock()) / 60000u) : C5R_TOD_NONE;
 }
 
 /* Build the frame being sent (tx_active) for a reference instant at local ms `ref`: its header
@@ -258,7 +285,7 @@ static uint16_t build_tx(uint32_t ref)
 {
     c5r_hdr_t *h = tx_active == TX_OUT ? &out.h : &resp.h;
     const uint8_t *p = tx_active == TX_OUT ? out.payload : 0;
-    uint8_t tp[4];
+    uint8_t tp[8];
     tx_ref = ref;
     if (h->type == C5R_TIME && !c5r_clock_synced) {
         /* sending a TIME synchronizes (spec 4.1); no rate yet, so shared = local + offset
@@ -271,10 +298,12 @@ static uint16_t build_tx(uint32_t ref)
     h->tvalid = c5r_clock_synced;
     h->time = c5r_clock_synced ? (uint16_t)ref : 0;
     if (h->type == C5R_TIME) {
-        tp[0] = (uint8_t)(ref >> 24);
-        tp[1] = (uint8_t)(ref >> 16);
-        tp[2] = (uint8_t)(ref >> 8);
-        tp[3] = (uint8_t)ref;
+        put32(tp, ref);
+        h->len = 4;
+        if (c5r_tod_valid) {            /* with the time of day (spec 4.1) */
+            put32(tp + 4, tod_at(ref));
+            h->len = 8;
+        }
         p = tp;
     }
     return c5r_tx_pad(txbuf, c5r_build(h, p, txbuf));
@@ -401,6 +430,14 @@ static void respond(uint8_t type, const c5r_hdr_t *rx, uint8_t bcast)
     resp.pending = 1;
 }
 
+/* Our TIME to CQ, timed like a broadcast PING answer (spec 4.1); build_tx sets its length */
+static void answer_time(const c5r_hdr_t *h)
+{
+    respond(C5R_TIME, h, 1);
+    resp.h.dst = C5R_CALL_CQ;
+    resp.h.dst_ssid = 0;
+}
+
 /* Shared time t from a received frame (TIME payload, or header time placed near ours);
  * a sender behind by more than tol is answered with our TIME, timed like a broadcast PING
  * answer (spec 4.1) */
@@ -431,10 +468,7 @@ static void clock_rx(uint32_t t, const c5r_hdr_t *h, uint8_t tol)
     if (d > TIME_TOL_MS) {
         c5r_clock_ofs += (uint32_t)d;           /* sender is ahead: adopt */
     } else if (d < -(int32_t)tol) {
-        respond(C5R_TIME, h, 1);
-        resp.h.dst = C5R_CALL_CQ;
-        resp.h.dst_ssid = 0;
-        resp.h.len = 4;
+        answer_time(h);
     }
     if (rebase) {
         base_local = ref;
@@ -568,9 +602,16 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
         return;
     }
     if (h.type == C5R_TIME) {
-        if (h.len == 4)
-            clock_rx((uint32_t)payload[0] << 24 | (uint32_t)payload[1] << 16 |
-                     (uint32_t)payload[2] << 8 | payload[3], &h, TIME_TOL_MS);
+        if (h.len == 4 || h.len == 8) {
+            const uint32_t t = get32(payload);
+            clock_rx(t, &h, TIME_TOL_MS);
+            if (h.len == 8) {           /* learn the time of day (spec 4.1) */
+                tod_ofs = get32(payload + 4) - t;
+                c5r_tod_valid = 1;
+            } else if (c5r_tod_valid && !resp.pending) {
+                answer_time(&h);        /* teach it the time of day */
+            }
+        }
         return;
     }
 #ifdef C5R_COMBINE
