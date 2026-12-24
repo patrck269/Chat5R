@@ -87,6 +87,10 @@ setting (decoding was the same at squelch 0 and 9), but simplex Chat5R uses sque
 busy channel, so leave it at a normal level (not 0). On the PC side the KT-8900D's squelch
 does matter: the PC only hears what the KT lets through (see `spec/phy-measurements.md`).
 
+Both forks also transmit with the battery above 8.9 V, where F4HWN refuses with `VOLT HIGH`:
+a connected charger can read that high. Nothing stops a transmission at a much higher voltage
+either, so check the reading on your charger first. The low-battery lock is unchanged.
+
 Updating without the PTT-at-power-on combination, radio on normally with its cable in:
 `python tools/k1flash.py update` (K1) and `python tools/k5flash.py update` (K5 V1). The K5
 needs the PTT combination once, for a build that has the bootloader reset; after that the
