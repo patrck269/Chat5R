@@ -6,6 +6,9 @@ license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = ["numpy", "pyserial", "sounddevice", "aiohttp"]
 
+[project.optional-dependencies]
+sat = ["skyfield"]
+
 [project.scripts]
 chat5r = "chat5r.cli:main"
 

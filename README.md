@@ -140,6 +140,12 @@ with configurable delay, hang time, courtesy beep and ID. `tools/rpt_test.py` ru
 K5 through it: messages both ways with IDs in between, and shared-clock agreement measured on
 frames the repeater sends itself.
 
+`tools/sat_track.py` attempts the amateur FM satellite passes over the station: it follows the
+Doppler shift, records the downlink on the RTL-SDR, sends short frames through the satellite
+with the K5 and logs which come back (`passes`, `calibrate`, `selftest`, `run`, `status`,
+`stop`, `report`; needs `pip install skyfield` and `C5R_LAT`/`C5R_LON` in `local.env`). A K1
+on USB listens on the downlink as a second receiver (`run --no-k1` leaves it alone).
+
 ## ESP32-C3 modem
 
 Turns any FM radio into a Chat5R station. It speaks the host line protocol on its USB port

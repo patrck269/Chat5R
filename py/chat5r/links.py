@@ -281,7 +281,11 @@ class SerialLink:
         self.me = "?"
         self.pending = {}
         threading.Thread(target=self._reader, daemon=True).start()
-        info = self.command("!INFO", ("!INFO",))
+        try:
+            info = self.command("!INFO", ("!INFO",))
+        except OSError:     # no answer: release the port so that it can be opened again
+            self.close()
+            raise
         self.me = info.split()[-1] if info.startswith("!INFO") else "?"
         self.on_event({"type": "log", "text": info})
         if call and call.upper() != self.me:
