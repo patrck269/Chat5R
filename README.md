@@ -144,7 +144,9 @@ frames the repeater sends itself.
 Doppler shift, records the downlink on the RTL-SDR, sends short frames through the satellite
 with the K5 and logs which come back (`passes`, `calibrate`, `selftest`, `run`, `status`,
 `stop`, `report`; needs `pip install skyfield` and `C5R_LAT`/`C5R_LON` in `local.env`). A K1
-on USB listens on the downlink as a second receiver (`run --no-k1` leaves it alone).
+on USB listens on the downlink as a second receiver (`run --no-k1` leaves it alone). Only
+signals that move with the satellite's Doppler shift count as heard; ones that stay on one
+frequency are reported as ground signals, and the K5's own transmissions are left out.
 
 ## ESP32-C3 modem
 

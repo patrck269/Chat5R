@@ -34,7 +34,7 @@ import traceback
 import urllib.parse
 import urllib.request
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -143,6 +143,58 @@ def rx_freq(f_hz, range_rate):
 def tx_freq(f_hz, range_rate):
     """What the ground must send for the satellite to hear f_hz."""
     return f_hz * (1 + range_rate / C)
+
+
+def follows_satellite(down_hz, points):
+    """Does what came in while we sent move with the satellite? points: (range rate, offset from
+    the Doppler-corrected downlink in Hz). A repeater stays at one offset; a stray product of our
+    own transmitter stays on one frequency, so its offset runs against the correction.
+    -> True, False, or None when the points do not tell."""
+    d = [rx_freq(down_hz, r) - down_hz for r, _ in points]
+    if not d or max(d) - min(d) < 3000:
+        return None
+    slope = np.polyfit(d, [hz for _, hz in points], 1)[0]
+    return True if abs(slope) < 0.3 else False if slope < -0.6 else None
+
+
+def _source(down_hz, bursts):
+    """Where bursts of (t, range rate, offset from the Doppler-corrected downlink in Hz) come from.
+    Against the Doppler shift the offset has slope 0 for the satellite and -1 for a fixed frequency.
+    -> "satellite", "ground", or None when the slope is not known well enough."""
+    x, y = [], []
+    for b in bursts:
+        _, rate, hz = np.array(b, float).T
+        d = rx_freq(down_hz, rate) - down_hz
+        x.append(d - d.mean())
+        y.append(hz - hz.mean())
+    x, y = np.concatenate(x), np.concatenate(y)
+    free, sxx = len(x) - len(bursts) - 1, x @ x
+    if free < 3 or not sxx:
+        return None
+    slope = x @ y / sxx
+    sigma = max(np.sqrt(((y - slope * x) ** 2).sum() / free), 30)
+    if sigma / np.sqrt(sxx) > 0.1:
+        return None
+    return "satellite" if abs(slope) < 0.3 else "ground" if -1.4 < slope < -0.6 else None
+
+
+def sort_heard(down_hz, points):
+    """Sort what was heard, points of (t, range rate, offset), into satellite, ground and unclear."""
+    bursts = []
+    for p in points:
+        if not bursts or p[0] - bursts[-1][-1][0] > 3:
+            bursts.append([])
+        bursts[-1].append(p)
+    out, rest = {"satellite": [], "ground": [], "unclear": []}, []
+    for b in bursts:
+        if source := _source(down_hz, [b]):
+            out[source] += b
+        else:
+            rest += b
+    # too short to tell one by one: a repeater or a ground station keeps its frequency between them
+    if rest:
+        out[_source(down_hz, [rest]) or "unclear"] += rest
+    return out
 
 
 def _free(start, end, taken):
@@ -417,7 +469,7 @@ class Receiver:
                 self._frame(data, t0 + start / M.FS)
             if sec is not None and int(t) != sec:
                 s, hz, a, c = (np.array(v) for v in zip(*rows))
-                strong = hz[s >= BUSY_SNR_DB]
+                strong = hz[s >= HEARD_SNR_DB]
                 row = {"snr_db": round(float(np.median(s)), 2),
                        "afc_hz": round(float(np.median(strong))) if len(strong) else None,
                        "audio_rms": round(float(np.median(a)), 4), "clip": round(float(c.max()), 4),
@@ -473,9 +525,10 @@ def collect(down_hz, seconds, ppm=0.0, gain=0, settle=0.5):
 
 # ---- transmitter ----
 
-LOCAL_GAIN = 8.7                    # SDR gain for our own transmitter on CH_446: more clips (and
-                                    # then both channels fill up and the SNR reads near 0). On
-                                    # CH_144 the K5 clips at any gain, 20 ft away at its lowest power
+LOCAL_GAIN = 0.9                    # SDR gain for our own transmitter on CH_446, the lowest: at
+                                    # 8.7 it clips on some days (then both channels fill up and the
+                                    # SNR reads near 0). On CH_144 the K5 is at full scale even here,
+                                    # 20 ft away at its lowest power
 PARK = "!RADIO 144930000 W 1 3"     # simplex, low power, this station's C5R PRI channel
 CH_144, CH_446, RX_IDLE = 144_930_000, 446_100_000, 145_570_000
 
@@ -855,6 +908,37 @@ def _test_leak(radio, k1, mode, up_hz, down_hz, ppm, log):
             "desense_warning": best["desense_db"] > 3 or best["clip"] > 0.01, "k1_leak": k1_leak}
 
 
+def pair_leak(radio, k1, sat, gain, ppm, log):
+    """One full-power frame on a satellite's own frequency pair while it is below the horizon:
+    what arrives on the downlink then comes straight from the K5. -> {"sdr", "k1"}, None when
+    the test did not work."""
+    blocks, frames, rx = [], [], None
+    try:
+        k1_on = k1 is not None and _k1_listen(k1, sat.down_hz, log)
+        radio.tune(RX_IDLE, sat.up_hz, sat.tone)
+        radio.busylim(15)
+        rx = Receiver(sat.down_hz, ppm, gain, on_block=lambda *b: blocks.append(b),
+                      on_frame=lambda s, *_: frames.append(s))
+        time.sleep(3)
+        n = len(blocks)
+        _, sent = radio.send_wait(f"DE {callsign()} leak test")
+        time.sleep(1.2)
+        if sent is None or len(blocks) <= n:
+            raise RuntimeError("the K5 did not send" if sent is None else "sdr lost")
+    except (ConnectionError, RuntimeError) as e:
+        log(f"{sat.key}: no leak test: {e}")
+        return None
+    finally:
+        if rx:
+            rx.close()
+        radio.park()
+    strong = sum(b[1] >= HEARD_SNR_DB for b in blocks[n:])
+    r = {"sdr": bool(frames) or strong >= 6, "k1": bool(k1_on and _k1_texts(k1))}
+    log(f"{sat.key}: leak test: SDR {r['sdr']} ({strong * 0.05:.1f} s, best "
+        f"{max(b[1] for b in blocks[n:]):.0f} dB, {len(frames)} decoded), K1 {r['k1'] if k1_on else 'not used'}")
+    return r
+
+
 def selftest(radio, k1, ppm, log):
     """What the K5 can do and what it does to the receivers -> build/sat/selftest.json; None
     without K5. k1 = None: do not use one."""
@@ -909,6 +993,7 @@ class Run:
     no_tx: bool
     no_audio: bool
     k1: Optional[Radio] = None
+    leaks: dict = field(default_factory=dict)   # satellite key -> pair_leak()
 
     def log(self, text):
         line = f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {text}"
@@ -939,7 +1024,9 @@ class Attempt:
     def __init__(self, run, seg, nn):
         self.run, self.seg, self.sat, self.p = run, seg, seg.sat, seg.pass_
         self.radio, self.st = run.radio, run.selftest
-        self.k1 = run.k1 if self.st and self.st["k1_ok"] and not self.st["k1_leak"][self.sat.mode] else None
+        self.leak = run.leaks.get(self.sat.key) or {"sdr": False, "k1": False}
+        self.k1 = (run.k1 if self.st and self.st["k1_ok"] and not self.st["k1_leak"][self.sat.mode] and
+                   not self.leak["k1"] else None)
         self.k1_set = 0.0
         self.last_close = 0.0       # when the last frame of ours ended
         self.lock = threading.Lock()    # both receivers report frames
@@ -950,6 +1037,7 @@ class Attempt:
         self.last_send = self.last_arm = self.last_tune = 0.0
         self.rx_set = self.tx_set = 0.0
         self.rows, self.repeats = [], []
+        self.tx_spans = []          # (from, to): we were, or may have been, on the air
         self.n = {"queued": 0, "sent": 0, "busy_failed": 0, "lost": 0, "arm_attempts": 0,
                   "other_frames": 0, "retunes": 0}
         self.tx_on = False
@@ -964,7 +1052,7 @@ class Attempt:
     def on_row(self, t, row):
         if self.csv is None or not self.seg.start <= t <= self.seg.end:
             return
-        self.rows.append(row)
+        self.rows.append({**row, "t": t})
         self.csv.writerow([f"{dt.datetime.fromtimestamp(t, dt.timezone.utc):%Y-%m-%dT%H:%M:%S}",
                            round(self.p.az_at(t), 1), round(self.p.el_at(t), 1),
                            round(self.p.rate_at(t)), *row.values()])
@@ -988,12 +1076,37 @@ class Attempt:
                 return
             info.update(n=n, since_queued_s=round(t - t_queued, 2))
             self.run.event("repeat", **info)
-            self.run.log(f"{self.sat.key}: frame {n} REPEATED, heard by {by}"
-                         + (f", SNR {level['snr_db']} dB" if level else ""))
             if before:
                 before["by"].append(by)
             else:
                 self.repeats.append({**info, "by": [by]})
+            by = (before or self.repeats[-1])["by"]
+            if "K1" in by:
+                self.run.log(f"{self.sat.key}: frame {n} REPEATED, heard by {', '.join(by)}")
+            else:
+                self.run.log(f"{self.sat.key}: frame {n} decoded by the SDR alone, SNR {level['snr_db']} dB: "
+                             "judged when the pass ends")
+
+    def ours(self, row):
+        """Did we send during the second this row covers?"""
+        return any(a <= row["t"] and row["t"] - 1 <= b for a, b in self.tx_spans)
+
+    def judge(self):
+        """Mark each frame that came back "satellite", "local" (straight from our transmitter) or
+        "unsure". The K1 is only used where it does not hear the K5 directly."""
+        moves = follows_satellite(self.sat.down_hz, [
+            (self.p.rate_at(r["t"]), r["afc_hz"]) for r in self.rows
+            if self.ours(r) and r["snr_db"] >= HEARD_SNR_DB and r["afc_hz"] is not None])
+        for r in self.repeats:
+            if "K1" in r["by"]:
+                r["verdict"] = "satellite"
+                continue
+            r["verdict"] = ("satellite" if moves else
+                            "local" if moves is False or self.leak["sdr"] else "unsure")
+            self.run.log(f"{self.sat.key}: frame {r['n']} " + {
+                "satellite": "REPEATED, heard by SDR, follows the satellite's Doppler shift",
+                "local": "came straight from the K5, not from the satellite",
+                "unsure": "possibly REPEATED, heard by the SDR alone, source not clear"}[r["verdict"]])
 
     # second receiver and transmitter (main thread)
 
@@ -1053,6 +1166,10 @@ class Attempt:
     def close_pending(self, result, now):
         p, self.pending = self.pending, None
         self.last_close = now
+        if result == "sent":
+            self.tx_spans.append((now - 5, now + 0.5))
+        elif result == "lost":
+            self.tx_spans.append((p["t"], now + 0.5))
         self.run.event(result, sat=self.sat.key, kind=p["kind"], n=p["n"])
         if p["kind"] == "arm":
             self.radio.txd(700)
@@ -1091,8 +1208,9 @@ class Attempt:
             fn(*args)
         except (ConnectionError, RuntimeError) as e:
             self.run.log(f"{self.sat.key}: listening only from here: {e}")
-            if self.pending and self.pending["kind"] == "frame":
-                self.n["lost"] += 1
+            if self.pending:
+                self.tx_spans.append((self.pending["t"], time.time() + 5))
+                self.n["lost"] += self.pending["kind"] == "frame"
             self.pending = None
             self.tx_on = False
             self.fault = str(e)
@@ -1159,12 +1277,21 @@ class Attempt:
                     k1.park()
         if error and not (rx and rx.lost):
             run.log(f"{self.sat.key}: {error}")
-        snr = [r["snr_db"] for r in self.rows]
-        afc = [r["afc_hz"] for r in self.rows if r["afc_hz"] is not None]
+        self.judge()
+        repeated = sum(r["verdict"] == "satellite" for r in self.repeats)
+        # our own transmitter reaches the SDR as well
+        others = [r for r in self.rows if not self.ours(r)]
+        snr = [r["snr_db"] for r in others]
+        heard = sort_heard(self.sat.down_hz, [
+            (r["t"], self.p.rate_at(r["t"]), r["afc_hz"]) for r in others if r["snr_db"] >= HEARD_SNR_DB])
+        afc = [hz for _, _, hz in heard["satellite"]]
+        ground_hz = float(np.median([rx_freq(self.sat.down_hz, rate) + hz
+                                     for _, rate, hz in heard["ground"]])) if heard["ground"] else None
         s = {"sat": self.sat.key, "aos": self.p.aos, "los": self.p.los, "start": seg.start, "end": seg.end,
              "max_el": round(self.p.max_el, 1), "tx_allowed": any(possible) and not reason,
              "tx_reason": reason or self.fault, **self.n, "repeats": self.repeats,
-             "heard_s": sum(v >= HEARD_SNR_DB for v in snr), "strong_s": sum(v >= 10 for v in snr),
+             "heard_s": len(heard["satellite"]), "ground_s": len(heard["ground"]), "ground_hz": ground_hz,
+             "unclear_s": len(heard["unclear"]), "strong_s": sum(v >= 10 for v in snr),
              "snr_max_db": max(snr, default=None), "afc_median_hz": float(np.median(afc)) if afc else None,
              "clip_max": max((r["clip"] for r in self.rows), default=None), "gain": self.gain,
              "ppm": run.cal["ppm"], "error": error, "k1": self.k1 is not None,
@@ -1172,7 +1299,7 @@ class Attempt:
         with open(run.dir / "passes.jsonl", "a", encoding="utf-8") as out:
             out.write(json.dumps(s) + "\n")
         run.log(f"{self.sat.key}: heard {s['heard_s']} s, max SNR {s['snr_max_db']} dB, "
-                f"sent {s['sent']}, repeated {len(self.repeats)}")
+                f"sent {s['sent']}, repeated {repeated}" + _not_satellite(s))
 
 
 # ---- commands ----
@@ -1285,6 +1412,15 @@ def cmd_run(a):
                 run.cal = calibrate(run.radio, run.log, first=False) or run.cal
             segs.pop(0)
             try:
+                # once per run and satellite, with no satellite up that listens there
+                if (run.selftest and not run.no_tx and seg.sat.tx != "no" and seg.sat.key not in run.leaks and
+                        seg.pass_.aos - now >= 60 and
+                        not any(abs(p.sat.up_hz - seg.sat.up_hz) <= 20000 and p.aos <= now + 20 and now <= p.los
+                                for p in passes)):
+                    leak = pair_leak(run.radio, run.k1 if run.selftest["k1_ok"] else None, seg.sat,
+                                     run.selftest["gain"][seg.sat.mode], run.cal["ppm"], run.log)
+                    if leak:
+                        run.leaks[seg.sat.key] = leak
                 Attempt(run, seg, len(done) + 1).go()
             except Exception:       # one bad pass must not end the run
                 run.log(f"{seg.sat.key}: failed\n{traceback.format_exc()}")
@@ -1361,21 +1497,31 @@ def cmd_stop(a):
     print("still running" if _alive(cur["pid"]) else "stopped")
 
 
+def _not_satellite(s):
+    # runs recorded before signals were sorted have neither key
+    return ((f"; ground signal {s['ground_s']} s on {s['ground_hz'] / 1e6:.3f} MHz" if s.get("ground_s") else "")
+            + (f"; unclear signal {s['unclear_s']} s" if s.get("unclear_s") else ""))
+
+
 def report(run_dir):
     f = run_dir / "passes.jsonl"
     rows = [json.loads(s) for s in f.read_text(encoding="utf-8").splitlines()] if f.is_file() else []
     print(f"{'time':<10} {'satellite':<10} {'el':>3} {'heard s':>7} {'SNR':>5} {'sent':>4} {'back':>4}  notes")
-    for r in rows:
+    back = [[x for x in r["repeats"] if x.get("verdict") == "satellite"] for r in rows]
+    for r, good in zip(rows, back):
         notes = [r["tx_reason"], r["error"]]
-        if r["repeats"]:
-            notes.append("heard by " + ", ".join(sorted({b for x in r["repeats"] for b in x["by"]})))
+        if good:
+            notes.append("heard by " + ", ".join(sorted({b for x in good for b in x["by"]})))
+        if len(good) < len(r["repeats"]):
+            notes.append(f"{len(r['repeats']) - len(good)} more decoded, not shown to be from the satellite")
+        notes.append(_not_satellite(r)[2:])
         if r["sent"] and r["desense_warning"]:
             notes.append("repeats may be missed (SDR desensed while transmitting)")
         snr = "-" if r["snr_max_db"] is None else f"{r['snr_max_db']:.0f}"
         print(f"{_hm(r['start']):<10} {r['sat']:<10} {r['max_el']:3.0f} {r['heard_s']:7} {snr:>5} "
-              f"{r['sent']:4} {len(r['repeats']):4}  {'; '.join(n for n in notes if n)}")
+              f"{r['sent']:4} {len(good):4}  {'; '.join(n for n in notes if n)}")
     total = {"segments": len(rows), "heard": sum(r["heard_s"] >= 10 for r in rows),
-             "frames_sent": sum(r["sent"] for r in rows), "frames_repeated": sum(len(r["repeats"]) for r in rows)}
+             "frames_sent": sum(r["sent"] for r in rows), "frames_repeated": sum(map(len, back))}
     print(f"{total['segments']} segments, {total['heard']} heard for 10 s or more, {total['frames_sent']} "
           f"frames sent, {total['frames_repeated']} repeated")
     (run_dir / "summary.json").write_text(json.dumps({**total, "passes": rows}, indent=1))

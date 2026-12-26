@@ -138,6 +138,74 @@ def test_frame_back_through_both_receivers_counts_once(tmp_path):
     assert a.n["other_frames"] == 1
 
 
+def _sent(a, n, t):
+    a.sent_at[f"DE N0CALL SO-50 {n}"] = (n, t)
+    a.pending = {"kind": "frame", "n": n, "id": n, "t": t}
+    a.close_pending("sent", t + 2)
+
+
+@pytest.mark.parametrize("offset, leak, verdict", [
+    (lambda doppler: 300 - doppler, False, "local"),        # stands still: comes from the ground
+    (lambda doppler: 300, True, "satellite"),
+    (None, False, "unsure"),
+    (None, True, "local"),
+])
+def test_frame_decoded_by_the_sdr_alone_is_judged_by_its_doppler(tmp_path, offset, leak, verdict):
+    a, _ = _attempt(tmp_path)
+    a.leak = {"sdr": leak, "k1": False}
+    for n, t in ((1, 200.0), (2, 300.0), (3, 400.0)):
+        _sent(a, n, t)
+        if offset or n == 2:
+            doppler = S.rx_freq(436_795_000, a.p.rate_at(t + 1)) - 436_795_000
+            a.rows.append({"t": t + 1, "snr_db": 15.0, "afc_hz": offset(doppler) if offset else 300})
+    a.on_frame("DE N0CALL SO-50 2", F.Header(src_ssid=5), 301.0, 15.0, 300)
+    a.judge()
+    assert [r["verdict"] for r in a.repeats] == [verdict]
+
+
+def test_only_seconds_we_did_not_send_in_count_as_heard(tmp_path):
+    a, _ = _attempt(tmp_path)
+    _sent(a, 1, 200.0)
+    assert [t for t in range(190, 215) if a.ours({"t": float(t)})] == list(range(197, 204))
+    a.pending = {"kind": "frame", "n": 2, "id": 2, "t": 300.0}
+    a.close_pending("busy_failed", 315)         # never went out: somebody else was on
+    assert not a.ours({"t": 310.0})
+
+
+def _points(times, offset):
+    """A 2 m pass with the Doppler shift falling about 27 Hz/s; offset(doppler, t) in Hz."""
+    rate = {t: 55.0 * (t - 300) for t in times}
+    return [(float(t), rate[t], offset(S.rx_freq(145_900_000, rate[t]) - 145_900_000, t)) for t in times]
+
+
+SHORT = [t for start in (200, 230, 260, 290) for t in (start, start + 1)]
+
+
+@pytest.mark.parametrize("times, offset, source", [
+    (range(280, 297), lambda d, t: 400 + 40 * (-1) ** t, "satellite"),
+    (range(280, 297), lambda d, t: 3000 - d + 40 * (-1) ** t, "ground"),
+    (range(280, 284), lambda d, t: 400, "unclear"),                    # too short to tell
+    (range(280, 297), lambda d, t: 400 + 900 * (-1) ** t, "unclear"),  # too unsteady to tell
+    (SHORT, lambda d, t: 400, "satellite"),                            # only together do they tell
+    (SHORT, lambda d, t: 3000 - d, "ground"),
+])
+def test_heard_signal_is_sorted_by_its_doppler(times, offset, source):
+    points = _points(times, offset)
+    got = S.sort_heard(145_900_000, points)
+    assert {k: len(v) for k, v in got.items() if v} == {source: len(points)}
+
+
+def test_satellite_and_ground_station_in_one_pass_are_kept_apart():
+    points = (_points(range(200, 220), lambda d, t: 3000 - d)
+              + _points(range(300, 330), lambda d, t: 400))
+    got = S.sort_heard(145_900_000, points)
+    assert (len(got["ground"]), len(got["satellite"]), len(got["unclear"])) == (20, 30, 0)
+
+
+def test_nothing_heard():
+    assert S.sort_heard(145_900_000, []) == {"satellite": [], "ground": [], "unclear": []}
+
+
 def test_best_gain():
     def row(gain, noise_db, clip=0.0):
         return {"gain": gain, "noise_db": noise_db, "clip": clip}
