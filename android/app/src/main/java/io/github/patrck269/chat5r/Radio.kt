@@ -362,6 +362,10 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
         changed()
     }
 
+    override fun log(event: String) {
+        Log.i(TAG, event)
+    }
+
     private companion object {
         const val TAG = "Chat5R"
         const val RANGE_STOPPED = "stopped"

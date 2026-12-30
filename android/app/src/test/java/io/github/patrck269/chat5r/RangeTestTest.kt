@@ -23,6 +23,7 @@ class RangeTestTest {
         override fun write(line: String) {
             if (line.startsWith("!CQ") || line.startsWith("!SEND")) sent += now to line
             if (line == "!RPT") probed = true
+            if (line == "!CLOCK") clockAsked = true
         }
         override fun reopen() = Unit
         override fun ready(info: Line.Info) = Unit
@@ -32,8 +33,10 @@ class RangeTestTest {
         }
         override fun pong(row: Long, from: String) = Unit
         override fun received(msg: Line.Msg) = Unit
+        override fun log(event: String) = Unit
     })
     private var probed = false
+    private var clockAsked = false
     private var gps: (() -> Fix?) = { Fix(12.345671, -98.765432, 7.6f, now) }
     private var stopped: RangeStop? = null
     private lateinit var test: RangeTest
@@ -45,6 +48,10 @@ class RangeTestTest {
     private fun radio(vararg lines: String) = lines.forEach { session.line(it, now) }
 
     private fun reply() {
+        if (clockAsked) {
+            clockAsked = false
+            radio("!CLOCK $now 0")
+        }
         if (probed) {
             probed = false
             radio("!RPT 0 0")
@@ -62,7 +69,7 @@ class RangeTestTest {
     }
 
     private fun begin(peer: String = CQ) {
-        connect()
+        if (session.radio == null) connect()
         test = RangeTest(peer, "N0CALL-1", session, object : RangeTest.History {
             override fun add(text: String): Long {
                 rows += text
@@ -212,6 +219,30 @@ class RangeTestTest {
             pass(5_000)
         }
         assertNull(stopped)
+    }
+
+    @Test fun everyMessageInterruptingUsbDoesNotChangeTheRhythm() {
+        for (peer in listOf(CQ, "N0CALL-5")) {
+            sent.clear()
+            rows.clear()
+            status.clear()
+            received = 0
+            val from = now
+            answer = { listOf("!QUEUED $it") }
+            begin(peer)
+            repeat(5) {
+                pass(1_000)
+                session.linkDown(now)
+                pass(1_500)
+                connect()
+                pass(27_500)
+            }
+            assertNull(stopped)
+            assertEquals((0..5).map { it * 30_000L }, sent.map { it.first - from })
+            assertEquals((1..6).map { "RANGE $it 12.34567,-98.76543 8m" }, rows)
+            assertEquals(List(5) { "FAILED DISCONNECTED_SENT" } + "SENDING", rows.indices.map { status[it.toLong()] })
+            radio("!SENT $id", "!ACK $id")
+        }
     }
 
     @Test fun endsAfter60SecondsWithoutRadio() {

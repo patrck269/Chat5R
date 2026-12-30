@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
+import android.os.SystemClock
 import android.util.Log
 
 /**
@@ -12,8 +13,11 @@ import android.util.Log
  *
  *   adb shell am broadcast -n io.github.patrck269.chat5r/.SimReceiver --es do plug
  *
- * do = plug | other | unplug | stock | locked | refuse | silent | busy | off | msg | cq
+ * do = plug | other | unplug | stock | locked | refuse | silent | busy | off | msg | cq |
+ *      drops | restarts | steady
  * other plugs in a second radio with another address.
+ * drops: from now on every transmission interrupts USB for 1.3 s, as a K1's own signal does;
+ * restarts: the radio also restarts then; steady ends both.
  * msg and cq make a station write: --es from N0CALL-5 --es text "hello"
  */
 class SimReceiver : BroadcastReceiver() {
@@ -56,18 +60,35 @@ class DebugApp : App() {
             "busy" -> ports.radio.sendTime()
             "msg" -> ports.radio.receive(from, ports.radio.address, text)
             "cq" -> ports.radio.receive(from, CQ, text)
+            "drops", "restarts" -> {
+                ports.drops = true
+                ports.restarts = action == "restarts"
+            }
+            "steady" -> ports.drops = false
         }
     }
 }
 
-class SimPorts(handler: Handler) : PortSource {
-    val radio = SimRadio(handler)
+class SimPorts(private val handler: Handler) : PortSource {
+    val radio = SimRadio(handler, ::transmitting)
+    var drops = false
+    var restarts = false
     private var presence = Presence.NONE
     private var onChange: () -> Unit = {}
 
     fun set(new: Presence) {
         presence = new
         onChange()
+    }
+
+    private fun transmitting() {
+        if (!drops) return
+        handler.postDelayed({
+            Log.i("Chat5R", "simulated radio: USB lost" + if (restarts) ", restarting" else "")
+            if (restarts) radio.restart()
+            set(Presence.NONE)
+            handler.postDelayed({ set(Presence.READY) }, 1_300)
+        }, 800)
     }
 
     override fun start(onChange: () -> Unit) {
@@ -86,14 +107,16 @@ class SimPorts(handler: Handler) : PortSource {
  * seconds later. How a message ends depends on the device number it goes to: 7 never answers,
  * 9 finds the channel busy, 8 needs retries, all others confirm.
  */
-class SimRadio(private val handler: Handler) : RadioPort {
+class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit) : RadioPort {
     private val input = LineSplitter(::command)
     var address = ADDRESS
     private var listener: RadioPort.Listener? = null
     private var silent = false
     private var busy = false
-    private var nextId = 200
+    private var nextId = FIRST_ID
     private var nextReceived = 0
+    private var starts = 0
+    private var startedAt = SystemClock.elapsedRealtime()
 
     fun connect(listener: RadioPort.Listener) {
         this.listener = listener
@@ -103,6 +126,14 @@ class SimRadio(private val handler: Handler) : RadioPort {
     /** The K1's USB fault: nothing comes out until the port is opened again. */
     fun goSilent() {
         silent = true
+    }
+
+    /** Forgets what it was sending and numbers messages from the start again. */
+    fun restart() {
+        starts++
+        startedAt = SystemClock.elapsedRealtime()
+        busy = false
+        nextId = FIRST_ID
     }
 
     /** The TIME frame a radio sends by itself after power-on. */
@@ -130,6 +161,7 @@ class SimRadio(private val handler: Handler) : RadioPort {
         when (p[0]) {
             "!INFO" -> emit("!INFO Chat5R 2 K1 sim $address")
             "!RPT" -> emit("!RPT 0 0")
+            "!CLOCK" -> emit("!CLOCK ${SystemClock.elapsedRealtime() - startedAt} 0")
             "!CQ" -> queue { id -> after(1500) { finish("!SENT $id") } }
             "!SEND" -> queue { id ->
                 when (p[1].substringAfterLast('-')) {
@@ -163,6 +195,7 @@ class SimRadio(private val handler: Handler) : RadioPort {
         busy = true
         val id = nextId++ and 0xFF
         emit("!QUEUED $id")
+        onTransmit()
         run(id)
     }
 
@@ -171,7 +204,10 @@ class SimRadio(private val handler: Handler) : RadioPort {
         emit(line)
     }
 
-    private fun after(ms: Long, action: () -> Unit) = handler.postDelayed(action, ms)
+    private fun after(ms: Long, action: () -> Unit) {
+        val start = starts
+        handler.postDelayed({ if (start == starts) action() }, ms)
+    }
 
     /** In pieces and with stray bytes before it, as a serial line may deliver it. */
     private fun emit(line: String) {
@@ -183,6 +219,7 @@ class SimRadio(private val handler: Handler) : RadioPort {
     }
 
     companion object {
+        private const val FIRST_ID = 200
         const val ADDRESS = "N0CALL-1"
         const val OTHER_ADDRESS = "N0CALL-2"
     }

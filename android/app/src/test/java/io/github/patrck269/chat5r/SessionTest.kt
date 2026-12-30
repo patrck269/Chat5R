@@ -22,7 +22,9 @@ class SessionTest {
         }
         override fun pong(row: Long, from: String) { events += "$row pong $from" }
         override fun received(msg: Line.Msg) { events += "msg ${msg.from} ${msg.text}" }
+        override fun log(event: String) { log += event }
     })
+    private val log = ArrayList<String>()
 
     private fun radio(vararg lines: String) = lines.forEach { session.line(it, now) }
 
@@ -40,13 +42,26 @@ class SessionTest {
     }
 
     private fun connect(address: String = "N0CALL-1") {
-        session.linkUp(now)
-        radio("!INFO Chat5R 2 K1 test $address", "!RPT 0 0")
+        plugIn(address)
         written.clear()
         events.clear()
     }
 
-    private fun sends() = written.filter { it != "!RPT" }
+    /** [clock] as if the radio had been on all the time. */
+    private fun plugIn(address: String = "N0CALL-1", clock: Long = now) {
+        session.linkUp(now)
+        radio("!INFO Chat5R 2 K1 test $address", "!CLOCK $clock 0", "!RPT 0 0")
+    }
+
+    /** What the K1's own signal does to its USB connection. */
+    private fun drop(restart: Boolean = false) {
+        pass(1_000)
+        session.linkDown(now)
+        pass(1_500)
+        plugIn(clock = if (restart) 900 else now)
+    }
+
+    private fun sends() = written.filter { it.startsWith("!SEND") || it.startsWith("!CQ") || it.startsWith("!PING") }
 
     @Test fun messageIsQueuedSentAndDelivered() {
         connect()
@@ -174,10 +189,127 @@ class SessionTest {
         session.linkDown(now)
         pass(20_000)
         assertEquals(listOf("1 SENDING"), events)
+        plugIn()
+        radio("!ACK 7", "!QUEUED 8", "!ACK 8")
+        assertEquals(listOf("!SEND N0CALL-5 on air", "!SEND N0CALL-5 waiting"), sends())
+        assertEquals(
+            listOf(
+                "1 SENDING", "1 FAILED DISCONNECTED_SENT", "ready N0CALL-1", "1 DELIVERED", "2 SENDING", "2 DELIVERED",
+            ),
+            events,
+        )
+    }
+
+    @Test fun lostDuringCqSettlesItAndTheNextGoesOut() {
+        connect()
+        send(1, CQ, "one")
+        radio("!QUEUED 7")
+        send(2, CQ, "two")
+        drop()
+        assertEquals(listOf("!CQ one", "!CQ two"), sends())
+        radio("!QUEUED 8", "!SENT 8")
+        pass(100_000)
+        assertEquals(
+            listOf("1 SENDING", "1 FAILED DISCONNECTED_SENT", "ready N0CALL-1", "2 SENDING", "2 SENT"), events,
+        )
+        assertEquals("never repeated by itself", 2, sends().size)
+    }
+
+    @Test fun lostDuringAMessageToAStationWhichTheRadioGoesOnSending() {
+        connect()
+        send(1, "N0CALL-5", "one")
+        radio("!QUEUED 7")
+        send(2, "N0CALL-5", "two")
+        drop()
+        radio("!ERR QFULL")
+        pass(2_000)
+        radio("!ERR QFULL", "!ACK 7")
+        assertEquals("1 DELIVERED", events.last())
+        pass(2_000)
+        radio("!QUEUED 8", "!ACK 8")
+        assertEquals(listOf("!SEND N0CALL-5 one") + List(3) { "!SEND N0CALL-5 two" }, sends())
+        assertEquals("2 DELIVERED", events.last())
+    }
+
+    @Test fun lateFailureAfterReconnectIsShown() {
+        connect()
+        send(1, "N0CALL-5", "one")
+        radio("!QUEUED 7")
+        drop()
+        radio("!FAIL 7 NOACK")
+        assertEquals("1 FAILED NOACK", events.last())
+    }
+
+    @Test fun lateFailureDoesNotTouchASecondAttempt() {
+        connect()
+        send(1, "N0CALL-5", "one")
+        radio("!QUEUED 7")
+        drop()
+        send(1, "N0CALL-5", "one")
+        radio("!ERR QFULL", "!FAIL 7 NOACK")
+        pass(2_000)
+        radio("!QUEUED 8", "!ACK 8")
+        assertEquals(listOf("1 SENDING", "1 DELIVERED"), events.takeLast(2))
+        assertTrue("1 FAILED NOACK" !in events)
+    }
+
+    @Test fun restartedRadioReusesTheIdOfALostMessage() {
+        connect()
+        send(1, CQ, "one")
+        radio("!QUEUED 7")
+        send(2, CQ, "two")
+        drop(restart = true)
+        radio("!QUEUED 7", "!SENT 7")
+        assertEquals("2 SENT", events.last())
+        assertEquals("1 FAILED DISCONNECTED_SENT", events.last { it.startsWith("1 ") })
+    }
+
+    @Test fun restartedRadiosOwnMessagesAreNotTakenForLostOnes() {
+        connect()
+        send(1, "N0CALL-5", "one")
+        radio("!QUEUED 7")
+        pass(600_000)
+        send(2, "N0CALL-5", "two")
+        radio("!QUEUED 8")
+        drop(restart = true)
+        radio("!ACK 7", "!ACK 8")           // typed on its keypad
+        assertTrue(events.none { it.endsWith("DELIVERED") })
+        assertTrue(log.any { it.endsWith("radio has restarted") })
+    }
+
+    @Test fun lostTwiceDuringTheSameQueue() {
+        connect()
+        for (row in 1L..3L) send(row, CQ, "m$row")
+        for (id in 7..9) {
+            radio("!QUEUED $id")
+            drop()
+        }
+        assertEquals(listOf("!CQ m1", "!CQ m2", "!CQ m3"), sends())
+        assertEquals(3, events.count { it.endsWith("FAILED DISCONNECTED_SENT") })
+    }
+
+    @Test fun radioWithoutClockWorks() {
         session.linkUp(now)
-        radio("!INFO Chat5R 2 K1 test N0CALL-1", "!RPT 0 0", "!ACK 7", "!QUEUED 8", "!ACK 8")
-        assertEquals(listOf("!SEND N0CALL-5 on air", "!SEND N0CALL-5 waiting"), sends().filter { it != "!INFO" })
-        assertEquals(listOf("1 SENDING", "ready N0CALL-1", "1 DELIVERED", "2 SENDING", "2 DELIVERED"), events)
+        radio("!INFO Chat5R 2 K1 test N0CALL-1", "!ERR BADCMD", "!RPT 0 0")
+        send(1, CQ, "one")
+        radio("!QUEUED 7", "!SENT 7")
+        assertEquals(listOf("ready N0CALL-1", "1 SENDING", "1 SENT"), events)
+        pass(60_000)
+        assertEquals("asked once", 1, written.count { it == "!CLOCK" })
+        assertEquals(0, reopened)
+    }
+
+    @Test fun logNamesMessagesWithoutTheirText() {
+        connect()
+        log.clear()
+        send(1, "N0CALL-5", "secret")
+        radio("!QUEUED 7", "!ACK 7")
+        assertEquals(
+            listOf(
+                "message 1 (direct) handed over", "message 1 queued as 7", "message 1 (direct) as 7 settled: DELIVERED",
+            ),
+            log,
+        )
     }
 
     @Test fun unpluggedForGoodFailsWhatWaits() {
@@ -188,10 +320,9 @@ class SessionTest {
         session.linkDown(now)
         pass(61_000)
         assertEquals(listOf("1 SENDING", "1 FAILED DISCONNECTED_SENT", "2 FAILED DISCONNECTED"), events)
-        session.linkUp(now)
-        radio("!INFO Chat5R 2 K1 test N0CALL-1", "!RPT 0 0")
+        plugIn()
         pass(5_000)
-        assertEquals("nothing goes out by itself", 1, sends().count { it.startsWith("!SEND") })
+        assertEquals("nothing goes out by itself", 1, sends().size)
     }
 
     @Test fun unpluggedBeforeTheRadioReplied() {
@@ -220,8 +351,8 @@ class SessionTest {
         radio("!QUEUED 7")
         send(2, "N0CALL-5", "two")
         session.linkDown(now)
-        session.linkUp(now)
-        radio("!INFO Chat5R 2 K1 test N0CALL-6", "!RPT 0 0", "!ACK 7")
+        plugIn("N0CALL-6")
+        radio("!ACK 7")
         assertEquals(
             listOf("1 SENDING", "1 FAILED DISCONNECTED_SENT", "2 FAILED OTHER_RADIO", "ready N0CALL-6"), events,
         )

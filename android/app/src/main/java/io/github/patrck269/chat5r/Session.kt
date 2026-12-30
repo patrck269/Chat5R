@@ -21,12 +21,16 @@ enum class Failure {
 class Outgoing(val row: Long, val peer: String, text: String?, private val latest: ((Long) -> String)? = null) {
     var text = text
         private set
+    var id = -1                 // the radio's number for it, once accepted
     var delivered = false       // an earlier attempt turned out to have arrived
+    var repeated = false        // the user has sent it again since
     var withdrawn = false
 
     fun renew(now: Long) {
         if (latest != null) text = latest.invoke(now)
     }
+
+    val kind get() = if (text == null) "ping" else if (peer == CQ) "cq" else "direct"
 
     val command: String
         get() = when {
@@ -52,11 +56,15 @@ class Session(private val out: Out) {
         fun status(row: Long, status: Status, failure: Failure?)
         fun pong(row: Long, from: String)
         fun received(msg: Line.Msg)
+
+        /** For diagnosis; never contains texts or positions. */
+        fun log(event: String)
     }
 
     private sealed interface Command
     private data object Identify : Command
     private data object Probe : Command
+    private data object AskClock : Command
     private class Send(val message: Outgoing) : Command
 
     private var up = false
@@ -69,12 +77,14 @@ class Session(private val out: Out) {
     private var commandAt = 0L
     private var identifyTries = 0
 
+    private var clock: Line.Clock? = null       // the radio's last answer to !CLOCK
+    private var clockAt = 0L
+
     private val queue = ArrayDeque<Outgoing>()
     private var retryAt = 0L
     private var refusedSince: Long? = null
 
     private var onAir: Outgoing? = null
-    private var onAirId = 0
     private var onAirAt = 0L
 
     /** Messages given up on whose result may still come, by radio message id. */
@@ -117,6 +127,7 @@ class Session(private val out: Out) {
     }
 
     fun submit(message: Outgoing, now: Long) {
+        overdue.values.forEach { if (it.row == message.row) it.repeated = true }
         if (!ready) {
             finish(message, Status.FAILED, Failure.DISCONNECTED)
             return
@@ -136,13 +147,18 @@ class Session(private val out: Out) {
                 repeater = line.on
                 if (current == Probe) command = null
             }
+            is Line.Clock -> if (current == AskClock) {
+                compareClock(line, now)
+                probe(now)              // tells whether it is on a repeater channel
+            }
             is Line.Queued -> if (current is Send) {
                 command = null
                 refusedSince = null
                 overdue.remove(line.id)
                 onAir = current.message
-                onAirId = line.id
+                current.message.id = line.id
                 onAirAt = now
+                out.log("message ${current.message.row} queued as ${line.id}")
                 if (!current.message.delivered) out.status(current.message.row, Status.SENDING, null)
             }
             is Line.Err -> when (current) {
@@ -151,6 +167,10 @@ class Session(private val out: Out) {
                     refused(current.message, line.reason, now)
                 }
                 Probe -> command = null         // too old for !RPT, but it answers
+                AskClock -> {
+                    out.log("no clock: ${line.reason}")
+                    probe(now)
+                }
                 else -> {}
             }
             is Line.Ack -> result(line.id, Status.DELIVERED) { it.text != null && it.peer != CQ }
@@ -160,9 +180,10 @@ class Session(private val out: Out) {
                 if (ping != null) out.pong(ping.row, line.from)
                 result(line.id, Status.DELIVERED) { it.text == null && it.peer != CQ }
             }
-            is Line.Fail -> onAir?.takeIf { onAirId == line.id }?.let {
-                onAir = null
-                finish(it, Status.FAILED, if (line.reason == "BUSY") Failure.BUSY else Failure.NOACK)
+            is Line.Fail -> find(line.id)?.let {
+                settled(it)
+                // After a second attempt only success of the first still matters.
+                if (!it.repeated) finish(it, Status.FAILED, if (line.reason == "BUSY") Failure.BUSY else Failure.NOACK)
             }
             is Line.Msg -> out.received(line)
             is Line.Other -> {}
@@ -187,11 +208,7 @@ class Session(private val out: Out) {
             }
         }
         if (!ready) return
-        onAir?.takeIf { now - onAirAt >= resultLimit() }?.let {
-            onAir = null
-            overdue[onAirId] = it
-            finish(it, Status.FAILED, Failure.NO_RESULT)
-        }
+        if (now - onAirAt >= resultLimit()) giveUp(Failure.NO_RESULT)
         if (command == null && now - lastLineAt >= PROBE_MS) probe(now)
         pump(now)
     }
@@ -223,13 +240,29 @@ class Session(private val out: Out) {
         if (address != null && address != info.address) {
             abandon(Failure.OTHER_RADIO, Failure.DISCONNECTED_SENT)
             overdue.clear()
+            clock = null
         }
+        // The K1 often loses USB while it transmits, and the result with it. If it is still busy
+        // with this message, it refuses the next one for now.
+        giveUp(Failure.DISCONNECTED_SENT)
         address = info.address
         ready = true
         refusedSince = null
         retryAt = 0
         out.ready(info)
-        probe(now)                  // tells whether it is on a repeater channel
+        run(AskClock, now)
+        out.write("!CLOCK")
+    }
+
+    /** The shared clock never steps back, so one that did belongs to a radio that has restarted. */
+    private fun compareClock(new: Line.Clock, now: Long) {
+        val passed = now - clockAt
+        val restarted = clock.let { it != null && new.ms < it.ms + passed - passed / 100 - 1_000 }
+        out.log("radio clock ${new.ms} synced ${new.synced}" + if (restarted) ", radio has restarted" else "")
+        // Its results are gone, and it numbers messages anew, also ones that are not from here.
+        if (restarted) overdue.clear()
+        clock = new
+        clockAt = now
     }
 
     private fun restart(now: Long) {
@@ -242,10 +275,12 @@ class Session(private val out: Out) {
         val message = queue.removeFirst()
         message.renew(now)
         run(Send(message), now)
+        out.log("message ${message.row} (${message.kind}) handed over")
         out.write(message.command)
     }
 
     private fun refused(message: Outgoing, reason: String, now: Long) {
+        out.log("message ${message.row} refused: $reason")
         if (reason == "QFULL" && message.withdrawn) {
             finish(message, Status.FAILED, Failure.WITHDRAWN)
             return
@@ -270,11 +305,23 @@ class Session(private val out: Out) {
         finish(message, Status.FAILED, failure)
     }
 
-    private fun find(id: Int) = onAir?.takeIf { onAirId == id } ?: overdue[id]
+    private fun find(id: Int) = onAir?.takeIf { it.id == id } ?: overdue[id]
+
+    private fun settled(message: Outgoing) {
+        if (message === onAir) onAir = null else overdue.remove(message.id)
+    }
+
+    /** Stops waiting for the result of the message on air. If it still comes, it counts. */
+    private fun giveUp(failure: Failure) {
+        val message = onAir ?: return
+        onAir = null
+        overdue[message.id] = message
+        finish(message, Status.FAILED, failure)
+    }
 
     private fun result(id: Int, status: Status, fits: (Outgoing) -> Boolean) {
         val message = find(id)?.takeIf(fits) ?: return
-        if (message === onAir) onAir = null else overdue.remove(id)
+        settled(message)
         finish(message, status, null)
         // A late result can overtake a second attempt at the same message.
         queue.removeAll { it.row == message.row }
@@ -284,15 +331,13 @@ class Session(private val out: Out) {
 
     private fun finish(message: Outgoing, status: Status, failure: Failure?) {
         if (status == Status.FAILED && message.delivered) return
+        val id = if (message.id >= 0) " as ${message.id}" else ""
+        out.log("message ${message.row} (${message.kind})$id settled: $status" + (failure?.let { " $it" } ?: ""))
         out.status(message.row, status, failure)
     }
 
     private fun abandon(queued: Failure, sent: Failure) {
-        onAir?.let {
-            overdue[onAirId] = it
-            finish(it, Status.FAILED, sent)
-        }
-        onAir = null
+        giveUp(sent)
         while (queue.isNotEmpty()) finish(queue.removeFirst(), Status.FAILED, queued)
     }
 

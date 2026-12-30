@@ -56,6 +56,7 @@ sealed interface Line {
     data class Err(val reason: String) : Line
     data class Msg(val from: String, val to: String, val id: Int, val text: String) : Line
     data class Repeater(val on: Boolean) : Line
+    data class Clock(val ms: Long, val synced: Boolean) : Line
     data class Other(val text: String) : Line
 
     companion object {
@@ -74,6 +75,7 @@ sealed interface Line {
                 "!ERR" -> Err(p.getOrElse(1) { "" })
                 "!MSG" -> p.getOrNull(3)?.toIntOrNull()?.let { Msg(p[1], p[2], it, p.getOrElse(4) { "" }) }
                 "!RPT" -> id?.let { Repeater(it != 0) }
+                "!CLOCK" -> p.getOrNull(1)?.toLongOrNull()?.let { Clock(it, p.getOrNull(2) == "1") }
                 else -> null
             } ?: Other(line)
         }
