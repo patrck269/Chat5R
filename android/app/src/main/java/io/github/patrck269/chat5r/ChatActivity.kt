@@ -1,10 +1,14 @@
 package io.github.patrck269.chat5r
 
+import android.Manifest
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -83,13 +87,74 @@ class ChatActivity : RadioActivity() {
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(R.id.ping).isEnabled = connected
+        val running = radio.rangeRunning != null
+        menu.findItem(R.id.range).setTitle(if (running) R.string.range_stop_menu else R.string.range_start)
+            .isEnabled = running || connected
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId != R.id.ping) return super.onOptionsItemSelected(item)
-        radio.send(peer, null)
+        when (item.itemId) {
+            R.id.ping -> radio.send(peer, null)
+            R.id.range -> if (radio.rangeRunning != null) radio.stopRange() else confirmRange()
+            else -> return super.onOptionsItemSelected(item)
+        }
         return true
+    }
+
+    private fun confirmRange() {
+        val notified = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.range_confirm_title, peerTitle(this, peer)))
+            .setMessage(
+                getString(R.string.range_confirm, radio.state.address) +
+                    if (notified) "" else getString(R.string.range_confirm_silent)
+            )
+            .setPositiveButton(R.string.range_confirm_start) { _, _ ->
+                if (locationProblem(this) == RangeStop.PERMISSION) {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                        ASK_LOCATION,
+                    )
+                } else {
+                    startRange()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** The user has confirmed. */
+    private fun startRange() {
+        when (locationProblem(this)) {
+            null -> radio.startRange(peer)
+            RangeStop.LOCATION_OFF -> explain(
+                R.string.range_needs_location, R.string.location_settings, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+            )
+            else -> {
+                val approximate = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED
+                explain(
+                    if (approximate) R.string.range_needs_precise else R.string.range_needs_permission,
+                    R.string.app_settings,
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+                )
+            }
+        }
+    }
+
+    private fun explain(text: Int, button: Int, settings: Intent) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.range_not_started)
+            .setMessage(text)
+            .setPositiveButton(button) { _, _ -> startActivity(settings) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        // Empty when the question was interrupted, for example by turning the phone.
+        if (requestCode == ASK_LOCATION && grantResults.isNotEmpty()) startRange()
     }
 
     private fun open(station: String) = startActivity(intent(this, station))
@@ -151,7 +216,7 @@ class ChatActivity : RadioActivity() {
                 isClickable = stations.isNotEmpty()
             }
             view.findViewById<Button>(R.id.resend).apply {
-                visibility = if (failed && !m.ping) View.VISIBLE else View.GONE
+                visibility = if (m.canResend) View.VISIBLE else View.GONE
                 isEnabled = connected
                 setOnClickListener { radio.resend(m.id) }
             }
@@ -160,6 +225,8 @@ class ChatActivity : RadioActivity() {
     }
 
     companion object {
+        private const val ASK_LOCATION = 1
+
         fun intent(context: Context, peer: String): Intent =
             Intent(context, ChatActivity::class.java).setData(Uri.fromParts("station", peer, null))
     }

@@ -18,6 +18,7 @@ data class Message(
     val failure: Failure?,
 ) {
     val answers get() = if (ping && text.isNotEmpty()) text.split(' ') else emptyList()
+    val canResend get() = status == Status.FAILED && !ping && !isRangeText(text)
 }
 
 data class Conversation(val last: Message, val unread: Int)
@@ -70,6 +71,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "chat5r.db", null, 1) 
             put("status", status.name)
             put("failure", failure?.name)
         }
+        writableDatabase.update("messages", v, "id = ?", arrayOf(id.toString()))
+    }
+
+    fun setText(id: Long, text: String) {
+        val v = ContentValues().apply { put("text", text) }
         writableDatabase.update("messages", v, "id = ?", arrayOf(id.toString()))
     }
 

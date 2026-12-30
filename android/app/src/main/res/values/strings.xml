@@ -63,7 +63,32 @@
     <string name="fail_disconnected">Not sent: radio disconnected</string>
     <string name="fail_disconnected_sent">Radio disconnected. It may have arrived.</string>
     <string name="fail_other_radio">Not sent: another radio was connected</string>
+    <string name="fail_withdrawn">Not sent: the range test was stopped</string>
     <string name="fail_app_closed">The app was closed. It may have arrived.</string>
+
+    <string name="range_start">Range test</string>
+    <string name="range_stop_menu">Stop range test</string>
+    <string name="range_stop">Stop</string>
+    <string name="range_confirm_title">Range test to %s</string>
+    <string name="range_confirm">The radio will transmit this phone’s exact position every 30 seconds until you stop it, also with the screen off. It is not encrypted: anyone listening can read the position and the station name %s.</string>
+    <string name="range_confirm_silent">\n\nNotifications are off for this app, so you can stop the test only in the app itself.</string>
+    <string name="range_confirm_start">Start sending</string>
+    <string name="range_running">Range test running: %s</string>
+    <string name="range_details">Transmits your position every 30 s. Last: %s</string>
+    <string name="range_notification">Transmits your position every 30 s. Messages: %1$d. %2$s</string>
+    <string name="range_stopped">Range test stopped</string>
+    <string name="range_radio_gone">The radio was disconnected for 60 seconds.</string>
+    <string name="range_other_radio">A different radio was connected.</string>
+    <string name="range_no_permission">The app may no longer use the precise location.</string>
+    <string name="range_location_off">Location was turned off on this phone.</string>
+    <string name="range_not_allowed">Android did not let the app use GPS in the background.</string>
+    <string name="range_app_closed">The app was closed.</string>
+    <string name="range_not_started">Range test not started</string>
+    <string name="range_needs_permission">The test sends this phone’s position, so the app needs the location permission. Allow it in the app settings under Permissions, Location, with “Use precise location” on. Then start the test again.</string>
+    <string name="range_needs_precise">Only the approximate location is allowed, which can be kilometres off. Turn on “Use precise location” in the app settings under Permissions, Location. Then start the test again.</string>
+    <string name="range_needs_location">Location is turned off on this phone. Turn it on, then start the test again.</string>
+    <string name="app_settings">App settings</string>
+    <string name="location_settings">Location settings</string>
 
     <string name="ping_line">Ping: %s</string>
     <string name="ping_answered">%s answered</string>

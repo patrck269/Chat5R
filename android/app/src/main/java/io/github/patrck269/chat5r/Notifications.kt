@@ -45,24 +45,53 @@ class Notifications(private val context: Context) {
 
     fun cancelMessages(peer: String) = manager.cancel(peer, MESSAGE_ID)
 
-    fun radio(state: Radio.State): Notification {
-        val open = PendingIntent.getActivity(
-            context, 0, context.packageManager.getLaunchIntentForPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE,
-        )
-        return Notification.Builder(context, RADIO)
+    private fun openApp() = PendingIntent.getActivity(
+        context, 0, context.packageManager.getLaunchIntentForPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    fun radio(state: Radio.State, range: RangeRunning?): Notification {
+        val builder = Notification.Builder(context, RADIO)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(state.title(context))
-            .setContentIntent(open)
+            .setContentIntent(openApp())
             .setOngoing(true)
             .setGroup(RADIO)
+        if (range == null) return builder.setContentTitle(state.title(context)).build()
+        val stop = PendingIntent.getService(
+            context, 0, Intent(context, RadioService::class.java).setAction(RadioService.STOP_RANGE),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return builder
+            .setContentTitle(context.getString(R.string.range_running, peerTitle(context, range.peer)))
+            .setContentText(
+                context.getString(R.string.range_notification, range.count, state.title(context))
+            )
+            .addAction(Notification.Action.Builder(null, context.getString(R.string.range_stop), stop).build())
             .build()
     }
 
-    fun updateRadio(state: Radio.State) = manager.notify(RADIO_ID, radio(state))
+    fun updateRadio(notification: Notification) = manager.notify(RADIO_ID, notification)
+
+    fun showRangeStopped(reason: RangeStop) {
+        val text = reason.describe(context)
+        val notification = Notification.Builder(context, MESSAGES)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.range_stopped))
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(openApp())
+            .setAutoCancel(true)
+            .setGroup(RANGE)
+            .build()
+        manager.notify(RANGE_ID, notification)
+    }
+
+    fun cancelRangeStopped() = manager.cancel(RANGE_ID)
 
     companion object {
         const val RADIO_ID = 1
         private const val MESSAGE_ID = 2        // with the conversation as tag
+        private const val RANGE_ID = 3
+        private const val RANGE = "range"
         private const val MESSAGES = "messages"
         private const val RADIO = "radio"
     }

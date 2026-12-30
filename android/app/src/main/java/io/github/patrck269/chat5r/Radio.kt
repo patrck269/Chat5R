@@ -14,6 +14,9 @@ enum class Phase {
     CONNECTING, CONNECTED, NOT_ANSWERING, WRONG_VERSION,
 }
 
+/** What the screens and the notification show of a running range test. */
+data class RangeRunning(val peer: String, val count: Int, val lastText: String)
+
 /** Keeps the connection to the radio and moves messages between it and the [Store]. */
 class Radio(private val app: App, private val store: Store) : Session.Out {
     data class State(val phase: Phase, val address: String? = null)
@@ -26,7 +29,15 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
     @Volatile var state = State(Phase.NO_RADIO)
         private set
 
-    /** Main thread only: called after any change of [state] or the history. */
+    /** Readable from any thread, null when no range test runs. */
+    @Volatile var rangeRunning: RangeRunning? = null
+        private set
+
+    /** Why the last range test ended by itself, until the user has seen it. */
+    @Volatile var rangeStopped: RangeStop? = null
+        private set
+
+    /** Main thread only: called after any change of the above or the history. */
     val observers = LinkedHashSet<() -> Unit>()
 
     // Everything below belongs to the radio thread.
@@ -41,6 +52,9 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
     private var unpluggedAt: Long? = null
     private var asked = false               // for USB permission, since it was plugged in
     private var ticking = false
+    private var range: RangeTest? = null
+    private val gps = Gps(app, thread.looper)
+    private val rangeMemory = app.getSharedPreferences("range", Context.MODE_PRIVATE)
 
     private val wakeLock = app.getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Chat5R:radio")
@@ -49,6 +63,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
     fun start() {
         handler.post {
             store.failUnfinished()
+            recallRangeStop()
             useSource(app.createPorts(handler))
         }
     }
@@ -90,7 +105,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
     fun resend(id: Long) {
         handler.post {
             val m = store.message(id)
-            if (m != null && !m.ping && store.requeue(id, System.currentTimeMillis())) {
+            if (m != null && m.canResend && store.requeue(id, System.currentTimeMillis())) {
                 submit(Outgoing(id, m.peer, m.text))
             }
         }
@@ -100,6 +115,94 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
         handler.post {
             if (store.markRead(peer)) changed()
         }
+    }
+
+    // ---- range test ----
+
+    /** The app is in front and [locationProblem] found nothing. */
+    fun startRange(peer: String) {
+        handler.post {
+            val address = session.radio
+            if (range != null || address == null) return@post
+            val test = RangeTest(peer, address, session, rangeHistory(peer), now())
+            range = test
+            gps.start { test.fix = it }
+            keepAwake()
+            setRangeStopped(null)
+            rememberRangeStop(RangeStop.APP_CLOSED)     // true if nothing else is written until the next start
+            stepRange()
+            if (!RadioService.start(app)) endRange(RangeStop.NOT_ALLOWED)
+        }
+    }
+
+    /** [reason] null = the user did it. */
+    fun stopRange(reason: RangeStop? = null) {
+        handler.post { endRange(reason) }
+    }
+
+    fun dismissRangeStopped() {
+        handler.post {
+            if (rangeStopped == null) return@post
+            setRangeStopped(null)
+            rememberRangeStop(null)
+            changed()
+        }
+    }
+
+    private fun stepRange() {
+        val test = range ?: return
+        val reason = locationProblem(app) ?: test.tick(now())
+        if (reason != null) {
+            endRange(reason)
+            return
+        }
+        val running = RangeRunning(test.peer, test.count, test.lastText ?: "")
+        if (running == rangeRunning) return
+        rangeRunning = running
+        changed()
+    }
+
+    private fun endRange(reason: RangeStop?) {
+        val test = range ?: return
+        Log.i(TAG, "range test ended: ${reason ?: "by the user"}")
+        range = null
+        rangeRunning = null
+        gps.stop()
+        test.stop()
+        keepAwake()
+        rememberRangeStop(reason)
+        setRangeStopped(reason)
+        changed()
+    }
+
+    private fun setRangeStopped(reason: RangeStop?) {
+        rangeStopped = reason
+        if (reason == null) app.notifications.cancelRangeStopped()
+        else if (!app.inFront) app.notifications.showRangeStopped(reason)
+    }
+
+    private fun rememberRangeStop(reason: RangeStop?) =
+        rangeMemory.edit().putString(RANGE_STOPPED, reason?.name).apply()
+
+    /** Android ends the app without a word when a permission is taken away. */
+    private fun recallRangeStop() {
+        val reason = rangeMemory.getString(RANGE_STOPPED, null)?.let(RangeStop::valueOf) ?: return
+        val refused = reason == RangeStop.APP_CLOSED && locationProblem(app) == RangeStop.PERMISSION
+        rangeStopped = if (refused) RangeStop.PERMISSION else reason
+        changed()
+    }
+
+    private fun rangeHistory(peer: String) = object : RangeTest.History {
+        override fun add(text: String) = store.addOutgoing(peer, text, System.currentTimeMillis())
+        override fun update(row: Long, text: String) = store.setText(row, text)
+    }
+
+    // ---- connection ----
+
+    /** The K1 goes silent when the phone sleeps through its data; a range test has its own times. */
+    @SuppressLint("WakelockTimeout")
+    private fun keepAwake() {
+        if (port != null || range != null) wakeLock.acquire() else wakeLock.release()
     }
 
     private fun submit(message: Outgoing) {
@@ -131,7 +234,6 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
         startTicking()
     }
 
-    @SuppressLint("WakelockTimeout")        // the K1 goes silent when the phone sleeps through its data
     private fun openPort() {
         unpluggedAt = null
         val current = ++link
@@ -149,7 +251,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
             notAnswering()
             return
         }
-        wakeLock.acquire()
+        keepAwake()
         if (silentOpens < SILENT_LIMIT) setPhase(Phase.CONNECTING)
         RadioService.start(app)
         splitter.reset()
@@ -161,7 +263,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
         port?.close()
         port = null
         session.linkDown(now())
-        wakeLock.release()
+        keepAwake()
     }
 
     private fun unplugged() {
@@ -186,6 +288,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
     private val tick = Runnable {
         ticking = false
         session.tick(now())
+        stepRange()
         unpluggedAt?.let {
             if (now() - it >= KEEP_SERVICE_MS) RadioService.stop(app)
         }
@@ -197,7 +300,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
         if (ticking) return
         val opening = source.presence() == Presence.READY && !wrongVersion
         val keepingService = unpluggedAt.let { it != null && now() - it < KEEP_SERVICE_MS }
-        if (port == null && !opening && !keepingService && !session.waiting) return
+        if (port == null && !opening && !keepingService && !session.waiting && range == null) return
         ticking = true
         handler.postDelayed(tick, TICK_MS)
     }
@@ -237,6 +340,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
     override fun wrongVersion(info: Line.Info) {
         wrongVersion = true
         closePort()
+        endRange(RangeStop.OTHER_RADIO)
         setPhase(Phase.WRONG_VERSION)
         RadioService.stop(app)
     }
@@ -260,6 +364,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
 
     private companion object {
         const val TAG = "Chat5R"
+        const val RANGE_STOPPED = "stopped"
         const val TICK_MS = 500L
         const val REOPEN_MS = 500L
         const val RETRY_MS = 5_000L

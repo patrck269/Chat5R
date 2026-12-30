@@ -42,7 +42,19 @@ fun Failure.describe(context: Context): String = context.getString(
         Failure.DISCONNECTED -> R.string.fail_disconnected
         Failure.DISCONNECTED_SENT -> R.string.fail_disconnected_sent
         Failure.OTHER_RADIO -> R.string.fail_other_radio
+        Failure.WITHDRAWN -> R.string.fail_withdrawn
         Failure.APP_CLOSED -> R.string.fail_app_closed
+    }
+)
+
+fun RangeStop.describe(context: Context): String = context.getString(
+    when (this) {
+        RangeStop.RADIO_GONE -> R.string.range_radio_gone
+        RangeStop.OTHER_RADIO -> R.string.range_other_radio
+        RangeStop.PERMISSION -> R.string.range_no_permission
+        RangeStop.LOCATION_OFF -> R.string.range_location_off
+        RangeStop.NOT_ALLOWED -> R.string.range_not_allowed
+        RangeStop.APP_CLOSED -> R.string.range_app_closed
     }
 )
 

@@ -30,7 +30,29 @@ abstract class RadioActivity : Activity() {
         super.onPause()
     }
 
+    private fun showRange() {
+        val running = radio.rangeRunning
+        val stopped = radio.rangeStopped
+        findViewById<View>(R.id.range_strip).visibility =
+            if (running != null || stopped != null) View.VISIBLE else View.GONE
+        val title = findViewById<TextView>(R.id.range_title)
+        val details = findViewById<TextView>(R.id.range_details)
+        val button = findViewById<Button>(R.id.range_button)
+        if (running != null) {
+            title.text = getString(R.string.range_running, peerTitle(this, running.peer))
+            details.text = getString(R.string.range_details, running.lastText)
+            button.setText(R.string.range_stop)
+            button.setOnClickListener { radio.stopRange() }
+        } else if (stopped != null) {
+            title.setText(R.string.range_stopped)
+            details.text = stopped.describe(this)
+            button.setText(android.R.string.ok)
+            button.setOnClickListener { radio.dismissRangeStopped() }
+        }
+    }
+
     private fun showState() {
+        showRange()
         val state = radio.state
         actionBar?.subtitle = if (connected) state.title(this) else null
         findViewById<View>(R.id.strip).visibility = if (connected) View.GONE else View.VISIBLE

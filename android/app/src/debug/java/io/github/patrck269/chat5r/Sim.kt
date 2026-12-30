@@ -12,7 +12,8 @@ import android.util.Log
  *
  *   adb shell am broadcast -n io.github.patrck269.chat5r/.SimReceiver --es do plug
  *
- * do = plug | unplug | stock | locked | refuse | silent | busy | off | msg | cq
+ * do = plug | other | unplug | stock | locked | refuse | silent | busy | off | msg | cq
+ * other plugs in a second radio with another address.
  * msg and cq make a station write: --es from N0CALL-5 --es text "hello"
  */
 class SimReceiver : BroadcastReceiver() {
@@ -43,14 +44,17 @@ class DebugApp : App() {
             radio.useSource(it)
         }
         when (action) {
-            "plug" -> ports.set(Presence.READY)
+            "plug", "other" -> {
+                ports.radio.address = if (action == "plug") SimRadio.ADDRESS else SimRadio.OTHER_ADDRESS
+                ports.set(Presence.READY)
+            }
             "unplug" -> ports.set(Presence.NONE)
             "stock" -> ports.set(Presence.STOCK_FIRMWARE)
             "locked" -> ports.set(Presence.NEEDS_PERMISSION)
             "refuse" -> ports.set(Presence.PERMISSION_REFUSED)
             "silent" -> ports.radio.goSilent()
             "busy" -> ports.radio.sendTime()
-            "msg" -> ports.radio.receive(from, SimRadio.ADDRESS, text)
+            "msg" -> ports.radio.receive(from, ports.radio.address, text)
             "cq" -> ports.radio.receive(from, CQ, text)
         }
     }
@@ -84,6 +88,7 @@ class SimPorts(handler: Handler) : PortSource {
  */
 class SimRadio(private val handler: Handler) : RadioPort {
     private val input = LineSplitter(::command)
+    var address = ADDRESS
     private var listener: RadioPort.Listener? = null
     private var silent = false
     private var busy = false
@@ -123,7 +128,7 @@ class SimRadio(private val handler: Handler) : RadioPort {
         Log.i("Chat5R", "to simulated radio: $line")
         val p = line.split(' ', limit = 3)
         when (p[0]) {
-            "!INFO" -> emit("!INFO Chat5R 2 K1 sim $ADDRESS")
+            "!INFO" -> emit("!INFO Chat5R 2 K1 sim $address")
             "!RPT" -> emit("!RPT 0 0")
             "!CQ" -> queue { id -> after(1500) { finish("!SENT $id") } }
             "!SEND" -> queue { id ->
@@ -179,5 +184,6 @@ class SimRadio(private val handler: Handler) : RadioPort {
 
     companion object {
         const val ADDRESS = "N0CALL-1"
+        const val OTHER_ADDRESS = "N0CALL-2"
     }
 }

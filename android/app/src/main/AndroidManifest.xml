@@ -8,6 +8,11 @@
     <!-- Android wants one more permission from a list before a connected-device service may start. USB
          permission counts too, but ends when the cable is pulled; this one is granted at install. -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- For the range test only. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -51,6 +56,6 @@
         <service
             android:name=".RadioService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
     </application>
 </manifest>

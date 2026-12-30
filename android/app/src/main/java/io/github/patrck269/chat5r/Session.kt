@@ -10,12 +10,23 @@ enum class Failure {
     DISCONNECTED,       // never handed to the radio
     DISCONNECTED_SENT,  // handed over, result unknown
     OTHER_RADIO,        // written for one radio, another one is connected now
+    WITHDRAWN,          // taken back before the radio got it
     APP_CLOSED,
 }
 
-/** A message or ping (text null) to [peer]; [row] is its row in the history. */
-class Outgoing(val row: Long, val peer: String, val text: String?) {
+/**
+ * A message or ping (text null) to [peer]; [row] is its row in the history. [latest] gives the text
+ * anew, for the time in ms, whenever the message is handed to the radio.
+ */
+class Outgoing(val row: Long, val peer: String, text: String?, private val latest: ((Long) -> String)? = null) {
+    var text = text
+        private set
     var delivered = false       // an earlier attempt turned out to have arrived
+    var withdrawn = false
+
+    fun renew(now: Long) {
+        if (latest != null) text = latest.invoke(now)
+    }
 
     val command: String
         get() = when {
@@ -50,7 +61,6 @@ class Session(private val out: Out) {
 
     private var up = false
     private var ready = false
-    private var lostAt = 0L
     private var address: String? = null
     private var repeater = false
     private var lastLineAt = 0L
@@ -71,6 +81,26 @@ class Session(private val out: Out) {
     private val overdue = HashMap<Int, Outgoing>()
 
     val waiting get() = queue.isNotEmpty() || onAir != null
+
+    /** Address of the connected radio; null while none is ready. */
+    val radio get() = address.takeIf { ready }
+
+    /** When the last radio was lost; only meaningful while [radio] is null. */
+    var lostAt = 0L
+        private set
+
+    /** Still waiting, or handed to the radio without a result yet. */
+    fun pending(message: Outgoing) =
+        onAir === message || (command as? Send)?.message === message || message in queue
+
+    /** Drops a message the radio does not have yet; one it has takes its course. */
+    fun withdraw(message: Outgoing) {
+        message.withdrawn = true
+        if (queue.remove(message)) {
+            refusedSince = null
+            finish(message, Status.FAILED, Failure.WITHDRAWN)
+        }
+    }
 
     fun linkUp(now: Long) {
         up = true
@@ -210,11 +240,16 @@ class Session(private val out: Out) {
     private fun pump(now: Long) {
         if (!ready || command != null || onAir != null || queue.isEmpty() || now < retryAt) return
         val message = queue.removeFirst()
+        message.renew(now)
         run(Send(message), now)
         out.write(message.command)
     }
 
     private fun refused(message: Outgoing, reason: String, now: Long) {
+        if (reason == "QFULL" && message.withdrawn) {
+            finish(message, Status.FAILED, Failure.WITHDRAWN)
+            return
+        }
         if (reason == "QFULL") {
             // the radio's own TIME frame, or a message typed on its keypad
             val since = refusedSince ?: now.also { refusedSince = it }
