@@ -54,10 +54,15 @@ def add_link_args(p):
     p.add_argument("--repeater-delay", type=int, default=0, help="repeater delay D in ms (spec 4.1)")
     p.add_argument("--tx-level", type=float, default=0.5)
     p.add_argument("--busy-level", type=float, default=0.02)
+    p.add_argument("--range-log", metavar="FILE",
+                   help="append the positions of received range test messages to this CSV file")
 
 
 def make_link(a, on_event):
     from .links import SerialLink, SoundcardLink
+    if a.range_log:
+        from .range_log import RangeLog
+        on_event = RangeLog(a.range_log, on_event)
     if a.link.lower().startswith("serial:"):
         port = a.link.split(":", 1)[1]
         baud = a.baud or (38400 if port.upper() == "COM8" else 115200)
