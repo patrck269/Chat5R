@@ -16,6 +16,7 @@ sender's callsign in the clear.
 | `fw-k5/` | Quansheng UV-K5 V1 firmware (fork of F4HWN v4.3) |
 | `fw-k1/` | Quansheng UV-K1 firmware (fork of F4HWN Fusion v7.0.0) |
 | `esp32/` | ESP32-C3 audio modem with USB and Bluetooth LE serial |
+| `android/` | Android app that chats through a UV-K1 on the phone's USB-C port |
 
 ## Your callsign
 
@@ -119,6 +120,35 @@ on the UV-K5 V1 its release build leaves out wide-band receive, F4HWN's more sen
 squelch table, the inverted display option and the Huffman encoder (the K5 sends packed
 7-bit text, a 44-character message 18–24 bytes, 0.12–0.16 s, longer on air; it still reads
 Huffman).
+
+## Android app
+
+`android/` chats through a UV-K1 with Chat5R plugged into the phone (Android 11 or later, USB
+host mode, a USB-C data cable). It keeps a conversation per station and one for CQ, shows for
+each message whether it was sent, delivered or failed, and pings a station or everyone. While a
+radio is plugged in it also receives with the screen off. Android offers to open the app when a
+K1 is plugged in; allowing that also gives it permission to use the radio. OnePlus phones need
+"OTG connection" switched on in Settings first, and switch it off after 10 minutes without use.
+
+The app takes its address from the radio. Text typed on the radio's own keypad does not show up
+in the app. The K5 is not supported.
+
+Building needs JDK 17 and the Android SDK (platform 35, build-tools 35.0.0). With `JAVA_HOME` and
+`ANDROID_HOME` pointing at them, in `android/`:
+
+```
+gradlew.bat testDebugUnitTest assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Debug builds contain a simulated radio, so everything but the USB connection can be tried without
+transmitting. It takes the place of the USB port from the first command until `off` or until the
+app is closed (all commands: `android/app/src/debug/java/io/github/patrck269/chat5r/Sim.kt`):
+
+```
+adb shell am broadcast -n io.github.patrck269.chat5r/.SimReceiver --es do plug
+adb shell "am broadcast -n io.github.patrck269.chat5r/.SimReceiver --es do msg --es from N0CALL-5 --es text 'hello there'"
+```
 
 ## Repeaters
 
