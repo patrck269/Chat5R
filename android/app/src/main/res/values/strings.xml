@@ -6,7 +6,7 @@
     <string name="me">Me</string>
 
     <string name="no_radio">No radio connected</string>
-    <string name="no_radio_help">Plug the UV-K1 into this phone with a USB-C cable and switch it on. On a OnePlus phone, first turn on “OTG connection” in Settings (search for OTG). It turns itself off after 10 minutes without use.</string>
+    <string name="no_radio_help">Put a USB-C OTG adapter (USB-C plug, USB-A socket) in this phone, connect the UV-K1 to it with a USB-A to USB-C data cable and switch the radio on. A USB-C to USB-C cable does not work: the phone cannot detect the radio through it. On a OnePlus phone, first turn on “OTG connection” in Settings (search for OTG). It turns itself off after 10 minutes without use.</string>
     <string name="disconnected">Radio disconnected</string>
     <string name="disconnected_help">Plug it in again to go on. If nothing happens, check that the radio is on and that “OTG connection” is still on in Settings.</string>
     <string name="stock_firmware">This radio has the original Quansheng firmware</string>

@@ -129,7 +129,9 @@ Huffman).
 ## Android app
 
 `android/` chats through a UV-K1 with Chat5R plugged into the phone (Android 11 or later, USB
-host mode, a USB-C data cable). It keeps a conversation per station and one for CQ, shows for
+host mode). It needs a USB-C OTG adapter (USB-C plug to USB-A socket) in the phone and a USB-A to
+USB-C data cable: the K1's socket lacks the CC resistors a phone looks for, so a plain USB-C to
+USB-C cable does nothing. The app keeps a conversation per station and one for CQ, shows for
 each message whether it was sent, delivered or failed, and pings a station or everyone. While a
 radio is plugged in it also receives with the screen off. Android offers to open the app when a
 K1 is plugged in; allowing that also gives it permission to use the radio. OnePlus phones need
