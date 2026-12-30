@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#1F6F5C</color>
+    <color name="background">#FAFAF8</color>
+    <color name="text">#1B1C1A</color>
+    <color name="muted">#62665F</color>
+    <color name="error">#B3261E</color>
+    <color name="bubble_own">#CFE9DF</color>
+    <color name="bubble_other">#E9EAE5</color>
+    <color name="line">#C4C8C0</color>
+    <color name="strip">#FFE7B8</color>
+    <color name="on_strip">#3A2A00</color>
+    <color name="on_accent">#FFFFFF</color>
+    <bool name="light_bars">true</bool>
+</resources>

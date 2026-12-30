@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- UV-K1 with Chat5R: 36B7:FFFF -->
+    <usb-device vendor-id="14007" product-id="65535" />
+</resources>

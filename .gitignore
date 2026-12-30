@@ -11,3 +11,8 @@ recordings/
 build/
 local.env
 K5TOOL.log*
+android/.gradle/
+android/.kotlin/
+android/**/build/
+android/local.properties
+*.apk

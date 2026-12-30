@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chat5R</string>
+    <string name="channel_messages">New messages</string>
+    <string name="channel_radio">Radio connection</string>
+    <string name="me">Me</string>
+
+    <string name="no_radio">No radio connected</string>
+    <string name="no_radio_help">Plug the UV-K1 into this phone with a USB-C cable and switch it on. On a OnePlus phone, first turn on “OTG connection” in Settings (search for OTG). It turns itself off after 10 minutes without use.</string>
+    <string name="disconnected">Radio disconnected</string>
+    <string name="disconnected_help">Plug it in again to go on. If nothing happens, check that the radio is on and that “OTG connection” is still on in Settings.</string>
+    <string name="stock_firmware">This radio has the original Quansheng firmware</string>
+    <string name="stock_firmware_help">The app needs a UV-K1 with the Chat5R firmware. Install it from a PC first.</string>
+    <string name="needs_permission">Waiting for permission to use the radio</string>
+    <string name="permission_refused">Permission to use the radio was refused</string>
+    <string name="permission_help">Android has to allow this app to use the radio on the USB port.</string>
+    <string name="allow">Allow</string>
+    <string name="connecting">Connecting to the radio…</string>
+    <string name="connected">Connected as %s</string>
+    <string name="not_answering">The radio does not answer</string>
+    <string name="not_answering_help">It may be running firmware without Chat5R. If it does have Chat5R, switch it off and on, or pull the cable and plug it in again. The app keeps trying.</string>
+    <string name="wrong_version">This radio has an unsuitable Chat5R version</string>
+    <string name="wrong_version_help">The app needs Chat5R protocol version 2. Update the radio’s firmware from a PC.</string>
+
+    <string name="cq_title">CQ (everyone)</string>
+    <string name="cq_help">Messages to every station on the channel</string>
+    <string name="new_conversation">New conversation</string>
+    <string name="address_help">Address of the other station: its name and device number.</string>
+    <string name="address_hint">N0CALL-5</string>
+    <string name="address_wrong">Up to 10 letters, digits, - / or . and then a number from 0 to 14, like N0CALL-5</string>
+    <string name="address_own">That is the radio on this phone</string>
+    <string name="open">Open</string>
+    <string name="write_to">Write to</string>
+    <string name="preview_failed">Failed: %s</string>
+    <string name="preview_own">You: %s</string>
+
+    <string name="input_hint">Message to %s</string>
+    <string name="input_hint_cq">Message to everyone</string>
+    <string name="send">Send</string>
+    <string name="ping">Ping</string>
+    <string name="resend">Send again</string>
+    <string name="counter">%1$d of %2$d</string>
+    <string name="too_long">Too long: %1$d of %2$d characters</string>
+    <string name="unsupported">The radio can’t send: %s</string>
+    <string name="empty_station">No messages yet. Ping asks the station whether it hears you.</string>
+    <string name="empty_cq">No messages yet. Everyone on the channel gets what you write here. Ping asks every station to answer.</string>
+    <string name="time_and_status">%1$s · %2$s</string>
+
+    <string name="queued">Waiting to be sent</string>
+    <string name="sending">Sending…</string>
+    <string name="listening">Waiting for answers…</string>
+    <string name="sent">Sent</string>
+    <string name="delivered">Delivered</string>
+
+    <string name="fail_noack">Not delivered: no answer</string>
+    <string name="fail_busy">Not sent: the channel was busy</string>
+    <string name="fail_badcall">Not sent: the radio refused the address</string>
+    <string name="fail_toolong">Not sent: too long for the radio</string>
+    <string name="fail_refused">Not sent: the radio refused it</string>
+    <string name="fail_radio_busy">Not sent: the radio was busy</string>
+    <string name="fail_no_reply">The radio did not reply. It may have been sent.</string>
+    <string name="fail_no_result">No result from the radio. It may have arrived.</string>
+    <string name="fail_disconnected">Not sent: radio disconnected</string>
+    <string name="fail_disconnected_sent">Radio disconnected. It may have arrived.</string>
+    <string name="fail_other_radio">Not sent: another radio was connected</string>
+    <string name="fail_app_closed">The app was closed. It may have arrived.</string>
+
+    <string name="ping_line">Ping: %s</string>
+    <string name="ping_answered">%s answered</string>
+    <string name="ping_no_answer">no answer from %s</string>
+    <string name="ping_nobody">nobody answered</string>
+    <plurals name="ping_answers">
+        <item quantity="one">%d station answered</item>
+        <item quantity="other">%d stations answered</item>
+    </plurals>
+</resources>
