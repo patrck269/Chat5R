@@ -36,10 +36,36 @@ MB_ERRORS = ["OK", "MAGIC", "VERSION", "NOT_COMMITTED", "SIZE", "CRC", "SPI", "S
              "RAM_LOAD", "PROTECTED", "MISMATCH"]
 
 
+def k1_ports(pid="FFFF"):
+    """Ports of the K1s plugged in: PID FFFF is F4HWN or Chat5R; "" also gives the others."""
+    return {p.device for p in serial.tools.list_ports.comports()
+            if f"VID:PID=36B7:{pid}" in (p.hwid or "").upper()}
+
+
 def find_k1_port():
-    for p in serial.tools.list_ports.comports():
-        if "VID:PID=36B7:FFFF" in (p.hwid or "").upper():
-            return p.device
+    ports = k1_ports()
+    if len(ports) > 1:
+        raise SystemExit(f"several K1s plugged in ({', '.join(sorted(ports))}): choose one with --port")
+    return min(ports, default=None)
+
+
+def find_dfu_port(timeout=30):
+    """The K1 port on which a bootloader announces itself; radios running normally stay silent."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        for port in sorted(k1_ports("")):
+            try:
+                rp = dfu.open_dfu(port)
+            except serial.SerialException:
+                continue
+            try:
+                dfu.wait_for_dev_info(rp, timeout=1)
+                return port
+            except (dfu.DfuError, serial.SerialException):
+                pass
+            finally:
+                rp.port.close()
+        time.sleep(0.5)
     return None
 
 
@@ -173,9 +199,10 @@ def wait_and_check(a, timeout=90):
 
 
 def cmd_dfu(a):
-    port = a.dfu_port or dfu.find_dfu_port()
+    port = a.dfu_port or find_dfu_port()
     if not port:
         raise SystemExit("no DFU port: radio off, hold PTT, power on")
+    others = k1_ports() - {port}
     rp = dfu.open_dfu(port)
     try:
         bl = dfu.wait_for_dev_info(rp, timeout=20)
@@ -188,10 +215,15 @@ def cmd_dfu(a):
         rp.port.close()
     time.sleep(6)
     end = time.monotonic() + 60
-    while not find_k1_port():
+    while not (new := k1_ports() - others):
         if time.monotonic() > end:
             raise SystemExit("normal-mode port did not appear")
         time.sleep(1)
+    if len(new) > 1:
+        raise SystemExit(f"several new K1 ports ({', '.join(sorted(new))}): "
+                         "run 'assets' with --port for the flashed radio")
+    a.port = new.pop()
+    print("normal-mode port:", a.port)
     time.sleep(3)
     cmd_assets(a)
     wait_and_check(a)
@@ -216,7 +248,8 @@ def main():
     ap.add_argument("--image", type=pathlib.Path)
     ap.add_argument("--assets", type=pathlib.Path)
     ap.add_argument("--slot", type=int, default=4)
-    ap.add_argument("--port", help="normal-mode port (default: auto, VID 36B7:FFFF)")
+    ap.add_argument("--port", help="normal-mode port (default: auto, VID 36B7:FFFF; needed for "
+                                   "update and assets with several K1s plugged in)")
     ap.add_argument("--dfu-port")
     a = ap.parse_args()
     stem = "f4hwn.chat5r.probe" if a.probe else "f4hwn.chat5r"
