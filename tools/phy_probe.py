@@ -31,7 +31,7 @@ PROBE32 = PATTERN + bytes(20)
 RADIOS = {"K5": ("COM8", 38400), "K1": ("COM7", 115200)}
 AUDIO = "USB Audio Device"
 PTT = "COM9"
-FREQ = 146_580_000
+FREQ = 144_930_000      # C5R PRI
 
 
 class Radio:

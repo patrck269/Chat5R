@@ -35,7 +35,7 @@ from chat5r import modem as M  # noqa: E402
 from chat5r.config import callsign  # noqa: E402
 from chat5r.links import SerialLink, SoundcardLink  # noqa: E402
 
-FREQ = 146_580_000
+FREQ = 144_930_000      # C5R PRI
 PORTS = {"K1": ("COM7", 115200), "K5": ("COM8", 38400)}
 OUT = ROOT / "build" / "clock-results.jsonl"
 

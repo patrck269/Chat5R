@@ -67,7 +67,7 @@ def radios(trace):
 
 def finish(rs):
     for st in rs:
-        st.link.command(f"!RADIO {C.FREQ} W 1 3", ("!RADIO",))   # back to simplex, then ID
+        st.link.command(f"!RADIO {OUTPUT} W 1 3", ("!RADIO",))   # back to simplex, then ID
         st.link.send("CQ", "DE " + callsign())
         time.sleep(3)
         st.link.close()

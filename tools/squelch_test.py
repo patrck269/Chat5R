@@ -32,7 +32,7 @@ from chat5r.sdr import SdrSource  # noqa: E402
 BIASES = [int(v) for v in sys.argv[1].split(",")] if len(sys.argv) > 1 else [4, 5, 7]
 SQLS = [int(v) for v in sys.argv[2].split(",")] if len(sys.argv) > 2 else [0, 3, 6, 9]
 COUNT = int(sys.argv[3]) if len(sys.argv) > 3 else 12
-FREQ = 146_580_000
+FREQ = 144_930_000      # C5R PRI
 
 
 def audio_dev():
