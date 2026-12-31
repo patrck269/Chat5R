@@ -16,7 +16,7 @@ export PATH=/opt/toolchain/bin:$PATH
 rsync -a --delete --exclude .git --exclude 'build/' --exclude '*.o' --exclude '*.d' \
   --exclude 'esp32/.pio/' "$SRC/" "$DST/"
 
-K5_FLAGS=(ENABLE_CHAT5R=1 ENABLE_C5R_FAST=1
+K5_FLAGS=(ENABLE_CHAT5R=1
   # in, next to Chat5R: weather channels, light, wide receive, voice and signal bars, AM fix,
   # Huffman coding of sent text
   ENABLE_NOAA=1 ENABLE_FLASHLIGHT=1 ENABLE_WIDE_RX=1 ENABLE_AUDIO_BAR=1 ENABLE_RSSI_BAR=1

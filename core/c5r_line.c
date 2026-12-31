@@ -192,7 +192,7 @@ static void dispatch(char *line)
         }
         reply_queued(c5r_link_send(C5R_CALL_CQ, 0, args));
 #ifdef C5R_FAST
-    } else if (cmd_is(line, "SPEED")) {     /* !SPEED [LEGACY|FAST] */
+    } else if (cmd_is(line, "SPEED")) {     /* !SPEED [speed] */
         uint8_t i = 0;
         while (*args && !cmd_is(args, C5R_SPD_NAMES[i]))
             if (++i == C5R_SPD_N) {
@@ -205,6 +205,10 @@ static void dispatch(char *line)
         }
         c5r_o_begin("!SPEED ");
         c5r_o_str(C5R_SPD_NAMES[c5r_speed_now()]);
+        c5r_o_end();
+#else
+    } else if (cmd_is(line, "SPEED") && (!*args || cmd_is(args, "LEGACY"))) {   /* the only one here */
+        c5r_o_begin("!SPEED LEGACY");
         c5r_o_end();
 #endif
     } else if (cmd_is(line, "PING")) {

@@ -678,7 +678,8 @@ bad (37/48). So the difference between A and B is probably where 40 ms falls on 
 With the preamble itself as the sync word the chip shows its raw bits: at 70 ms all clean; at 100 ms the bits are
 stretched from about 10 ms after its sync on; at 45 ms it found nothing in 5 of 10 frames. Not the cause, each compared in
 turns: the squelch opening with its register writes (logged; 28/40 with, 27/40 and 31/40 without), reading a
-register every 10 ms, the moment the modem starts. No interrupt was seen to get lost.
+register every 10 ms. Starting the modem 15 to 60 ms later was no cure (16 to 24 of 25 against 21 of 25). Whether
+the chip raised an interrupt for the lost frames was not looked at.
 
 **Outcome**: the cause inside the chip was not found. The UV-K5's firmware has no fast mode any more. It keeps what
 helped legacy frames: the restart of the receive chain, ignoring repeated FIFO interrupts, and listening again
