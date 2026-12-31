@@ -403,14 +403,49 @@ fast mode. A station without fast mode needs nothing of this section.
 
 ## 8. Long range (experimental)
 
-The same frames sent slowly, for a receiver that demodulates in software (the PC program with an
-SDR). TEXT only, sent once.
+For stations too far apart for legacy frames: the same messages, sent slowly with 8 tones and a stronger
+code, received in software. No released firmware sends or receives it yet.
 
-- **Physical layer**: as section 7, but 1200 baud with a tone spacing of 1006 Hz, or 300 baud with
-  254 Hz. Lead-in 100 ms. Receivers should accept a carrier up to 1.5 kHz off.
-- The header's S bit and time are always 0: at 300 baud the frame's reference instant is not worth
-  stamping, and a constant field makes false headers rarer.
-- Channel access as in section 4. A TEXT to a station has "ack requested" set; its ACK is a legacy
-  frame (section 4). The sender does not repeat the message: it reports it as sent, and as
-  acknowledged if the ACK arrives before it sends the next one.
-- Test vectors: `spec/vectors-longrange.json` (every byte on air, preamble included).
+**Signal.** FSK of the carrier with 8 tones, 40 symbols per second (25 ms each), 40 Hz between tones,
+the phase need not be continuous. Tone t (0-7) lies at 1440 + (t - 3.5) x 40 Hz above the channel's
+centre, that is 1300 to 1580 Hz: a receiver whose output is the distance from the tuned frequency
+then hears audio tones and cannot confuse them with their mirror images. No lead-in. Receivers accept a carrier error of
+300 Hz and a symbol clock error of 0.35 %.
+
+**Message bytes** (n = 10 to 105):
+
+| Byte | Content |
+|---|---|
+| 0 | bits 7-5 type, 4-3 encoding, 2 ack requested, 1 "to CQ", 0 zero |
+| 1 | message id |
+| 2 | source SSID (high half), destination SSID |
+| 3-9 | source name, the 54 bits of section 2.1, then 2 zero bits |
+| 10-16 | destination name likewise; left out when "to CQ" is set |
+| then | the payload of section 3 (its length follows from n) |
+
+Types and encodings are those of section 2. There is no header time, and TIME frames are not sent
+in long range.
+
+**Symbols on air**, in this order:
+
+1. Sync: tones 0 7 3 5 1 6 2 4 7 0 5 3.
+2. Length, 16 symbols: 48 bits, the Golay codeword (section 2.3) of (29 n) mod 4096, then the
+   inverted codeword of ((37 n) xor 5A5h) mod 4096, most significant bit first. Symbol i (0-15) takes
+   bits i, i + 16 and i + 32.
+3. Message: the n bytes, their CRC-16 (as in section 2, start value FFFFh, high byte first) and 6 zero
+   bits, coded at rate 1/2 with constraint length 7, polynomials 171 and 133 (octal, the newest bit on
+   top, 171 first), then zeros up to a multiple of 3. With N the number of these bits, symbol j takes
+   coded bits (3j + k) x m mod N, k = 0, 1, 2, where m is the smallest number from
+   floor(25033 N / 65536) up that has no common factor with N.
+
+Three bits b2 b1 b0 (b2 taken first) are sent as tone v xor (v >> 1), v = 4 b2 + 2 b1 + b0. A message
+lasts (28 + N/3) x 25 ms: 7 to 8 s for 40 characters to a station, 15.1 s for the longest, 3.35 s
+for an ACK.
+
+**Link rules.** Channel access as in section 4, by carrier only: long-range signals are usually too weak
+to be noticed. An ACK or PONG goes out 250 ms after the message, in long range. The sender waits 6 s after its
+transmission and repeats a TEXT once, in long range; it never falls back to another speed. Every station
+that hears a PING to `CQ` answers in one of 8 slots, 250 ms + k x 4 s after it (k random), and the
+sender listens for 36 s.
+
+Test vectors: `spec/vectors-longrange.json` (message bytes and every tone).
