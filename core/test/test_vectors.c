@@ -3,7 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "../c5r.h"
+#include "../c5r_lr.h"
 #include "vectors.h"
 
 static int failures;
@@ -728,53 +730,138 @@ static void reply(uint8_t type, c5r_call_t from, uint8_t id, uint8_t speed)
     c5r_link_on_frame(f, n);
 }
 
-/* Long range (spec 8): the frames equal Python's; sent once; SENT, then ACK when it comes. */
-static void test_long_range(void)
+/* ADC samples of a message: tones above the channel centre, noise, carrier and clock error */
+static uint8_t lr_air(c5r_lr_in_t *in, c5r_lr_rx_t *r, const char *tones, double amp, double hz, double ppm, uint8_t *out)
 {
-    c5r_call_t me, dst;
-    int i, id, k;
+    const double sym = C5R_LR_ADC_HZ / 40.0 * (1 + ppm * 1e-6);
+    const long n = (long)(strlen(tones) * sym);
+    double ph = 0;
+    uint16_t b[64];
+    uint8_t got = 0, k;
+    long i;
+    int j;
+    for (i = -9000; i < n + 9000; i += 64) {
+        for (j = 0; j < 64; j++) {
+            double x = 2070;
+            if (i + j >= 0 && i + j < n) {
+                ph += 6.283185307179586 * (C5R_LR_CENTER_HZ + hz + (tones[(long)((i + j) / sym)] - '0' - 3.5) * 40) / C5R_LR_ADC_HZ;
+                x += amp * sin(ph);
+            }
+            for (k = 0; k < 6; k++)
+                x += (rand() % 101 - 50) * 0.8;         /* sigma 57 */
+            b[j] = (uint16_t)(x < 0 ? 0 : x > 4095 ? 4095 : x);
+        }
+        c5r_lr_in(in, b, 64);
+        if ((k = c5r_lr_rx(r, in, out)) != 0)
+            got = k;
+    }
+    return got;
+}
 
-    c5r_link_set_rpt(0);
-    busy = 0;
+/* Long range (spec 8): message bytes and tones equal Python's, and the receiver reads them */
+static void test_lr_codec(void)
+{
+    static c5r_lr_in_t in;
+    static c5r_lr_rx_t r;
+    int i;
+    srand(3);
+    c5r_lr_in_init(&in);
+    c5r_lr_rx_init(&r, &in);
     for (i = 0; i < NLRVECTORS; i++) {
         const lr_vec_t *v = &LR_VECTORS[i];
-        c5r_call_enc(v->src, &me);
-        c5r_call_enc(v->dst, &dst);
-        c5r_link_init(me, v->src_ssid);
-        c5r_clock_synced = 1;               /* the time stays out of the frame anyway */
-        c5r_speed = v->speed;
-        for (k = 0; k < 256; k++) {
-            host_out[0] = 0;
-            id = c5r_link_send(dst, v->dst_ssid, v->text);
-            ticks(700);
-            if (id == v->id)
-                break;
+        c5r_hdr_t h, g;
+        uint8_t pl[C5R_MAX_PAYLOAD], m[C5R_LR_MAX + 3], out[C5R_LR_MAX + 2], n;
+        uint16_t k, bad = 0, ns;
+        memset(&h, 0, sizeof h);
+        h.type = v->type; h.id = v->id; h.src_ssid = v->src_ssid; h.dst_ssid = v->dst_ssid;
+        c5r_call_enc(v->src, &h.src);
+        c5r_call_enc(v->dst, &h.dst);
+        if (v->text) {
+            h.len = c5r_text_encode(v->text, pl, &h.enc);
+            h.ack_req = !c5r_call_eq(h.dst, C5R_CALL_CQ);
         }
-        CHECK(id == v->id && last_speed == v->speed && last_tx_len == v->txlen && !memcmp(last_tx, v->tx, v->txlen),
-              "long-range vector %d", i);
-        CHECK(c5r_tx_speed == C5R_SPD_LEGACY && !c5r_link_busy(), "long-range state %d", i);
+        n = c5r_lr_pack(&h, pl, m);
+        CHECK(n == v->len && !memcmp(m, v->msg, n), "long-range message %d", i);
+        k = c5r_lr_unpack(m, n, &g);
+        CHECK(k == n - h.len && g.type == h.type && g.enc == h.enc && g.ack_req == h.ack_req && g.id == h.id && g.len == h.len &&
+              g.src_ssid == h.src_ssid && g.dst_ssid == h.dst_ssid && c5r_call_eq(g.src, h.src) && c5r_call_eq(g.dst, h.dst),
+              "long-range unpack %d", i);
+        ns = c5r_lr_prepare(m, n);
+        for (k = 0; k < ns; k++)
+            bad += c5r_lr_tone(m, n, k) != v->tones[k] - '0';
+        CHECK(ns == strlen(v->tones) && !bad, "long-range tones %d: %d wrong", i, bad);
+        CHECK(lr_air(&in, &r, v->tones, 20, i * 60 - 200, i * 800 - 3000, out) == n && !memcmp(out, m, n), "weak, message %d", i);
+        CHECK(lr_air(&in, &r, v->tones, 1500, 200 - i * 60, 0, out) == n && !memcmp(out, m, n), "strong, message %d", i);
     }
+}
+
+static void lr_reply(uint8_t type, c5r_call_t from, uint8_t id, c5r_call_t to, uint8_t ssid)
+{
+    c5r_hdr_t h;
+    uint8_t m[C5R_LR_MAX + 3];
+    memset(&h, 0, sizeof h);
+    h.type = type; h.src = from; h.src_ssid = 5; h.dst = to; h.dst_ssid = ssid; h.id = id;
+    c5r_link_on_lr(m, c5r_lr_pack(&h, 0, m));
+}
+
+static void test_long_range(void)
+{
+    c5r_call_t me, peer;
+    c5r_hdr_t h;
+    uint8_t m[C5R_LR_MAX + 3], pl[C5R_MAX_PAYLOAD];
+    int id, k, slots = 0;
 
     c5r_call_enc("N0CALL", &me);
+    c5r_call_enc("W1AW", &peer);
+    c5r_link_set_rpt(0);
     c5r_link_init(me, 1);
+    c5r_clock_synced = 1;
     tx_count = status_count = 0;
-    host("!SPEED LR300\n");
-    CHECK(c5r_speed == C5R_SPD_LR300 && !strcmp(host_out, "!SPEED LR300\r\n"), "!SPEED: %s", host_out);
-    host("!SEND N0CALL-5 far away\n");
-    CHECK(!strncmp(host_out, "!QUEUED ", 8), "!SEND reply %s", host_out);
-    id = atoi(host_out + 8);
-    ticks(10000);
-    CHECK(tx_count == 1 && last_speed == C5R_SPD_LR300, "sent once: %d", tx_count);
-    CHECK(status_count == 1 && last_status == C5R_ST_SENT, "sent status");
-    reply(C5R_ACK, me, (uint8_t)(id + 1), C5R_SPD_LEGACY);
-    CHECK(status_count == 1, "ACK of another message");
-    for (k = 0; k < 2; k++) {               /* the second copy changes nothing */
-        reply(C5R_ACK, me, (uint8_t)id, C5R_SPD_LEGACY);
-        CHECK(status_count == 2 && last_status == C5R_ST_ACK, "late ACK, copy %d", k);
-    }
-    c5r_link_ping(me, 5);
+    host("!SPEED lr\n");
+    CHECK(c5r_speed == C5R_SPD_LR && !strcmp(host_out, "!SPEED LR\r\n"), "!SPEED: %s", host_out);
+
+    id = c5r_link_send(peer, 5, "far away");
+    ticks(600);
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_LR && c5r_lr_unpack(last_tx, (uint8_t)last_tx_len, &h) && h.id == (uint8_t)id &&
+          h.ack_req && !c5r_link_fast_wait(), "LR TEXT");
+    ticks(4000);
+    lr_reply(C5R_ACK, peer, (uint8_t)id, me, 1);
+    CHECK(status_count == 1 && last_status == C5R_ST_ACK, "LR ACK");
+    c5r_link_send(peer, 5, "nobody there");
+    ticks(20000);
+    CHECK(tx_count == 3 && last_speed == C5R_SPD_LR && last_status == C5R_ST_FAIL_NOACK, "one repeat, never legacy: %d", tx_count);
+    c5r_link_send(C5R_CALL_CQ, 0, "far away");
     ticks(1000);
-    CHECK(last_speed == C5R_SPD_LEGACY && tx_count == 2, "long range: pings are legacy");
+    CHECK(tx_count == 4 && last_speed == C5R_SPD_LR && last_status == C5R_ST_SENT, "LR CQ");
+    c5r_link_time();
+    ticks(1000);
+    CHECK(tx_count == 5 && last_speed == C5R_SPD_LEGACY, "TIME is legacy");
+
+    /* received: shown once, acknowledged in LR */
+    memset(&h, 0, sizeof h);
+    h.type = C5R_TEXT; h.ack_req = 1; h.src = peer; h.src_ssid = 5; h.dst = me; h.dst_ssid = 1; h.id = 9;
+    h.len = c5r_text_encode("hello from afar", pl, &h.enc);
+    c5r_speed = C5R_SPD_FAST;
+    msg_count = 0;
+    for (k = 0; k < 2; k++) {
+        c5r_link_on_lr(m, c5r_lr_pack(&h, pl, m));
+        ticks(300);
+        CHECK(tx_count == 6 + k && last_speed == C5R_SPD_LR && msg_count == 1 && !strcmp(last_text, "hello from afar"), "LR in %d", k);
+    }
+    /* broadcast PING: slots of 4 s */
+    for (k = 0; k < 60; k++) {
+        uint32_t t = 0;
+        c5r_link_init(me, 1);
+        tx_count = 0;
+        lr_reply(C5R_PING, peer, (uint8_t)k, C5R_CALL_CQ, 0);
+        while (!tx_count && t < 40000) {
+            ticks(10);
+            t += 10;
+        }
+        CHECK(last_speed == C5R_SPD_LR && (t - 250) % 4000 <= 10 && t < 29000, "LR PONG after %u ms", (unsigned)t);
+        slots |= 1 << (t - 250) / 4000;
+    }
+    CHECK(slots == 255, "all slots used: %x", slots);
     c5r_speed = C5R_SPD_LEGACY;
 }
 
@@ -824,6 +911,14 @@ static void test_clock_tod(void)
     CHECK(c5r_tod_min() == 60, "01:00 from the air");
 }
 
+static void next_tx(void)
+{
+    const int n = tx_count;
+    int i;
+    for (i = 0; i < 100 && tx_count == n; i++)
+        ticks(10);
+}
+
 /* Fast mode (spec 7) */
 static void test_fast(void)
 {
@@ -844,7 +939,7 @@ static void test_fast(void)
 
     /* answered: one transmission */
     id = c5r_link_send(peer, 5, "hello");
-    ticks(600);
+    next_tx();
     CHECK(tx_count == 1 && last_speed == C5R_SPD_FAST, "fast TEXT");
     reply(C5R_ACK, peer, (uint8_t)id, C5R_SPD_FAST);
     CHECK(status_count == 1 && last_status == C5R_ST_ACK, "fast ACK");
@@ -853,7 +948,7 @@ static void test_fast(void)
 
     /* no answer: at once in legacy with the same id, then its retries */
     id = c5r_link_send(peer, 5, "hello");
-    ticks(600);
+    next_tx();
     CHECK(tx_count == 2 && last_speed == C5R_SPD_FAST, "second fast TEXT");
     fast_len = last_tx_len;
     ticks(1000);
@@ -990,6 +1085,7 @@ int main(void)
 #endif
     test_clock();
     test_repeater();
+    test_lr_codec();
     test_long_range();
     test_fast();
     test_clock_tod();

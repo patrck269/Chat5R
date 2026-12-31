@@ -114,7 +114,7 @@ function onEvent(e) {
     case "msg": {
       const peer = e.to === "CQ" ? "CQ" : e.from;
       conv(peer).push({ dir: "in", text: e.text, from: e.from, time: now(),
-                        status: e.baud ? "long range " + e.baud + " baud, SNR " + Math.round(e.snr) + " dB" : "" });
+                        status: e.snr != null ? "long range, SNR " + Math.round(e.snr) + " dB" : "" });
       if (peer !== current) unread[peer] = (unread[peer] || 0) + 1;
       break;
     }

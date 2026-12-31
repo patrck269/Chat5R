@@ -2,12 +2,21 @@
  * SPDX-License-Identifier: Apache-2.0 */
 #include <string.h>
 #include "c5r.h"
+#ifdef C5R_LR
+#include "c5r_lr.h"
+#endif
 
 #define ACK_DELAY_MS 250
 #define ACK_WAIT_MS 2500
 #ifdef C5R_FAST
 #define FAST_ACK_DELAY_MS 30        /* fast mode (spec 7) */
 #define FAST_ACK_WAIT_MS 400
+#endif
+#ifdef C5R_LR
+#define LR_ACK_WAIT_MS 6000         /* long range (spec 8): an ACK is 3.4 s on air */
+#define LR_RETRIES 1
+#define LR_SLOTS 8                  /* answers to a broadcast PING: slots of 4 s, none hears the others */
+#define LR_SLOT_MS 4000
 #endif
 #define MAX_RETRIES 3
 #define CLEAR_MS 100
@@ -51,7 +60,7 @@ uint8_t c5r_speed = C5R_SPD_FAST, c5r_tx_speed, c5r_rx_speed;
 const char *const C5R_SPD_NAMES[C5R_SPD_N] = {
     "LEGACY", "FAST",
 #ifdef C5R_LR
-    "LR1200", "LR300",
+    "LR",
 #endif
 };
 #endif
@@ -82,7 +91,7 @@ typedef struct {
 static struct {
     uint8_t state, tries;
 #ifdef C5R_FAST
-    uint8_t speed;              /* C5R_SPD_*; long range keeps it when sent, until the ACK */
+    uint8_t speed;
 #endif
     lbt_t lbt;
     uint32_t t, access_start, wait_start;
@@ -198,10 +207,6 @@ static void finish(uint8_t st, c5r_call_t call, uint8_t ssid)
 {
     uint8_t id = out.h.id;
     out.state = O_IDLE;
-#ifdef C5R_LR
-    if (st != C5R_ST_SENT)
-        out.speed = C5R_SPD_LEGACY;
-#endif
     c5r_port_on_status(st, id, call, ssid);
 }
 
@@ -222,8 +227,8 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
 #ifdef C5R_FAST
     out.speed = c5r_speed_now();
 #ifdef C5R_LR
-    if (out.speed > C5R_SPD_FAST && h->type != C5R_TEXT)
-        out.speed = C5R_SPD_LEGACY;
+    if (out.speed == C5R_SPD_LR && h->type == C5R_TIME)
+        out.speed = C5R_SPD_LEGACY;     /* no use for a time at 40 symbols a second */
 #endif
 #endif
     start_access();
@@ -345,10 +350,6 @@ static uint16_t build_tx(uint32_t ref)
     ref = c5r_clock_at(ref) + (c5r_rpt ? c5r_rpt_delay_ms : 0u);
     h->tvalid = c5r_clock_synced;
     h->time = c5r_clock_synced ? (uint16_t)ref : 0;
-#ifdef C5R_LR
-    if (c5r_tx_speed > C5R_SPD_FAST)    /* no time in long-range frames (spec 8) */
-        h->tvalid = 0, h->time = 0;
-#endif
     if (h->type == C5R_TIME) {
         put32(tp, ref);
         h->len = 4;
@@ -358,6 +359,10 @@ static uint16_t build_tx(uint32_t ref)
         }
         p = tp;
     }
+#ifdef C5R_LR
+    if (c5r_tx_speed == C5R_SPD_LR)
+        return c5r_lr_pack(h, p, txbuf);
+#endif
     return c5r_tx_pad(txbuf, c5r_build(h, p, txbuf));
 }
 
@@ -394,11 +399,7 @@ void c5r_link_tx_done(void)
 #endif
     if (which != TX_OUT || out.state != O_TX)
         return;
-    if ((!out.h.ack_req && out.h.type != C5R_PING)      /* TEXT to CQ, TIME */
-#ifdef C5R_LR
-        || out.speed > C5R_SPD_FAST                     /* sent once, the ACK may follow */
-#endif
-        ) {
+    if (!out.h.ack_req && out.h.type != C5R_PING) {     /* TEXT to CQ, TIME */
         finish(C5R_ST_SENT, out.h.dst, out.h.dst_ssid);
         return;
     }
@@ -406,6 +407,11 @@ void c5r_link_tx_done(void)
     out.wait_start = now;
     out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
 #ifdef C5R_FAST
+#ifdef C5R_LR
+    if (out.speed == C5R_SPD_LR)
+        out.t = now + (is_cq(out.h.dst) ? (LR_SLOTS + 1u) * LR_SLOT_MS : LR_ACK_WAIT_MS);
+    else
+#endif
     if (out.speed && !is_cq(out.h.dst))
         out.t = now + FAST_ACK_WAIT_MS;
 #endif
@@ -458,13 +464,19 @@ void c5r_link_tick(uint16_t ms)
             out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
         if (due(out.t)) {
 #ifdef C5R_FAST
-            if (out.speed && !is_cq(out.h.dst)) {   /* no answer: again in legacy (spec 7) */
+            if (out.speed == C5R_SPD_FAST && !is_cq(out.h.dst)) {   /* no answer: again in legacy (spec 7) */
                 out.speed = C5R_SPD_LEGACY;
                 start_access();
                 break;
             }
 #endif
-            if (out.h.type == C5R_TEXT && out.tries < MAX_RETRIES) {
+            if (out.h.type == C5R_TEXT && out.tries <
+#ifdef C5R_LR
+                (out.speed == C5R_SPD_LR ? LR_RETRIES : MAX_RETRIES)
+#else
+                MAX_RETRIES
+#endif
+                ) {
                 out.tries++;
                 out.state = O_BACKOFF;
                 out.t = now + 500 + c5r_port_rand() % 1001;
@@ -502,7 +514,21 @@ static void respond(uint8_t type, const c5r_hdr_t *rx, uint8_t bcast)
     }
 #endif
     resp.limit = now + BCAST_ANSWER_MS;
+#ifdef C5R_LR
+    if (c5r_rx_speed == C5R_SPD_LR && !c5r_rpt) {
+        resp.speed = C5R_SPD_LR;
+        if (bcast) {
+            resp.due += (uint32_t)((c5r_port_rand() >> 8) % LR_SLOTS) * LR_SLOT_MS;
+            resp.limit = resp.due + LR_SLOT_MS / 4u;    /* not into the next slot */
+        }
+    }
+#endif
     resp.cap = now + RPT_ANSWER_MS;
+#ifdef C5R_LR
+    if (resp.speed == C5R_SPD_LR && bcast)
+        ;
+    else
+#endif
     if (resp.sense == S_BCAST)          /* every station answers: spread the starts */
         resp.due += (uint32_t)(c5r_port_rand() % BCAST_STEPS) * SLOT_MS;
     else
@@ -582,6 +608,20 @@ static uint8_t from_peer(const c5r_hdr_t *h)
            (out.h.dst_ssid == C5R_SSID_ANY || h->src_ssid == out.h.dst_ssid);
 }
 
+#ifdef C5R_LR
+static const uint8_t *lr_msg;       /* the long-range message being handled instead of a frame */
+static uint8_t lr_len;
+
+void c5r_link_on_lr(const uint8_t *msg, uint8_t n)
+{
+    c5r_rx_speed = C5R_SPD_LR;
+    lr_msg = msg;
+    lr_len = n;
+    c5r_link_on_frame(0, 0);
+    lr_msg = 0;
+}
+#endif
+
 void c5r_link_on_frame(uint8_t *frame, uint16_t len)
 {
     c5r_hdr_t h;
@@ -592,6 +632,14 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
     static uint8_t payload[C5R_MAX_PAYLOAD];
     static char text[C5R_MAX_TEXT + 2];
 
+#ifdef C5R_LR
+    if (lr_msg) {
+        const uint8_t k = c5r_lr_unpack(lr_msg, lr_len, &h);
+        if (!k)
+            return;
+        memcpy(payload, lr_msg + k, h.len);
+    } else
+#endif
     if (len < C5R_HDR_SPAN || c5r_parse_header(frame, &h, hb))
         return;
 #ifndef C5R_NO_TRACE
@@ -618,11 +666,7 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
 
     switch (h.type) {
     case C5R_ACK:
-        if (directed && out.h.type == C5R_TEXT && (out.state == O_WAIT || out.state == O_BACKOFF
-#ifdef C5R_LR
-             || (out.state == O_IDLE && out.speed > C5R_SPD_FAST)
-#endif
-             ) && from_peer(&h))
+        if (directed && out.h.type == C5R_TEXT && (out.state == O_WAIT || out.state == O_BACKOFF) && from_peer(&h))
             finish(C5R_ST_ACK, h.src, h.src_ssid);
         return;
     case C5R_PONG:
@@ -645,9 +689,15 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
         return;
     }
 
+#ifdef C5R_LR
+    if (lr_msg) {
+        if (!h.len || h.type != C5R_TEXT)
+            return;
+    } else
+#endif
     if (!h.len || len < c5r_frame_len(h.len))
         return;
-    if (c5r_payload_words(frame, h.len, words, fail) || c5r_payload_check(hb, h.len, words, payload)) {
+    else if (c5r_payload_words(frame, h.len, words, fail) || c5r_payload_check(hb, h.len, words, payload)) {
         if (h.type != C5R_TEXT)
             return;
 #ifdef C5R_COMBINE

@@ -99,6 +99,10 @@ void c5r_link_init(c5r_call_t call, uint8_t ssid);
 void c5r_link_tick(uint16_t ms);
 /* A complete frame (bytes after sync, whitened; buffer may be modified). */
 void c5r_link_on_frame(uint8_t *frame, uint16_t len);
+#ifdef C5R_LR
+/* A long-range message (bytes from c5r_lr_rx). Sets c5r_rx_speed. */
+void c5r_link_on_lr(const uint8_t *msg, uint8_t n);
+#endif
 /* Port calls this when the transmission handed to c5r_port_tx has ended. */
 void c5r_link_tx_done(void);
 /* Queue TEXT (dst_call == C5R_CALL_CQ -> broadcast). Returns id (0-255) or C5R_ERR_*. */
@@ -110,9 +114,9 @@ enum {
     C5R_SPD_LEGACY,                  /* FFSK 1200/1800, every station */
     C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on */
 #ifdef C5R_LR
-    C5R_SPD_LR1200, C5R_SPD_LR300,   /* long range: TEXT, sent once. C5R_ST_SENT follows the
-                                      * transmission; C5R_ST_ACK if the ACK arrives before the next
-                                      * message is queued. */
+    C5R_SPD_LR,                      /* 8-tone FSK, 40 symbols per second (c5r_lr.h); TIME goes in
+                                      * legacy. c5r_port_tx gets the bytes of
+                                      * c5r_lr_pack() then, in a buffer it may change. */
 #endif
     C5R_SPD_N
 };

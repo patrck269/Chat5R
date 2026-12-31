@@ -1,14 +1,10 @@
-"""Long-range frames (spec 8): direct 2-FSK of the carrier at 1200 or 300 baud, decoded from I/Q.
+"""Long range (spec 8): 8-tone FSK of the carrier, 40 symbols per second, decoded from I/Q.
 
-Receiver turns I/Q samples of one channel into frames, both speeds side by side. The sync search
-tolerates +-SEARCH_HZ of frequency error. Bits are detected over blocks of SPAN symbols without a
-carrier reference (the transmitter keeps its phase continuous), and the Golay words of the
-unchanged frame (spec 2) are decoded with soft decisions.
-
-LongRange runs a Receiver on the RTL-SDR and starts it again whenever the SDR disappears.
+The same steps as the radio's receiver (core/c5r_lr.c) with floating-point numbers. Receiver turns the
+I/Q samples of one channel into messages; LongRange runs one on the RTL-SDR and starts it again
+whenever the SDR disappears.
 """
 import dataclasses
-import itertools
 import queue
 import threading
 import time
@@ -22,301 +18,251 @@ from .sdr import IQ_FS, Channel, IqSource
 
 DECIM = 25
 FS = IQ_FS // DECIM         # rate of the channel samples
-NOISE_HZ = Channel(IQ_FS, DECIM).noise_hz
-SEARCH_HZ = 2000
+BAUD = 40                   # symbols per second, and Hz between neighbouring tones
+CENTER_HZ = 1440            # the middle of the 8 tones above the channel's centre
+SEARCH_HZ = 500             # carrier error searched
 SNR_HZ = 2500.0             # SNR is given in this bandwidth
-SPAN = 5                    # symbols per detection block (odd)
-SPS = 8                     # samples per symbol in the detector
-PREAMBLE = bytes([0x55]) * 16
-LEAD_IN_MS = 100
-_SEG = 6                    # symbols per coherent piece of the sync search
-_KNOWN = 48                 # sync search pattern: the last 16 preamble bits and the sync word
-_FALSE = 34.0               # sync search threshold: pieces' energy over noise (noise: mean 8)
-
-
-@dataclasses.dataclass(frozen=True)
-class Speed:
-    baud: int
-    spacing: float          # Hz between the two tones
-
-
-SPEEDS = (Speed(1200, 1006.0), Speed(300, 254.0))
+SYNC = np.array([0, 7, 3, 5, 1, 6, 2, 4, 7, 0, 5, 3])
+LEN_SYMBOLS = 16
+MIN_BYTES, MAX_BYTES = 10, 105          # before the CRC
+_N = FS // BAUD
+_BIN = 20                               # Hz per line of the spectrum, half a tone spacing
+_SCORE_MIN = 380 / 16                   # sum over the sync, 12 = noise
 
 
 @dataclasses.dataclass
 class Frame:
     header: F.Header
-    data: bytes             # bytes after sync as normal receivers deliver them, errors corrected
-    payload: object         # bytes, or None if it could not be read
-    baud: int
+    data: bytes             # the same message as the bytes after sync of a legacy frame
+    payload: bytes
     offset_hz: float        # carrier against the tuned frequency
     snr_db: float           # in SNR_HZ
     end: int                # channel sample after the frame
 
 
-def bits_of(data):
-    return np.unpackbits(np.frombuffer(data, np.uint8))
+# ---- message bytes ----
+
+def pack(hdr, payload=b""):
+    """Header and payload -> bytes before the CRC. Length and time are left out; so is the
+    destination when it is CQ."""
+    cq = hdr.dst == "CQ"
+    out = bytes((hdr.type << 5 | hdr.enc << 3 | hdr.ack_req << 2 | cq << 1, hdr.msg_id & 0xFF,
+                 hdr.src_ssid << 4 | hdr.dst_ssid)) + (F.call_encode(hdr.src) << 2).to_bytes(7, "big")
+    if not cq:
+        out += (F.call_encode(hdr.dst) << 2).to_bytes(7, "big")
+    return out + payload
 
 
-def modulate_bits(bits, speed, fs=FS, phase=0.0):
-    """The chip's waveform: the frequency goes from one bit's tone to the next on a sine that
-    runs from bit centre to bit centre."""
-    a = 2.0 * np.asarray(bits) - 1
-    n = int(round(len(a) * fs / speed.baud))
-    t = (np.arange(n) + 0.5) * speed.baud / fs - 0.5
-    k = np.floor(t).astype(int)
-    w = np.sin(np.pi / 2 * (t - k)) ** 2
-    f = a[np.clip(k, 0, len(a) - 1)] * (1 - w) + a[np.clip(k + 1, 0, len(a) - 1)] * w
-    return np.exp(1j * (phase + np.cumsum(f) * np.pi * speed.spacing / fs))
+def unpack(b):
+    """-> (Header, payload) or None"""
+    cq = b[0] >> 1 & 1
+    n = 10 if cq else 17
+    if len(b) < n or b[0] & 1:
+        return None
+    try:
+        src = F.call_decode(int.from_bytes(b[3:10], "big") >> 2)
+        dst = "CQ" if cq else F.call_decode(int.from_bytes(b[10:17], "big") >> 2)
+    except (IndexError, ValueError):
+        return None
+    return F.Header(b[0] >> 5, b[0] >> 3 & 3, bool(b[0] >> 2 & 1), len(b) - n, b[1], src, b[2] >> 4, dst, b[2] & 15), b[n:]
 
 
-def modulate(data, speed, fs=FS, offset_hz=0.0):
-    """A whole transmission (lead-in, preamble, sync, data = bytes after sync) as I/Q."""
-    x = np.concatenate([np.ones(int(LEAD_IN_MS * fs / 1000)),
-                        modulate_bits(bits_of(PREAMBLE + F.SYNC + data), speed, fs)])
-    return x * np.exp(2j * np.pi * offset_hz / fs * np.arange(len(x)))
+# ---- code ----
+
+def coded_bits(n):
+    return -(-((n + 2) * 8 + 6) * 2 // 3) * 3
 
 
-def airtime_s(length, baud):
-    """Seconds on the air for `length` bytes after sync (with fill), with the lead-in."""
-    return LEAD_IN_MS / 1000 + (len(PREAMBLE) + len(F.SYNC) + length) * 8 / baud
+def interleaver(nbits):
+    """Channel bit p carries coded bit p * m mod nbits."""
+    m = nbits * 25033 >> 16
+    while np.gcd(m, nbits) != 1:
+        m += 1
+    return np.arange(nbits) * m % nbits
 
 
-class _Detector:
-    """Everything precomputed for one speed."""
-
-    def __init__(self, speed):
-        self.speed = speed
-        self.n = FS // speed.baud                   # channel samples per symbol
-        self.hop = self.n // 4
-        known = bits_of(PREAMBLE + F.SYNC)
-        k0 = len(known) - _KNOWN
-        w = modulate_bits(known, speed)[k0 * self.n:]
-        self.known = np.conj(w).astype(np.complex64)
-        self.step = speed.baud / 12.0               # coherent over _SEG symbols: a small loss
-        nb = int(np.ceil(SEARCH_HZ / self.step))
-        self.freqs = np.arange(-nb, nb + 1) * self.step
-        self.seg = _SEG * self.n
-        self.nseg = _KNOWN // _SEG
-        t = np.arange(self.seg)
-        rot = np.exp(-2j * np.pi / FS * self.freqs[:, None] * t)
-        # one matrix per piece: samples -> frequencies
-        self.bank = [(self.known[i * self.seg:(i + 1) * self.seg] * rot).T.astype(np.complex64)
-                     for i in range(self.nseg)]
-        pats = np.array(list(itertools.product((0, 1), repeat=SPAN + 2)), np.uint8)
-        self.templates = np.array([modulate_bits(p, speed, speed.baud * SPS)[SPS:-SPS] for p in pats]).conj().T
-        self.mid = pats[:, 1 + SPAN // 2].astype(bool)
-
-    @property
-    def span(self):
-        return _KNOWN * self.n
-
-    def search(self, x):
-        """Scores [hops, frequencies]: energy of the pieces over the noise in one of them."""
-        nh = (len(x) - self.span) // self.hop + 1
-        view = np.lib.stride_tricks.sliding_window_view(x, self.seg)[::self.hop]
-        per = self.seg // self.hop
-        score = np.zeros((nh, len(self.freqs)), np.float32)
-        for i, m in enumerate(self.bank):
-            c = np.ascontiguousarray(view[i * per:i * per + nh]) @ m
-            score += c.real ** 2 + c.imag ** 2
-        e = np.concatenate([[0.0], np.cumsum(np.abs(x) ** 2, dtype=np.float64)])
-        at = np.arange(nh) * self.hop
-        mean = (e[at + self.span] - e[at]) / self.span + 1e-20
-        return score / (self.seg * mean[:, None])
-
-    def refine(self, x, start, freq):
-        """-> (start, freq) of the known bits near a search hit: coherent over all of them."""
-        best = (-1.0, start, freq)
-        rot = np.exp(-2j * np.pi * freq / FS * np.arange(self.span))
-        nfft = 512
-        k = np.arange(-nfft // 8, nfft // 8 + 1)            # +- baud / 8
-        for s in range(max(0, start - self.hop), min(len(x) - self.span, start + self.hop) + 1):
-            c = (x[s:s + self.span] * self.known * rot).reshape(_KNOWN, self.n).sum(axis=1)
-            p = np.abs(np.fft.fft(c, nfft))
-            i = int(np.argmax(p[k]))
-            a, b, d = p[k[i] - 1], p[k[i]], p[(k[i] + 1) % nfft]
-            frac = 0.5 * (a - d) / (a - 2 * b + d - 1e-20)
-            if b > best[0]:
-                best = (float(b), s, freq + (k[i] + frac) * self.speed.baud / nfft)
-        return best[1], best[2]
-
-    def soft_bits(self, x, start, freq, nbits):
-        """Log likelihood ratios (> 0: bit 0) of nbits symbols from sample `start`."""
-        pad = SPAN // 2
-        i0 = start - pad * self.n
-        n = (nbits + 2 * pad) * self.n
-        y = np.zeros(n, np.complex64)
-        a, b = max(0, i0), min(len(x), i0 + n)
-        y[a - i0:b - i0] = x[a:b]
-        y *= np.exp(-2j * np.pi * freq / FS * np.arange(n))
-        r = self.n // SPS
-        y = y.reshape(-1, r).sum(axis=1)
-        view = np.lib.stride_tricks.sliding_window_view(y, SPAN * SPS)[::SPS]
-        m = np.abs(view @ self.templates)
-        amp = np.median(m.max(axis=1)) / (SPAN * SPS)
-        noise = max(float(np.mean(np.abs(y) ** 2)) - amp ** 2, 0.02 * amp ** 2)
-        m *= 2 * amp / noise
-        m -= 0.5 * np.log(np.maximum(m, 1))
-        return np.logaddexp.reduce(m[:, ~self.mid], axis=1) - np.logaddexp.reduce(m[:, self.mid], axis=1)
+def length_bits(n):
+    a, b = golay.encode(n * 29 & 0xFFF), ~golay.encode((n * 37 ^ 0x5A5) & 0xFFF)
+    return np.array([v >> i & 1 for v in (a, b) for i in range(23, -1, -1)], np.uint8)
 
 
-_BOOK = None
+_LENGTHS = np.array([length_bits(n) for n in range(MIN_BYTES, MAX_BYTES + 1)]) * 2.0 - 1
+_G = (0o171, 0o133)
 
 
-def _codebook():
-    global _BOOK
-    if _BOOK is None:
-        cws = np.array([golay.encode(d) for d in range(4096)], np.uint32)
-        _BOOK = (1 - 2 * ((cws[:, None] >> np.arange(23, -1, -1, dtype=np.uint32)) & 1).astype(np.float32)).T
-    return _BOOK
+def convolve(bits):
+    reg = np.zeros(len(bits), int)
+    for k in range(7):
+        reg[k:] |= bits[:len(bits) - k].astype(int) << (6 - k)
+    par = np.array([bin(i).count("1") & 1 for i in range(128)], np.uint8)
+    return np.stack([par[reg & g] for g in _G], 1).reshape(-1)
 
 
-def soft_words(llr, offset):
-    """Whitened, interleaved block at frame byte `offset` -> (best words, second best, margin)."""
-    pn = bits_of(F.whiten(bytes(len(llr) // 8), offset))
-    m = (llr * (1.0 - 2.0 * pn)).reshape(24, -1).T.astype(np.float32) @ _codebook()
-    best = m.argmax(axis=1)
-    i = np.arange(len(m))
-    top = m[i, best].copy()
-    m[i, best] = -np.inf
-    second = m.argmax(axis=1)
-    return best, second, top - m[i, second]
+def viterbi(soft, steps):
+    """soft > 0 means bit 1"""
+    s = np.arange(64)                           # new state: newest bit on top
+    old = np.stack([(s << 1) & 63, (s << 1) & 63 | 1])
+    reg = (s >> 5) << 6 | old
+    par = np.array([bin(i).count("1") & 1 for i in range(128)]) * 2.0 - 1
+    e = [par[reg & g] for g in _G]
+    m = np.full(64, -1e9)
+    m[0] = 0
+    dec = np.zeros((steps, 64), np.uint8)
+    for t in range(steps):
+        c = m[old] + e[0] * soft[2 * t] + e[1] * soft[2 * t + 1]
+        dec[t] = c[1] > c[0]
+        m = c.max(0)
+    st, out = 0, np.zeros(steps, np.uint8)
+    for t in range(steps - 1, -1, -1):
+        out[t] = st >> 5
+        st = (st << 1) & 63 | dec[t, st]
+    return out
 
 
-def _variants(words, second, margin, tries):
-    """The best words, then with the least certain ones replaced one at a time."""
-    yield [int(w) for w in words]
-    for i in np.argsort(margin)[:tries]:
-        w = [int(v) for v in words]
-        w[i] = int(second[i])
-        yield w
+def tones(data):
+    """All symbols (0-7) of a message, sync included"""
+    n = len(data)
+    if not MIN_BYTES <= n <= MAX_BYTES:
+        raise ValueError("message length")
+    bits = np.unpackbits(np.frombuffer(data + F.crc16(data).to_bytes(2, "big") + b"\0", np.uint8))[:(n + 2) * 8 + 6]
+    c = convolve(bits)
+    nbits = coded_bits(n)
+    c = np.concatenate([c, np.zeros(nbits - len(c), np.uint8)])[interleaver(nbits)].reshape(-1, 3)
+    v = np.concatenate([length_bits(n).reshape(3, LEN_SYMBOLS).T, c]) @ (4, 2, 1)
+    return np.concatenate([SYNC, v ^ v >> 1])
 
 
-def decode_header(llr):
-    """-> (Header, the 18 header bytes, corrected block) or None. Long-range frames carry no
-    time (spec 8), which makes the header's check stronger."""
-    for words in _variants(*soft_words(llr, 0), 4):
-        block = F.whiten(F.interleave([golay.encode(w) for w in words]))
-        r = F.parse_header(block)
-        if r and r[0].time is None:
-            return r[0], r[1], block
-    return None
+def airtime_s(n):
+    """Seconds on the air of a message of n bytes before the CRC"""
+    return (len(SYNC) + LEN_SYMBOLS + coded_bits(n) // 3) / BAUD
 
 
-def decode_payload(llr, hdr, hb):
-    """-> (payload, corrected block) or None"""
-    for words in _variants(*soft_words(llr, F.HEADER_SPAN), 2):
-        p = F.check_payload(hb, hdr.length, words)
-        if p is not None:
-            return p, F.whiten(F.interleave([golay.encode(w) for w in words]), F.HEADER_SPAN)
-    return None
+def modulate(data, fs=FS, offset_hz=0.0, clock_ppm=0.0):
+    """I/Q of a whole message around the channel's centre"""
+    t = tones(data)
+    k = np.minimum((np.arange(int(len(t) * fs / BAUD * (1 + clock_ppm * 1e-6))) * BAUD / fs / (1 + clock_ppm * 1e-6)).astype(int),
+                   len(t) - 1)
+    return np.exp(2j * np.pi / fs * np.cumsum(CENTER_HZ + offset_hz + (t[k] - 3.5) * BAUD))
+
+
+# ---- receiver ----
+
+_VAL = np.arange(8) ^ np.arange(8) >> 1 ^ np.arange(8) >> 2                 # tone -> bits
+_ONE = np.array([_VAL >> (2 - k) & 1 for k in range(3)], bool)
+_SMAX = SEARCH_HZ // _BIN
+_LO = (CENTER_HZ - 140) // _BIN - _SMAX                                     # first line used by the search
+_LINES = 2 * _SMAX + 15
 
 
 class Receiver:
-    """Streaming: feed(I/Q at FS, tuned to the channel) -> frames completed so far."""
+    """feed() takes channel samples at FS and returns the messages completed by them."""
 
-    KEEP = int(FS * (airtime_s(F.MAX_FRAME + 6, 300) + 1))
-
-    def __init__(self, speeds=SPEEDS):
-        self.det = [_Detector(s) for s in speeds]
+    def __init__(self):
         self.buf = np.zeros(0, np.complex64)
-        self.n0 = 0                                 # stream index of buf[0]
-        self.next = [0] * len(speeds)               # stream index of the next search window
-        self.wait = []                              # hits whose frame is not complete yet
-        self.done = []                              # (baud, first, last sample, freq) of decoded frames
+        self.n0 = 0                             # index of buf[0] in the stream
+        self.srd = 0                            # next search window
+        self.hist = np.zeros((48, _LINES))      # every quarter symbol, 1 = mean of the line
+        self.filled = 0
+        self.best = None
+        self.state = "search"
 
     def feed(self, x):
         self.buf = np.concatenate([self.buf, np.asarray(x, np.complex64)])
         out = []
-        for i, d in enumerate(self.det):
-            self._search(i, d)
-        for hit in list(self.wait):
-            r = self._try(hit)
-            if r is not False:
-                self.wait.remove(hit)
-                if r:
-                    out.append(r)
-        cut = len(self.buf) - self.KEEP
+        while True:
+            end = self.n0 + len(self.buf)
+            if self.state != "data" and self.srd + _N <= end:
+                self._search()
+            elif self.state != "search" and int(self.at) + _N * 9 // 8 <= end:
+                fr = self._symbol()
+                if fr:
+                    out.append(fr)
+            else:
+                break
+        cut = int(min(self.srd, self.at if self.state != "search" else self.srd)) - 2 * _N - self.n0
         if cut > 0:
             self.buf = self.buf[cut:]
             self.n0 += cut
         return out
 
-    def _search(self, i, d):
-        block = 2 * d.span
-        while self.next[i] + block <= self.n0 + len(self.buf):
-            a = self.next[i] - self.n0
-            inner = (block - d.span) // d.hop
-            s = d.search(self.buf[a:a + block])[:inner]      # the last hop opens the next block
-            for _ in range(4):
-                t, f = np.unravel_index(int(np.argmax(s)), s.shape)
-                if s[t, f] < _FALSE:
-                    break
-                self._hit(d, self.next[i] + int(t) * d.hop, float(d.freqs[f]), float(s[t, f]))
-                s[:, np.abs(d.freqs - d.freqs[f]) < 2 * d.speed.spacing] = 0
-            self.next[i] += inner * d.hop
+    def _window(self, at):
+        a = int(round(at)) - self.n0
+        return self.buf[max(a, 0):a + _N]
 
-    def _hit(self, d, at, freq, score):
-        """Keep the best hit of a neighbourhood: a strong signal also correlates off the peak."""
-        near = 2 * d.speed.spacing
-        for b, first, last, f in self.done:
-            if b == d.speed.baud and first <= at < last and abs(f - freq) < near:
-                return
-        for h in self.wait:
-            if h["d"] is d and abs(h["at"] - at) < d.span and abs(h["freq"] - freq) < near:
-                if score > h["score"] and h["head"] is None:
-                    h.update(at=at, freq=freq, score=score)
-                return
-        self.wait.append(dict(d=d, at=at, freq=freq, score=score, head=None))
+    def _search(self):
+        a = np.abs(np.fft.fft(self._window(self.srd), FS // _BIN)[_LO:_LO + _LINES])
+        a = a / (a.mean() + 1e-12)
+        self.hist = np.roll(self.hist, -1, 0)
+        # flat above 3.5 times the mean: a few strong tones must not look like a sync
+        self.hist[-1] = np.where(a > 3.5, 3.5 + (a - 3.5) / 8, a)
+        self.filled += 1
+        if self.filled >= 48:
+            offs = 2 * _SMAX + 1
+            s = sum(self.hist[3 + 4 * k, 2 * SYNC[k]:2 * SYNC[k] + offs] for k in range(12))
+            o = int(np.argmax(s))
+            if s[o] >= _SCORE_MIN and (self.best is None or s[o] > self.best[0]):
+                l, r = s[max(o - 1, 0)], s[min(o + 1, offs - 1)]
+                self.best = (s[o], self.srd, (o - _SMAX + np.clip((r - l) / (2 * (2 * s[o] - l - r) + 1e-9), -.5, .5)) * _BIN)
+                self.age = 0
+            elif self.best and self.age < 6:
+                self.age += 1
+                if self.age == 6:
+                    self.at, self.offset = float(self.best[1] + _N), self.best[2]
+                    self.rate = 0.0
+                    self.soft, self.amps = [], []
+                    self.state = "length"
+        self.srd += _N // 4
 
-    def _try(self, h):
-        """False: needs more samples; None: not a frame; else the Frame."""
-        d = h["d"]
-        have = self.n0 + len(self.buf)
-        guard = SPAN * d.n
-        if h["head"] is None:
-            # wait until no better hit can follow, and for the header
-            if self.next[self.det.index(d)] < h["at"] + d.span or \
-                    have < h["at"] + d.span + F.HEADER_CODED * 8 * d.n + guard:
-                return False
-            s, f = d.refine(self.buf, h["at"] - self.n0, h["freq"])
-            r = decode_header(d.soft_bits(self.buf, s + d.span, f, F.HEADER_CODED * 8))
-            if r is None:
+    def _tones_at(self, at):
+        w = self._window(at)
+        f = CENTER_HZ + self.offset + (np.arange(8) - 3.5) * BAUD
+        return np.abs(np.exp(-2j * np.pi / FS * np.outer(f, np.arange(len(w)))) @ w)
+
+    def _symbol(self):
+        a = self._tones_at(self.at)
+        top = int(np.argmax(a))
+        self.amps.append(a)
+        self.soft.append([(a[o].max() - a[~o].max()) / (a.sum() + 1e-12) for o in _ONE])
+        e, l = (self._tones_at(self.at + d * _N / 8)[top] for d in (-1, 1))
+        err = (l - e) / (l + e + 1e-12) * _N * 7 / 8            # follow the sender's clock
+        self.rate += err / 512
+        self.at += _N + err / 16 + self.rate
+        n = len(self.soft)
+        if n == LEN_SYMBOLS and self.state == "length":
+            s = np.array(self.soft).T.reshape(-1)
+            fit = _LENGTHS @ s
+            if fit.max() * 2 < np.abs(s).sum():
+                self.state, self.best = "search", None
                 return None
-            h.update(head=r, start=s + self.n0 + d.span, freq=f)
-        hdr, hb, block = h["head"]
-        nbits = F.frame_len(hdr.length) * 8
-        end = h["start"] + nbits * d.n
-        if have < end + guard:
-            return False
-        a = h["start"] - self.n0
-        payload, data = b"", block
-        if hdr.length:
-            llr = d.soft_bits(self.buf, a + F.HEADER_CODED * 8 * d.n, h["freq"], nbits - F.HEADER_CODED * 8)
-            r = decode_payload(llr, hdr, hb)
-            payload = None
-            if r:
-                payload, data = r[0], block + r[1]
-        self.done = [q for q in self.done if q[2] > self.n0] + [(d.speed.baud, h["at"] - d.span, end, h["freq"])]
-        return Frame(hdr, data, payload, d.speed.baud, h["freq"], self._snr(d, a, h["freq"], data), end)
+            self.len = MIN_BYTES + int(np.argmax(fit))
+            self.state = "data"
+        elif self.state == "data" and n == LEN_SYMBOLS + coded_bits(self.len) // 3:
+            return self._decode()
+        return None
 
-    def _snr(self, d, a, freq, data):
-        """Against the frame's own waveform, coherent over 8 symbols; the rest is noise."""
-        w = modulate_bits(bits_of(data), d.speed)
-        m = 8 * d.n
-        n = min(len(w), len(self.buf) - a) // m * m
-        x = self.buf[a:a + n]
-        c = x * np.conj(w[:n]) * np.exp(-2j * np.pi * freq / FS * np.arange(n))
-        c = np.mean(np.abs(c.reshape(-1, m).mean(axis=1)) ** 2)
-        p = np.mean(np.abs(x) ** 2)
-        s = max((c - p / m) / (1 - 1 / m), 1e-12)
-        return float(10 * np.log10(s / max(p - s, 1e-12) * NOISE_HZ / SNR_HZ))
+    def _decode(self):
+        self.state, self.best, self.filled = "search", None, 0
+        self.srd = int(self.at)
+        nbits, steps = coded_bits(self.len), (self.len + 2) * 8 + 6
+        soft = np.zeros(nbits)
+        soft[interleaver(nbits)] = np.array(self.soft[LEN_SYMBOLS:]).reshape(-1)
+        b = np.packbits(viterbi(soft, steps)[:-6]).tobytes()
+        if F.crc16(b[:-2]) != int.from_bytes(b[-2:], "big"):
+            return None
+        r = unpack(b[:-2])
+        if r is None:
+            return None
+        e = np.array(self.amps) ** 2
+        on = np.zeros(e.shape, bool)
+        on[np.arange(len(e)), tones(b[:-2])[len(SYNC):]] = True
+        n0 = np.median(e[~on]) / np.log(2)                      # exponentially distributed
+        c = max(e[on].mean() / n0 - 1, 1e-3) * BAUD
+        return Frame(r[0], F.build(*r), r[1], self.offset, float(10 * np.log10(c / SNR_HZ)), int(self.at))
 
 
 def text_of(fr):
     """Text of a TEXT frame, or None"""
-    if fr.payload is None or fr.header.type != F.T_TEXT:
+    if fr.header.type != F.T_TEXT:
         return None
     try:
         return huff.decode(fr.header.enc, fr.payload)

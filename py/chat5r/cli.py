@@ -90,7 +90,7 @@ def make_link(a, on_event):
 def fmt_event(e):
     t = e["type"]
     if t == "msg":
-        lr = f" [{e['baud']} baud, SNR {e['snr']:.0f} dB]" if "baud" in e else ""
+        lr = f" [long range, SNR {e['snr']:.0f} dB]" if "snr" in e else ""
         return f"<{e['from']} -> {e['to']} #{e['id']}>{lr} {e['text']}"
     if t == "sdr":
         return f"  long range: {e['text']}"
@@ -219,7 +219,7 @@ def cmd_lr_decode(a):
         n += 1
         h = fr.header
         text = LR.text_of(fr)
-        print(f"{fr.end / LR.FS:8.2f} s  {fr.baud} baud  SNR {fr.snr_db:5.1f} dB  {fr.offset_hz:+6.0f} Hz  "
+        print(f"{fr.end / LR.FS:8.2f} s  SNR {fr.snr_db:5.1f} dB  {fr.offset_hz:+6.0f} Hz  "
               f"<{F.fmt_addr(h.src, h.src_ssid)} -> {F.fmt_addr(h.dst, h.dst_ssid)} #{h.msg_id}> "
               f"{text if text is not None else '(not readable)'}")
     print(f"{n} long-range frame(s) in {len(raw) / 2 / IQ_FS:.1f} s")

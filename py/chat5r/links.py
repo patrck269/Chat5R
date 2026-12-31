@@ -1,7 +1,7 @@
 """Device links for the Windows program. Both emit the same events through on_event(dict):
 
   {"type": "msg", "from": "N0CALL-5", "to": "N0CALL-0" | "CQ", "id": 7, "text": "..."}
-      long-range messages (spec 8) also have "baud": 1200 | 300, "snr": dB in 2.5 kHz, "offset": Hz
+      long-range messages (spec 8) also have "snr": dB in 2.5 kHz, "offset": Hz
   {"type": "queued", "id": 7, "to": "...", "text": "..."}     (text absent for ping)
   {"type": "ack" | "sent", "id": 7}
   {"type": "pong", "id": 7, "from": "N0CALL-5"}
@@ -76,11 +76,6 @@ class _LinkEvents:
                                lambda ok, text: self.on_event({"type": "sdr", "ok": ok, "text": text}), gain)
 
     def _on_long_range(self, fr):
-        h = fr.header
-        if fr.payload is None:
-            self.on_event({"type": "log", "text": f"long range: #{h.msg_id} from {_addr(h.src, h.src_ssid)} to "
-                           f"{_target(h)} not readable ({fr.baud} baud, SNR {fr.snr_db:.0f} dB)"})
-            return
         with self.link.lock:
             self._lr_frame = fr
             self.link.on_frame(fr.data)
@@ -90,7 +85,7 @@ class _LinkEvents:
         ev = {"type": "msg", "from": _addr(h.src, h.src_ssid), "to": _target(h), "id": h.msg_id, "text": text}
         fr = self._lr_frame
         if fr:
-            ev.update(baud=fr.baud, snr=round(fr.snr_db, 1), offset=round(fr.offset_hz))
+            ev.update(snr=round(fr.snr_db, 1), offset=round(fr.offset_hz))
         self.on_event(ev)
 
     def _synct(self, ms, h):
