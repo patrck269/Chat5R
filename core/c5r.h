@@ -141,7 +141,6 @@ extern uint8_t c5r_trim;            /* 0: the waits of before */
 #define c5r_tl(what) ((void)0)
 #define c5r_trim 1
 #endif
-extern uint8_t c5r_tx_answer;       /* what goes out now answers a frame: its receiver is listening already */
 #define C5R_PRE_SYNC_FAST_MS 33      /* the same at 4800 baud */
 extern uint32_t c5r_clock_ofs;       /* shared time = c5r_port_ms() + c5r_clock_ofs */
 extern uint8_t c5r_clock_synced;

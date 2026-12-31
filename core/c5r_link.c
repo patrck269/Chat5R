@@ -178,7 +178,6 @@ static void lbt_reset(lbt_t *l)
 }
 
 /* One tick of listen before talk; returns 1 when the station may transmit now. */
-uint8_t c5r_tx_answer;
 static uint16_t quiet_ms;           /* nothing on the channel for this long, not even from us */
 
 static uint8_t lbt_step(lbt_t *l, uint16_t ms)
@@ -396,7 +395,6 @@ static void transmit(uint8_t which)
     uint16_t n;
     c5r_tl(2);
     tx_active = which;
-    c5r_tx_answer = which == TX_RESP;
     tx_id = which == TX_OUT ? out.h.id : resp.h.id;
 #ifdef C5R_FAST
     c5r_tx_speed = which == TX_OUT ? out.speed : resp.speed;
