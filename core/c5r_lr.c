@@ -595,6 +595,7 @@ uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
                 r->srd = r->rd;
                 continue;
             }
+            r->last_clear = r->clear;
             r->clear = 0;
         }
         if (r->sym == r->nsym) {

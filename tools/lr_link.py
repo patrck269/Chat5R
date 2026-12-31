@@ -15,7 +15,7 @@ import shift_lib as S
 DONE = ("!ACK", "!FAIL", "!PONG")
 
 
-def run(tx, rx, what, expect, limit):
+def run(tx, rx, what, expect, limit, everyone=False):
     """-> result line, seconds, did the text arrive, further answers"""
     S.quiet()
     S.take_turn()
@@ -33,7 +33,7 @@ def run(tx, rx, what, expect, limit):
                 res = res or x
                 end = end or time.monotonic() - t
         got |= any(expect in x for x in rx.drain("!MSG")) if expect else False
-        if res and (got or not expect) and time.monotonic() - t > end + 1:
+        if not everyone and res and (got or not expect) and time.monotonic() - t > end + 1:
             break
         time.sleep(0.01)
     return res, end or 0, got, pongs
@@ -70,8 +70,8 @@ def main():
                 time.sleep(3)
             print(f"{src} to {dst} ping:", run(tx, rx, f"!PING {to}", "", 40)[:2], flush=True)
             time.sleep(3)
-            print(f"{src} CQ ping:", run(tx, rx, "!PING CQ", "", 45), flush=True)
-            time.sleep(3)
+            print(f"{src} CQ ping:", run(tx, rx, "!PING CQ", "", 42, True), flush=True)
+            time.sleep(1)
             text = ("the longest text there is, " * 4)[:100]
             print(f"{src} to {dst} 100 characters:", run(tx, rx, f"!SEND {to} {text}", text, 90), flush=True)
             time.sleep(3)
