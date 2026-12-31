@@ -242,7 +242,7 @@ day and starts from no particular epoch; it gives every station the same time ba
   stations): the station takes `d16` = (header time − low 16 bits of its own shared time at
   the reference instant), as a signed 16-bit number. If |`d16`| ≤ 2000 ms it handles
   `T` = its own shared time at the reference instant + `d16` exactly like a TIME frame,
-  except that it answers a sender behind only beyond 10 ms (`d < −10 ms`); an ACK or PONG it
+  except that it answers a sender behind only beyond 50 ms (`d < −50 ms`); an ACK or PONG it
   sends for the same frame takes the place of that answer, as it carries the station's own
   time. Beyond ±2000 ms the header time is ignored: 16 bits cannot tell clocks whole periods
   of 65.536 s apart; TIME frames (power-on, `!CLOCK SYNC`) bring such clocks together.
@@ -253,7 +253,7 @@ day and starts from no particular epoch; it gives every station the same time ba
   The rate is measured from a **base**: the local time and the shared time (after applying
   `d`) at the first time received, or at its own first TIME frame. With span = local time
   at this reference instant − base local time, if the span is at least 20 s the station sets
-  rate = ((T − base shared time) − span) / span, limited to ±5000 ppm. Measured over the whole
+  rate = ((T − base shared time) − span) / span, limited to ±8000 ppm. Measured over the whole
   span, the error from a few milliseconds of stamping jitter shrinks as TIME frames keep
   coming; a correction from the previous TIME alone stayed up to about 170 ppm off
   (spec/phy-measurements.md). Exceptions:
@@ -261,7 +261,7 @@ day and starts from no particular epoch; it gives every station the same time ba
     (d < −(5 ms + 244 ppm × time since the previous TIME)) leaves the rate alone: it may
     have restarted with a clock that jumped, and the station answers it anyway, so the
     sender follows.
-  - A sender ahead by more than any drift explains (d > 20 ms + 3900 ppm × time since the
+  - A sender ahead by more than any drift explains (d > 20 ms + 7800 ppm × time since the
     previous TIME), a span over 2²⁵ ms (9.3 hours), or the first time received by a station
     not yet synchronized: the station keeps its rate and makes this reference instant the
     new base.
@@ -269,8 +269,10 @@ day and starts from no particular epoch; it gives every station the same time ba
   A station whose rate overshoots runs ahead and the others follow it, so the network's
   shared time may run slightly fast; it still agrees, which is what it is for. The reference
   implementations keep the rate in units of 2⁻²⁰ (about 1 ppm), compute it as
-  (|error| × 2¹⁴) / (span / 64) in unsigned 32-bit arithmetic, and compute the correction as
-  (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 29 hours.
+  (|error| × 2¹³) / (span / 128) in unsigned 32-bit arithmetic, and compute the correction as
+  (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 18 hours.
+  A station may keep the rate while it is switched off, once it was measured over 5 minutes, and start
+  with it: it then needs no correction in the first minutes (the UV-K1 does).
 
   So every station converges on the fastest clock it hears, with no master, and shared time
   never steps backwards. Cheap radios' processor clocks are off by up to about 0.1 %
