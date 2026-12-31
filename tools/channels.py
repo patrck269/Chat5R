@@ -3,6 +3,7 @@
   python tools/channels.py list K5|K1            used memory channels (read only)
   python tools/channels.py program K5|K1         write CHANNELS into the first free slots
   python tools/channels.py program K1 --slots 1,2  ... or into these (1-based) slots
+  --port COM12                                   a radio on another port than the usual one
 
 Channel records are written the way the firmware's own SETTINGS_SaveChannel does: UV-K5 V1
 (F4HWN v4.3, 8 KB EEPROM: records at 0x0000, attributes at 0x0D60, names at 0x0F50) and
@@ -92,8 +93,9 @@ def main():
     ap.add_argument("cmd", choices=["list", "program"])
     ap.add_argument("radio", choices=sorted(RADIOS))
     ap.add_argument("--slots", help="comma list of 1-based channel numbers")
+    ap.add_argument("--port", help="serial port (default: K5 COM8, K1 COM7)")
     a = ap.parse_args()
-    rp = P.open_radio(RADIOS[a.radio][0])
+    rp = P.open_radio(a.port or RADIOS[a.radio][0])
     try:
         print("firmware:", P.hello(rp))
         if a.cmd == "program":

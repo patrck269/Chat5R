@@ -1,5 +1,6 @@
 """End-to-end Chat5R message test between two stations with the RTL-SDR counting every frame
-on air. Stations: K1 (COM7), K5 (COM8), PC (Digirig COM9 + KT-8900D, Python modem).
+on air. Stations: K1 (COM7), K5 (COM8), PC (Digirig COM9 + KT-8900D, Python modem), or the
+port of another K1, such as COM12.
 
   python tools/msg_trace.py [--pair K1,K5] [--rounds 5] [--gap 2]
 
@@ -16,6 +17,7 @@ import phy_probe as P  # noqa: E402
 from chat5r import frame as F  # noqa: E402
 from chat5r import modem as M  # noqa: E402
 from chat5r.config import callsign  # noqa: E402
+from chat5r.link import LinkError  # noqa: E402
 from chat5r.links import SerialLink, SoundcardLink  # noqa: E402
 
 TEXTS = ["The quick brown fox jumps over the lazy dog.", "Running late, be there in 10 min. 73",
@@ -28,6 +30,8 @@ def open_station(name, events, t0):
         st = SerialLink("COM7", 115200, cb)
     elif name == "K5":
         st = SerialLink("COM8", 38400, cb)
+    elif name.startswith("COM"):
+        st = SerialLink(name, 115200, cb)
     else:   # PC: Digirig + KT-8900D, Python modem and link layer
         return SoundcardLink("USB Audio Device", "COM9", callsign(), 0, cb)
     st.raw(f"!RADIO {P.FREQ} W 1 3")
@@ -36,7 +40,7 @@ def open_station(name, events, t0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pair", default="K1,K5", help="two of K1, K5, PC")
+    ap.add_argument("--pair", default="K1,K5", help="two of K1, K5, PC or a K1's port")
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--gap", type=float, default=2.0, help="seconds after each ACK/FAIL")
     a = ap.parse_args()
@@ -55,7 +59,16 @@ def main():
                 src, dst, name = st[s], st[d], f"{s}->{d}"
                 text = TEXTS[i % len(TEXTS)]
                 ts = time.monotonic() - t0
-                mid = src.send(dst.me, text)
+                while True:
+                    try:
+                        mid = src.send(dst.me, text)
+                        break
+                    except LinkError as e:
+                        # the station is sending its own power-on TIME frame
+                        if "QFULL" not in str(e) or time.monotonic() - t0 - ts > 20:
+                            raise
+                        time.sleep(0.2)
+                ts = time.monotonic() - t0
                 sent.append((name, src.me, mid, ts, text))
                 who = s
                 while time.monotonic() - t0 - ts < 40 and not any(
@@ -77,7 +90,8 @@ def main():
                     and w == owner[src_addr]), None)
         n_text = sum(1 for k, s, i, t in air if k == "TEXT" and s == src_addr and i == mid)
         n_ack = sum(1 for k, s, i, t in air if k == "ACK" and s != src_addr and i == mid)
-        ok = msg is not None and ack is not None and n_text == 1
+        # a resend starts over 3 s after the first try; the SDR alone misses some of them
+        ok = msg is not None and ack is not None and ack - ts < 5 and n_text <= 1
         first_try += ok
         f = lambda v: f"{v - ts:5.2f}s" if v is not None else "  --  "
         print(f"{name} #{mid:3d} msg {f(msg)} ack {f(ack)} on air TEXT x{n_text} ACK x{n_ack}  {text[:24]}")
