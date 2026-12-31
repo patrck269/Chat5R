@@ -311,6 +311,12 @@ static uint32_t tod_at(uint32_t t)
     return (t + tod_ofs) % TOD_DAY_MS;
 }
 
+void c5r_tod_set(uint32_t tod, uint32_t shared)
+{
+    tod_ofs = tod - shared;
+    c5r_tod_valid = 1;
+}
+
 uint16_t c5r_tod_min(void)
 {
     return c5r_tod_valid ? (uint16_t)(tod_at(c5r_clock()) / 60000u) : C5R_TOD_NONE;
@@ -679,8 +685,7 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
             const uint32_t t = get32(payload);
             clock_rx(t, &h, TIME_TOL_MS);
             if (h.len == 8) {           /* learn the time of day (spec 4.1) */
-                tod_ofs = get32(payload + 4) - t;
-                c5r_tod_valid = 1;
+                c5r_tod_set(get32(payload + 4), t);
             } else if (c5r_tod_valid && !resp.pending) {
                 answer_time(&h);        /* teach it the time of day */
             }

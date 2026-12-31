@@ -236,6 +236,11 @@ static void dispatch(char *line)
             c5r_o_end();
         } else if (cmd_is(args, "SYNC") && !*v) {
             reply_queued(c5r_link_time());
+        } else if (cmd_is(args, "TOD") && num(v) < 86400000u) {
+            c5r_tod_set(num(v), c5r_clock());
+            c5r_port_config_changed();
+            c5r_o_begin("!OK");
+            c5r_o_end();
 #ifndef C5R_NO_TRACE
         } else if (cmd_is(args, "TRACE") && (*v == '0' || *v == '1') && !v[1]) {
             c5r_trace = (uint8_t)(*v - '0');

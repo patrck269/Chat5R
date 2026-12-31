@@ -139,6 +139,8 @@ uint32_t c5r_clock_at(uint32_t local);
 #define C5R_TOD_NONE 0xFFFFu
 extern uint8_t c5r_tod_valid;
 uint16_t c5r_tod_min(void);
+/* The time of day is tod ms since midnight at shared time `shared`. */
+void c5r_tod_set(uint32_t tod, uint32_t shared);
 /* Queue a TIME frame to CQ. Returns id or C5R_ERR_QFULL. */
 int c5r_link_time(void);
 /* Ports call this during c5r_port_tx, as late as possible before the first bit leaves: the

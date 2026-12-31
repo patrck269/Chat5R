@@ -781,6 +781,52 @@ static void test_long_range(void)
     c5r_speed = C5R_SPD_NORMAL;
 }
 
+/* "!CLOCK TOD <ms>" (spec 4.1, 5): the time of day from the host; nothing else changes */
+static void test_clock_tod(void)
+{
+    static const char *const BAD[] = {"!CLOCK TOD\n", "!CLOCK TOD \n", "!CLOCK TOD 86400000\n", "!CLOCK TOD x\n",
+                                      "!CLOCK TOD 12x\n", "!CLOCK TOD -1\n", "!CLOCK TOD 99999999999\n"};
+    c5r_call_t me, peer;
+    c5r_hdr_t h;
+    uint8_t f[C5R_MAX_FRAME], tp[8];
+    uint32_t before;
+    unsigned i;
+
+    c5r_call_enc("N0CALL", &me);
+    c5r_call_enc("W1AW", &peer);
+    c5r_link_init(me, 1);
+    c5r_link_set_rpt(0);
+    busy = 0;
+    tx_count = 0;
+    for (i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        host(BAD[i]);
+        CHECK(!strcmp(host_out, "!ERR BADCMD\r\n") && !c5r_tod_valid, "bad time of day %u: %s", i, host_out);
+    }
+    before = c5r_clock();
+    host("!CLOCK TOD 0\n");
+    CHECK(!strcmp(host_out, "!OK\r\n") && c5r_tod_min() == 0, "midnight: %s %u", host_out, c5r_tod_min());
+    host("!clock tod 86399999\n");
+    CHECK(!strcmp(host_out, "!OK\r\n") && c5r_tod_min() == 1439, "last ms of the day");
+    CHECK(c5r_clock() == before && !c5r_clock_synced, "the shared clock stays");
+    ticks(10);
+    CHECK(c5r_tod_min() == 0, "past midnight");
+    ticks(60000 - 20);
+    CHECK(c5r_tod_min() == 0, "00:00:59.98");
+    ticks(20);
+    CHECK(c5r_tod_min() == 1, "00:01");
+    CHECK(tx_count == 1 && last_tx_len == 70, "only the power-on TIME, with the time of day: %d, %u bytes",
+          tx_count, last_tx_len);
+
+    /* a TIME frame with a time of day replaces it */
+    memset(&h, 0, sizeof h);
+    h.type = C5R_TIME; h.src = peer; h.src_ssid = 5; h.dst = C5R_CALL_CQ; h.len = 8; h.tvalid = 1;
+    put32(tp, c5r_clock());
+    put32(tp + 4, 3600000u);
+    c5r_rx_ref_ms = c5r_port_ms();
+    c5r_link_on_frame(f, c5r_build(&h, tp, f));
+    CHECK(c5r_tod_min() == 60, "01:00 from the air");
+}
+
 /* Fast mode (spec 7) */
 static void test_fast(void)
 {
@@ -882,6 +928,7 @@ int main(void)
     test_repeater();
     test_long_range();
     test_fast();
+    test_clock_tod();
     if (!vok || failures) {
         printf("%d check(s) failed\n", failures + !vok);
         return 1;

@@ -218,7 +218,9 @@ day and starts from no particular epoch; it gives every station the same time ba
   frame they send. A station without one learns it from the last 8-byte TIME frame received:
   time of day = (received time of day + (shared time now − received shared time)) mod
   86,400,000, the difference taken as an unsigned 32-bit number (good for 48 days), and puts
-  it into its own TIME frames from then on. A station that knows the time of day answers a
+  it into its own TIME frames from then on. A host can also set it with `!CLOCK TOD` (section 5);
+  that changes neither the shared clock nor whether the station is synchronized, and a later
+  8-byte TIME frame replaces it. A station that knows the time of day answers a
   4-byte TIME frame with its TIME, timed like a broadcast PING answer, as it does for a
   sender behind (below), so a station switched on later learns it within seconds. Displays
   show it as hours and minutes; nothing else depends on it.
@@ -341,6 +343,7 @@ section 2.1.1 (a name of up to 10 characters).
 | `!SPEED [NORMAL\|FAST\|LR1200\|LR300]` | `!SPEED <speed>`: how this station sends from now on, until power-off (sections 7, 8). Only in builds with those modes, else `!ERR BADCMD`; `!SEND` in repeater mode answers `!ERR RPT` with a long-range speed | |
 | `!CLOCK` | `!CLOCK <shared ms> <synced 0\|1> [<minute of day, 0–1439>]` (the last field when the time of day is known, section 4.1) | |
 | `!CLOCK SYNC` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
+| `!CLOCK TOD <ms>` | `!OK`; `!ERR BADCMD` if missing, malformed or above 86399999. Sets the time of day, ms since local midnight, as of now; transmits nothing | |
 | `!CLOCK TRACE <0\|1>` | `!OK` | |
 | `!RPT` | `!RPT <0\|1> <D ms>` (repeater mode, delay) | |
 | `!RPT <0\|1>` | `!OK`; on radios the channel decides, so `!ERR BADCMD` | |
