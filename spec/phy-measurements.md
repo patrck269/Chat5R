@@ -327,3 +327,140 @@ about half of the single-bit cases hit `1A CF`, which the chips must match exact
 One earlier matrix run measured K1 → PC and K1 → K5 at 0/50 (the K1 sent nothing
 decodable) and could not be reproduced; replies to `!PTX` are now logged to tell a refused
 transmission from a bad one.
+
+## Carrier shift (direct FSK of the carrier), 2026-12-30
+
+Question: instead of FFSK tones through FM, shift the carrier itself, slowly for range or fast
+for speed. Two UV-K1 (BK4829; radio A sends, radio B receives, inches apart), 145.570 MHz,
+power level 1 or lower, RTL-SDR at gain 0.9 dB. Test build: `ENABLE_C5R_PROBE` +
+`ENABLE_C5R_SHIFT` (`fw-k1/App/app/chat5r_shift.c`); with the flag off the release image is
+byte-identical (same build date). Tools: `tools/shift_*.py`; captures in `build/shift/`.
+To fit, the test build leaves out `ENABLE_FEAT_F4HWN_RXTX_LOG`, `.._RXTX_LOG_K5VIEWER`,
+`.._AUDIO_SCOPE` and `.._MEM` (`-D..=OFF` in `K1_EXTRA`).
+
+C/N0 = carrier power over noise density in dB-Hz; subtract 41 for the SNR in 12.5 kHz, 34 for
+2.5 kHz. "Message" = 40 characters: 280 bits, 120 bits for addresses and ID, CRC-16, K=7
+rate-1/2 convolutional code, 844 code bits (`tools/shift_modem.py`). A normal Chat5R
+frame with the same text takes 1.1 s including the lead-in.
+
+### Ways to shift the carrier (measured on the SDR)
+
+| Method | Result |
+|---|---|
+| `REG_38`/`REG_39` written while keyed | no effect, in either order and with both written |
+| the same, then `REG_30<15>` (VCO calibration) off and on | takes effect; exactly 10.0 Hz per step (slope 1.001 over 80 Hz); carrier gone for 0.05-0.07 ms (0.12-0.13 ms with the normal bus speed), then settled at once with a random phase |
+| the same, then `REG_30` = 0 and back | also works, but 50 ms symbols were off by up to 35 Hz |
+| `REG_3B` (crystal trim) | 28 Hz per step at 145.57 MHz, also only after a VCO calibration |
+| `REG_51` sign (DCS modulator, code word 0) | direct, DC-coupled, no gap; about 3 ms transition; at least 390 Hz apart at the normal `REG_40`, less with a smaller one |
+| **the chip's own FSK modem, `REG_58` TX mode 000 (`0x0001`)** | **real 2-FSK of the carrier**, DC-coupled, no gap, constant envelope, smooth transitions, bit clock from the crystal; baud = `REG_72` / 10.324; bit 1 = higher frequency |
+
+Tone spacing of the chip's modem (plateau to plateau; `REG_2B` = 7):
+
+| `REG_40` | `REG_70` | Spacing | | `REG_40` | `REG_70` | Spacing |
+|---|---|---|---|---|---|---|
+| 3000 | 82 | 49 Hz | | 3100 | E0 | 672 Hz |
+| 3000 | 90 | 67 Hz | | 3200 | E0 | 1341 Hz |
+| 3000 | B0 | 129 Hz | | 3300 | E0 | 2678 Hz |
+| 3000 | D0 | 254 Hz | | 33C0 | E0 | 4684 Hz |
+| 3000 | E0 | 338 Hz | | 347E | E0 | 7985 Hz |
+
+One frequency change takes 246 us of register writes with the driver's bus timing and 37 us with
+short delays (three writes); what remains is the 0.05-0.07 ms carrier gap of the VCO calibration.
+The gaps are what widens the spectrum. MCU symbol timing came from the 48 MHz cycle counter:
+no jitter seen, but that clock (internal RC) was 3400 ppm slow on one K1 and 2100 on the other, wandering by some
+hundred ppm: a receiver must search for the symbol rate. The chip's modem has no such error.
+
+Carrier: 29 s key-down drifted 0.9 Hz (radio A) and 2.2 Hz (radio B), at most 0.25 Hz in 0.5 s;
+the radios were 46 Hz (0.3 ppm) apart. Level steady within 0.1 dB.
+
+### Rates received by the SDR
+
+Threshold: at least 90 % of 12 trials decoded, white noise added to the strong recording (2-tone
+recordings carry 300 instead of 400 information bits, the radio's buffer limit; times are for 400). No
+symbol errors in the strong recordings, one burst of 458 or 680 symbols per rate, except at 6000 baud (2.4 %). Normal frames through the PC's
+present demodulator, same method, 20 trials: 8/20 at 46 dB-Hz, 19/20 at 47 (20/20 at 46 with a
+5 kHz instead of 8 kHz channel filter, 10/20 at 45). The last column counts from 47.
+
+Chip modem, 2-FSK (message time includes the chip's 160 preamble and sync bits, no lead-in):
+
+| Baud | Spacing | 99 % bandwidth | 90 % at | Message | Against a normal frame |
+|---|---|---|---|---|---|
+| 50 | 49-67 Hz | 81-110 Hz | 23 dB-Hz | 20 s | 24 dB weaker |
+| 100 | 129 Hz | 205 Hz | 26 | 10 s | 21 |
+| 200 | 254 Hz | 403 Hz | 30 | 5.0 s | 17 |
+| 300 | 338 Hz | 593 Hz | 31 | 3.3 s | 16 |
+| 600 | 672 Hz | 1.2 kHz | 33-34 | 1.7 s | 13-14 |
+| 1200 | 1341 Hz | 2.3 kHz | 37 | 0.84 s | 10 |
+| 2400 | 2678 Hz | 4.3 kHz | 40 | 0.42 s | 7 |
+| 4800 | 4684 Hz | 8.1 kHz | 46 | 0.21 s | 1 |
+| 6000 | 4684 Hz | 7.8 kHz | not reliable | | |
+
+Rewriting `REG_38` (fast bus), tone spacing = baud (30 Hz at 25 baud):
+
+| Baud | 4 tones: 99 % / 90 % at / message | 2 tones: 99 % / 90 % at |
+|---|---|---|
+| 25 | 0.4 kHz / 21 / 18.3 s | |
+| 50 | 0.7 kHz / 24 / 9.2 s | 0.5 kHz / 23 |
+| 100 | 1.6 kHz / 27 / 4.6 s | 1.1 kHz / 27 |
+| 200 | 3.0 kHz / 30 / 2.3 s | 1.9 kHz / 29 |
+| 300 | 4.4 kHz / 32 / 1.5 s | 3.3 kHz / 31 |
+| 600 | 8.0 kHz / 35 / 0.8 s | 5.5 kHz / 34 |
+| 1200 | 14.6 kHz / 38 / 0.4 s | 11 kHz / 37 |
+| 2400 | 22 kHz / 41 / 0.2 s | 17 kHz / 40 |
+| 4800 | 29 kHz / 48 / 0.1 s | 25 kHz / 44 |
+
+The carrier gaps make this method too wide: 2400 baud and up exceed 16 kHz (sent once each, not
+used again), and from 200 baud 0.1 % of the power already lies more than 8 kHz off.
+
+Reduced drive on the air, without added noise: 4-FSK 50 baud decoded 8/8 (weakest about 25 dB-Hz,
+where normal frames need 47); chip modem 50 baud 2/2, 300 baud 3/3 at 31, 1200 baud 3/3 at 36-37,
+2400 baud 3/3 at 39-40. Normal frames at the lowest four drive settings (36-42 dB-Hz): 0/24.
+
+### What a K1 can receive
+
+- **Direct FSK through its own modem** (`REG_58` = `0x00C1`, `REG_72` as the sender, `REG_59`
+  preamble field `0x00B0`; the normal `0x0090` misses about a third at 1200 baud):
+  4800, 2400 and 1200 baud with 0 errors in 240 bits, 600 most of the time, 300 with 3-9 errors,
+  100 never.
+- Complete Chat5R frames (40 characters, unchanged FEC and frame decoder) sent this way at 1200, 2400 and
+  4800 baud arrive. Near the noise (receive amplifier off, fixed low gain), 10 frames each,
+  normal frames with their 300 ms lead-in and the direct ones without any:
+
+  | (S+N)/N from the RSSI | normal | direct 2400 | direct 4800 |
+  |---|---|---|---|
+  | 13 dB | 10 | 10 | 10 |
+  | 10.5 dB | 10 | 10 | 10 |
+  | 8 dB | 9 | 9 | 9 |
+  | 7.5 dB | 3 | - | 8 |
+  | 7 dB | 2 | 4 | 1 |
+
+  So: the same range at four times the speed, not more range. 6300 baud: 1/8 on a strong signal.
+  At 4800 baud a frame of 122 bytes takes 0.20 s instead of 0.81 s, plus the lead-in, which
+  a protocol still needs for power save and slow receivers. Some strong 4800 baud frames were lost
+  (3/4, 3/4 and 2/3, normal 4/4 and 3/3); not explained.
+- **`REG_6D`**: signed frequency offset of the AFC, about 2 Hz per step, only with the AFC on;
+  it follows with a time constant of about 60 ms.
+- **Linear baseband at the MCU's ADC**: with `REG_47` AF mode 4 (or 5) and the AFC off
+  (`REG_73<4>` = 1), PA4 carries the carrier's offset from the tuned frequency as a tone (tuned
+  1000 Hz low: 958 Hz tone; both sides fold together; half amplitude at about 500 Hz). With the AFC on the tone vanishes within
+  some 100 ms, which is probably why the CW app's notes say the chip cannot do this. ADC samples of
+  radio B streamed over USB (`!CSCAP`) and decoded on the PC, antenna path and local noise as they are:
+
+  | Signal at the K1 (C/N0 in that baseband) | normal frames | 4-FSK 50 baud | 4-FSK 25 baud |
+  |---|---|---|---|
+  | 48 dB-Hz | 5/5 | | (300 baud: 2/2) |
+  | 27 (PA supply off or switches set wrong) | 0/12 | 4/4 | (300 baud: 0/2) |
+  | 23 (the same, another run) | | 2/2 | |
+  | 22 | | 0/2 | 2/2 |
+  | 18-20 | | 0/2 | 1/2 |
+
+  Normal frames stop at (S+N)/N = 7.5 dB, about 38 dB-Hz on this scale (converted through
+  the RSSI, which read 17 dB at 47-49.5 dB-Hz; +-2 dB). The gain of 50 baud between two K1s is
+  therefore about 15 dB, of 25 baud about 17 dB. An on-radio decoder was not written.
+- `REG_67` (RSSI): the keyed carrier at 24-27 dB-Hz read between 0 and 4 dB above idle, while idle itself
+  moved by 5 dB: no use below the level where normal frames work. `REG_63` (glitch) goes to 0 and
+  `REG_65` changes with a strong carrier; not measured near the noise. The narrower receive filters
+  (`REG_43` = 2058 or 4048) made the chip's modem lose nearly every sync near the noise.
+
+Not measured: fading, moving stations, real distance, a K5 (BK4819) in either role, 25 baud
+through the chip's modem, 4 tones through the chip (it has two).
