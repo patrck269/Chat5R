@@ -1,4 +1,4 @@
-"""Generate spec/vectors.json (complete frames) and spec/vectors-longrange.json (section 7) for
+"""Generate spec/vectors.json (complete frames) and spec/vectors-longrange.json (section 8) for
 cross-implementation tests.
 
 Run: python -m chat5r.vectors ../spec/vectors.json ../spec/vectors-longrange.json

@@ -11,7 +11,7 @@ static int failures;
 
 /* ---- port stubs: record what the core does ---- */
 static uint8_t last_tx[C5R_MAX_FRAME + 6];
-static uint8_t last_lr;                 /* c5r_tx_lr during the last transmission */
+static uint8_t last_speed;              /* c5r_tx_speed during the last transmission */
 static uint16_t last_tx_len;
 static int tx_count, msg_count, status_count, last_status, busy;
 static char last_text[128];
@@ -25,7 +25,7 @@ void c5r_port_tx(const uint8_t *f, uint16_t n)
     tx_local = local_ms;
     if (stamp_ref)
         c5r_link_tx_stamp(stamp_ref);   /* rebuilds the frame f points to */
-    last_lr = c5r_tx_lr;
+    last_speed = c5r_tx_speed;
     memcpy(last_tx, f, n); last_tx_len = n; tx_count++; c5r_link_tx_done();
 }
 uint8_t c5r_port_channel_busy(void) { return (uint8_t)busy; }
@@ -709,16 +709,30 @@ static void test_combine(void)
 }
 #endif
 
-/* Long range (spec 7): the frames equal Python's; sent once; SENT, then ACK when it comes. */
+static void host(const char *p)
+{
+    host_out[0] = 0;
+    while (*p) c5r_line_rx((uint8_t)*p++);
+}
+
+static void reply(uint8_t type, c5r_call_t from, uint8_t id, uint8_t speed)
+{
+    c5r_hdr_t h;
+    uint8_t f[C5R_MAX_FRAME];
+    uint16_t n;
+    memset(&h, 0, sizeof h);
+    h.type = type; h.src = from; h.src_ssid = 5; h.dst = c5r_my_call; h.dst_ssid = c5r_my_ssid;
+    h.id = id;
+    n = c5r_build(&h, 0, f);
+    c5r_rx_speed = speed;
+    c5r_link_on_frame(f, n);
+}
+
+/* Long range (spec 8): the frames equal Python's; sent once; SENT, then ACK when it comes. */
 static void test_long_range(void)
 {
-    static const char HELLO[] = "LR 300 N0CALL-5 far away";
     c5r_call_t me, dst;
-    c5r_hdr_t h;
-    uint8_t ack[C5R_MAX_FRAME];
-    const char *p;
     int i, id, k;
-    uint16_t n;
 
     c5r_link_set_rpt(0);
     busy = 0;
@@ -728,60 +742,130 @@ static void test_long_range(void)
         c5r_call_enc(v->dst, &dst);
         c5r_link_init(me, v->src_ssid);
         c5r_clock_synced = 1;               /* the time stays out of the frame anyway */
+        c5r_speed = v->speed;
         for (k = 0; k < 256; k++) {
             host_out[0] = 0;
-            id = c5r_link_send_lr(dst, v->dst_ssid, v->text, v->speed);
+            id = c5r_link_send(dst, v->dst_ssid, v->text);
             ticks(700);
             if (id == v->id)
                 break;
         }
-        CHECK(id == v->id && last_lr == v->speed && last_tx_len == v->txlen && !memcmp(last_tx, v->tx, v->txlen),
+        CHECK(id == v->id && last_speed == v->speed && last_tx_len == v->txlen && !memcmp(last_tx, v->tx, v->txlen),
               "long-range vector %d", i);
-        CHECK(c5r_tx_lr == C5R_LR_OFF && !c5r_link_busy(), "long-range state %d", i);
+        CHECK(c5r_tx_speed == C5R_SPD_NORMAL && !c5r_link_busy(), "long-range state %d", i);
     }
 
     c5r_call_enc("N0CALL", &me);
     c5r_link_init(me, 1);
-    host_out[0] = 0;
     tx_count = status_count = 0;
-    for (p = "!"; *p; p++) c5r_line_rx((uint8_t)*p);
-    for (p = HELLO; *p; p++) c5r_line_rx((uint8_t)*p);
-    c5r_line_rx('\n');
-    CHECK(!strncmp(host_out, "!QUEUED ", 8), "!LR reply %s", host_out);
+    host("!SPEED LR300\n");
+    CHECK(c5r_speed == C5R_SPD_LR300 && !strcmp(host_out, "!SPEED LR300\r\n"), "!SPEED: %s", host_out);
+    host("!SEND N0CALL-5 far away\n");
+    CHECK(!strncmp(host_out, "!QUEUED ", 8), "!SEND reply %s", host_out);
     id = atoi(host_out + 8);
     ticks(10000);
-    CHECK(tx_count == 1 && last_lr == C5R_LR_300, "sent once: %d", tx_count);
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_LR300, "sent once: %d", tx_count);
     CHECK(status_count == 1 && last_status == C5R_ST_SENT, "sent status");
-    memset(&h, 0, sizeof h);
-    h.type = C5R_ACK; h.src = h.dst = me; h.src_ssid = 5; h.dst_ssid = 1;
-    h.id = (uint8_t)(id + 1);
-    n = c5r_build(&h, 0, ack);
-    c5r_link_on_frame(ack, n);
+    reply(C5R_ACK, me, (uint8_t)(id + 1), C5R_SPD_NORMAL);
     CHECK(status_count == 1, "ACK of another message");
-    h.id = (uint8_t)id;
     for (k = 0; k < 2; k++) {               /* the second copy changes nothing */
-        n = c5r_build(&h, 0, ack);
-        c5r_link_on_frame(ack, n);
+        reply(C5R_ACK, me, (uint8_t)id, C5R_SPD_NORMAL);
         CHECK(status_count == 2 && last_status == C5R_ST_ACK, "late ACK, copy %d", k);
     }
-    /* a normal message is again sent as before: no SENT, retries */
-    c5r_link_send(me, 5, "near");
-    ticks(1000);
-    CHECK(last_lr == C5R_LR_OFF && c5r_link_busy() && status_count == 2, "normal message after long range");
-    ticks(17500);         /* all before the power-on TIME at 30 s */
-    CHECK(tx_count == 5 && last_status == C5R_ST_FAIL_NOACK, "normal retries: %d", tx_count);
-    /* refused: repeater channel, busy channel, bad lines */
     c5r_link_set_rpt(1);
-    CHECK(c5r_link_send_lr(me, 5, "x", C5R_LR_1200) == C5R_ERR_RPT, "repeater mode");
+    CHECK(c5r_link_send(me, 5, "x") == C5R_ERR_RPT, "long range in repeater mode");
     c5r_link_set_rpt(0);
-    busy = 1;
-    CHECK(c5r_link_send_lr(me, 5, "x", C5R_LR_1200) >= 0, "queued on a busy channel");
-    ticks(10100);
-    CHECK(tx_count == 5 && last_status == C5R_ST_FAIL_BUSY, "busy channel");
+    c5r_link_ping(me, 5);
+    ticks(1000);
+    CHECK(last_speed == C5R_SPD_NORMAL && tx_count == 2, "long range: pings are normal");
+    c5r_speed = C5R_SPD_NORMAL;
+}
+
+/* Fast mode (spec 7) */
+static void test_fast(void)
+{
+    c5r_call_t me, peer;
+    c5r_hdr_t h;
+    uint8_t f[C5R_MAX_FRAME], hb[C5R_HDR_BYTES], pl[C5R_MAX_PAYLOAD];
+    uint16_t n, fast_len;
+    int id, k;
+
+    c5r_call_enc("N0CALL", &me);
+    c5r_call_enc("W1AW", &peer);
+    c5r_link_init(me, 1);
+    c5r_link_set_rpt(0);
     busy = 0;
-    host_out[0] = 0;
-    for (p = "!LR 600 CQ x\n!LR 300\n!LR 300 CQ\n!LR 1200 ??? x\n"; *p; p++) c5r_line_rx((uint8_t)*p);
-    CHECK(!strcmp(host_out, "!ERR BADCMD\r\n!ERR BADCMD\r\n!ERR BADCALL\r\n!ERR BADCALL\r\n"), "errors %s", host_out);
+    tx_count = status_count = 0;
+    host("!SPEED fast\n!SPEED\n!SPEED warp\n");
+    CHECK(!strcmp(host_out, "!SPEED FAST\r\n!SPEED FAST\r\n!ERR BADCMD\r\n"), "!SPEED: %s", host_out);
+
+    /* answered: one transmission */
+    id = c5r_link_send(peer, 5, "hello");
+    ticks(600);
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_FAST, "fast TEXT");
+    reply(C5R_ACK, peer, (uint8_t)id, C5R_SPD_FAST);
+    CHECK(status_count == 1 && last_status == C5R_ST_ACK, "fast ACK");
+    ticks(5000);
+    CHECK(tx_count == 1, "nothing after the ACK");
+
+    /* no answer: at once at normal speed with the same id, then the normal retries */
+    id = c5r_link_send(peer, 5, "hello");
+    ticks(600);
+    CHECK(tx_count == 2 && last_speed == C5R_SPD_FAST, "second fast TEXT");
+    fast_len = last_tx_len;
+    ticks(1000);
+    CHECK(tx_count == 3 && last_speed == C5R_SPD_NORMAL && last_tx_len == fast_len, "normal after 0.4 s: %d", tx_count);
+    CHECK(!c5r_parse_header(last_tx, &h, hb) && h.id == (uint8_t)id && h.ack_req, "same message");
+    ticks(15000);
+    CHECK(tx_count == 6 && last_speed == C5R_SPD_NORMAL && last_status == C5R_ST_FAIL_NOACK, "retries: %d", tx_count);
+
+    /* a normal station answers the repeated one */
+    id = c5r_link_send(peer, 5, "hello");
+    ticks(1500);
+    CHECK(tx_count == 8 && last_speed == C5R_SPD_NORMAL, "fallback");
+    reply(C5R_ACK, peer, (uint8_t)id, C5R_SPD_NORMAL);
+    CHECK(last_status == C5R_ST_ACK, "normal ACK");
+
+    /* PING: the same, with one repeat */
+    id = c5r_link_ping(peer, 5);
+    ticks(5000);
+    CHECK(tx_count == 10 && last_speed == C5R_SPD_NORMAL && last_status == C5R_ST_FAIL_NOACK, "ping: %d", tx_count);
+
+    /* broadcasts are normal */
+    c5r_link_send(C5R_CALL_CQ, 0, "to all");
+    ticks(600);
+    CHECK(tx_count == 11 && last_speed == C5R_SPD_NORMAL && last_status == C5R_ST_SENT, "CQ");
+    /* and everything on a repeater */
+    c5r_link_set_rpt(1);
+    c5r_link_send(peer, 5, "x");
+    ticks(600);
+    CHECK(tx_count == 12 && last_speed == C5R_SPD_NORMAL, "repeater");
+    c5r_link_set_rpt(0);
+
+    /* receiving does not depend on the station's own speed: the answer comes at the frame's */
+    for (k = 0; k < 4; k++) {
+        c5r_link_init(me, 1);
+        c5r_speed = (uint8_t)(k & 1);
+        c5r_rx_speed = (uint8_t)(k >> 1);
+        tx_count = 0;
+        memset(&h, 0, sizeof h);
+        h.type = C5R_TEXT; h.ack_req = 1; h.src = peer; h.src_ssid = 5; h.dst = me; h.dst_ssid = 1;
+        h.len = c5r_text_encode("hi", pl, &h.enc);
+        n = c5r_build(&h, pl, f);
+        c5r_link_on_frame(f, n);
+        ticks(k >> 1 ? 40 : 240);
+        CHECK(tx_count == k >> 1, "ACK delay, case %d", k);
+        ticks(20);
+        CHECK(tx_count == 1 && last_speed == k >> 1, "ACK speed, case %d", k);
+    }
+    /* a fast TEXT whose ACK was lost comes again at normal speed: acknowledged, shown once */
+    n = c5r_build(&h, pl, f);
+    msg_count = 0;
+    c5r_rx_speed = C5R_SPD_NORMAL;
+    c5r_link_on_frame(f, n);
+    ticks(300);
+    CHECK(tx_count == 2 && last_speed == C5R_SPD_NORMAL && msg_count == 0, "duplicate at normal speed");
+    c5r_speed = C5R_SPD_NORMAL;
 }
 
 int main(void)
@@ -797,6 +881,7 @@ int main(void)
     test_clock();
     test_repeater();
     test_long_range();
+    test_fast();
     if (!vok || failures) {
         printf("%d check(s) failed\n", failures + !vok);
         return 1;

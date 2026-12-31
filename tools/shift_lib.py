@@ -1,5 +1,7 @@
 """Shared parts of the carrier-shift experiment (spec/phy-measurements.md): the radios with the
 ENABLE_C5R_SHIFT build, and I/Q recording with the RTL-SDR."""
+import json
+import os
 import pathlib
 import struct
 import subprocess
@@ -16,8 +18,29 @@ FREQ = 145_570_000          # C5R SEC, simplex
 SDR_OFS = 60_000            # the SDR is tuned this far below, away from its DC spike
 FS = 240_000
 OUT = pathlib.Path(__file__).resolve().parents[1] / "build" / "shift"
-PORTS = {"7": "COM7", "6": "COM12"}
+_ports = OUT.parent / "ports.json"      # the test radios' ports, {"7": "COM21", "6": "COM22"}
+PORTS = json.loads(_ports.read_text()) if _ports.is_file() else {}
 P.FREQ = FREQ
+
+
+def quiet():
+    """Wait while the satellite tracker follows a high pass: its SDR runs at full gain and hears the
+    radios on any frequency. C5R_TRACKER = the checkout it runs in."""
+    root = os.environ.get("C5R_TRACKER")
+    told = False
+    while root:
+        try:
+            cur = json.loads((pathlib.Path(root) / "build/sat/current.json").read_text())
+            s = json.loads((pathlib.Path(cur["run_dir"]) / "state.json").read_text())
+            running = s["start"] - 30 < time.time() < s["end"] + 5
+        except (OSError, ValueError, KeyError):
+            return
+        if not running or s["max_el"] < 45:
+            return
+        if not told:
+            print(f"  waiting: {s['sat']} pass, {s['max_el']} deg", flush=True)
+            told = True
+        time.sleep(5)
 
 
 class Radio(P.Radio):
@@ -41,6 +64,11 @@ class Radio(P.Radio):
                 i = raw.find(b"!")
                 if i >= 0:
                     self.lines.put(raw[i:].rstrip(b"\r").decode("ascii", "replace"))
+
+    def cmd(self, line, *a, **kw):
+        if line.startswith(("!SEND", "!CQ", "!PING", "!PTX", "!CSTX", "!CLOCK S")):
+            quiet()
+        return super().cmd(line, *a, **kw)
 
     def cs(self, line, timeout=40):
         r = self.cmd(line, ("!OK CS", "!ERR"), timeout)

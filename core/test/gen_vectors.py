@@ -52,7 +52,7 @@ lr = json.loads((src.parent / "vectors-longrange.json").read_text())
 for v in lr:
     t, tlen = carr(v["air"][40:])       # after preamble and sync, which the chip adds
     lines.append(f"  {{{cstr(v['src'])}, {cstr(v['dst'])}, {cstr(v['text'])}, {v['src_ssid']}, {v['dst_ssid']},"
-                 f" {v['id']}, {1 if v['baud'] == 1200 else 2}, {t}, {tlen}}},")
+                 f" {v['id']}, {2 if v['baud'] == 1200 else 3}, {t}, {tlen}}},")
 lines.append("};")
 lines.append(f"#define NLRVECTORS {len(lr)}")
 dst.write_text("\n".join(lines) + "\n")

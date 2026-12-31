@@ -5,6 +5,10 @@
 
 #define ACK_DELAY_MS 250
 #define ACK_WAIT_MS 2500
+#ifdef C5R_FAST
+#define FAST_ACK_DELAY_MS 30        /* fast mode (spec 7) */
+#define FAST_ACK_WAIT_MS 400
+#endif
 #define MAX_RETRIES 3
 #define CLEAR_MS 100
 #define SLOT_MS 50
@@ -42,8 +46,14 @@ uint8_t c5r_rpt, c5r_rpt_auto;
 uint16_t c5r_rpt_delay_ms;
 uint16_t c5r_busylim_s[2] = {10, 60};
 uint16_t c5r_txd_mode[2] = {300, 700};
+#ifdef C5R_FAST
+uint8_t c5r_speed, c5r_tx_speed, c5r_rx_speed;
+const char *const C5R_SPD_NAMES[C5R_SPD_N] = {
+    "NORMAL", "FAST",
 #ifdef C5R_LR
-uint8_t c5r_tx_lr;
+    "LR1200", "LR300",
+#endif
+};
 #endif
 #ifdef ENABLE_C5R_PROBE
 uint8_t c5r_trace = 1;
@@ -71,8 +81,8 @@ typedef struct {
 
 static struct {
     uint8_t state, tries;
-#ifdef C5R_LR
-    uint8_t lr;                 /* C5R_LR_*; kept when sent, until the ACK or the next message */
+#ifdef C5R_FAST
+    uint8_t speed;              /* C5R_SPD_*; long range keeps it when sent, until the ACK */
 #endif
     lbt_t lbt;
     uint32_t t, access_start, wait_start;
@@ -83,6 +93,9 @@ static struct {
 enum { S_NONE, S_BCAST, S_RPT };
 static struct {
     uint8_t pending, sense;     /* S_BCAST: broadcast answers; S_RPT: ACK/PONG via a repeater */
+#ifdef C5R_FAST
+    uint8_t speed;
+#endif
     lbt_t lbt;
     uint32_t due, limit, cap;   /* cap: repeater mode never waits past this */
     c5r_hdr_t h;
@@ -175,9 +188,14 @@ static void finish(uint8_t st, c5r_call_t call, uint8_t ssid)
     out.state = O_IDLE;
 #ifdef C5R_LR
     if (st != C5R_ST_SENT)
-        out.lr = C5R_LR_OFF;
+        out.speed = C5R_SPD_NORMAL;
 #endif
     c5r_port_on_status(st, id, call, ssid);
+}
+
+static uint8_t is_cq(c5r_call_t c)
+{
+    return c5r_call_eq(c, C5R_CALL_CQ);
 }
 
 static int queue(const c5r_hdr_t *h, const uint8_t *payload)
@@ -189,16 +207,19 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
     if (payload)
         memcpy(out.payload, payload, h->len);
     out.tries = 0;
+#ifdef C5R_FAST
+    /* broadcasts go at normal speed, so that every station gets them; a repeater passes
+     * audio, not the carrier */
+    out.speed = C5R_SPD_NORMAL;
+    if (c5r_speed == C5R_SPD_FAST && !c5r_rpt && !is_cq(h->dst))
+        out.speed = C5R_SPD_FAST;
 #ifdef C5R_LR
-    out.lr = C5R_LR_OFF;
+    if (c5r_speed > C5R_SPD_FAST && h->type == C5R_TEXT)
+        out.speed = c5r_speed;
+#endif
 #endif
     start_access();
     return out.h.id;
-}
-
-static uint8_t is_cq(c5r_call_t c)
-{
-    return c5r_call_eq(c, C5R_CALL_CQ);
 }
 
 static void fill_src(c5r_hdr_t *h, c5r_call_t dst, uint8_t dst_ssid)
@@ -217,6 +238,10 @@ int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
         return C5R_ERR_BADCALL;
     if (out.state != O_IDLE)
         return C5R_ERR_QFULL;
+#ifdef C5R_LR
+    if (c5r_rpt && c5r_speed > C5R_SPD_FAST)
+        return C5R_ERR_RPT;
+#endif
     memset(&h, 0, sizeof h);
     h.len = c5r_text_encode(text, payload, &h.enc);
     if (!h.len)
@@ -228,19 +253,6 @@ int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
     fill_src(&h, dst, dst_ssid);
     return queue(&h, payload);
 }
-
-#ifdef C5R_LR
-int c5r_link_send_lr(c5r_call_t dst, uint8_t dst_ssid, const char *text, uint8_t speed)
-{
-    int r;
-    if (c5r_rpt)                    /* a repeater passes audio, not the carrier */
-        return C5R_ERR_RPT;
-    r = c5r_link_send(dst, dst_ssid, text);
-    if (r >= 0)
-        out.lr = speed;
-    return r;
-}
-#endif
 
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid)
 {
@@ -324,7 +336,7 @@ static uint16_t build_tx(uint32_t ref)
     h->tvalid = c5r_clock_synced;
     h->time = c5r_clock_synced ? (uint16_t)ref : 0;
 #ifdef C5R_LR
-    if (c5r_tx_lr)                      /* no time in long-range frames (spec 7) */
+    if (c5r_tx_speed > C5R_SPD_FAST)    /* no time in long-range frames (spec 8) */
         h->tvalid = 0, h->time = 0;
 #endif
     if (h->type == C5R_TIME) {
@@ -352,8 +364,8 @@ static void transmit(uint8_t which)
     uint16_t n;
     tx_active = which;
     tx_id = which == TX_OUT ? out.h.id : resp.h.id;
-#ifdef C5R_LR
-    c5r_tx_lr = which == TX_OUT ? out.lr : C5R_LR_OFF;
+#ifdef C5R_FAST
+    c5r_tx_speed = which == TX_OUT ? out.speed : resp.speed;
 #endif
     n = build_tx(c5r_port_ms() + c5r_txd_ms + C5R_PRE_SYNC_MS);
     if (which == TX_OUT)
@@ -367,14 +379,14 @@ void c5r_link_tx_done(void)
 {
     uint8_t which = tx_active;
     tx_active = TX_NONE;
-#ifdef C5R_LR
-    c5r_tx_lr = C5R_LR_OFF;
+#ifdef C5R_FAST
+    c5r_tx_speed = C5R_SPD_NORMAL;
 #endif
     if (which != TX_OUT || out.state != O_TX)
         return;
     if ((!out.h.ack_req && out.h.type != C5R_PING)      /* TEXT to CQ, TIME */
 #ifdef C5R_LR
-        || out.lr                                       /* sent once, the ACK may follow */
+        || out.speed > C5R_SPD_FAST                     /* sent once, the ACK may follow */
 #endif
         ) {
         finish(C5R_ST_SENT, out.h.dst, out.h.dst_ssid);
@@ -383,6 +395,10 @@ void c5r_link_tx_done(void)
     out.state = O_WAIT;
     out.wait_start = now;
     out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
+#ifdef C5R_FAST
+    if (out.speed)
+        out.t = now + FAST_ACK_WAIT_MS;
+#endif
 }
 
 static uint32_t busylim_ms(void)
@@ -431,6 +447,13 @@ void c5r_link_tick(uint16_t ms)
         if (c5r_rpt && c5r_port_channel_busy() && (uint32_t)(now - out.wait_start) < busylim_ms())
             out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
         if (due(out.t)) {
+#ifdef C5R_FAST
+            if (out.speed) {            /* no answer: again at normal speed (spec 7) */
+                out.speed = C5R_SPD_NORMAL;
+                start_access();
+                break;
+            }
+#endif
             if (out.h.type == C5R_TEXT && out.tries < MAX_RETRIES) {
                 out.tries++;
                 out.state = O_BACKOFF;
@@ -460,6 +483,13 @@ static void respond(uint8_t type, const c5r_hdr_t *rx, uint8_t bcast)
     fill_src(&resp.h, rx->src, rx->src_ssid);
     resp.sense = bcast ? S_BCAST : c5r_rpt ? S_RPT : S_NONE;
     resp.due = now + ACK_DELAY_MS;
+#ifdef C5R_FAST
+    resp.speed = C5R_SPD_NORMAL;
+    if (c5r_rx_speed == C5R_SPD_FAST && resp.sense == S_NONE) {
+        resp.speed = C5R_SPD_FAST;
+        resp.due = now + FAST_ACK_DELAY_MS;
+    }
+#endif
     resp.limit = now + BCAST_ANSWER_MS;
     resp.cap = now + RPT_ANSWER_MS;
     if (resp.sense == S_BCAST)          /* every station answers: spread the starts */
@@ -579,7 +609,7 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
     case C5R_ACK:
         if (directed && out.h.type == C5R_TEXT && (out.state == O_WAIT || out.state == O_BACKOFF
 #ifdef C5R_LR
-             || (out.state == O_IDLE && out.lr)
+             || (out.state == O_IDLE && out.speed > C5R_SPD_FAST)
 #endif
              ) && from_peer(&h))
             finish(C5R_ST_ACK, h.src, h.src_ssid);

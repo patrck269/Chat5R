@@ -113,9 +113,6 @@ static void dispatch(char *line)
     char *args = line;
     c5r_call_t call;
     uint8_t ssid, used;
-#ifdef C5R_LR
-    uint32_t v;
-#endif
 
     while (*args && *args != ' ')
         args++;
@@ -200,20 +197,21 @@ static void dispatch(char *line)
             return;
         }
         reply_queued(c5r_link_send(C5R_CALL_CQ, 0, args));
-#ifdef C5R_LR
-    } else if (cmd_is(line, "LR")) {        /* !LR <1200|300> <CALL-ssid|CQ> <text> */
-        const char *a = c5r_parse_u32(args, &v);
-        if (!a || *a++ != ' ' || (v != 1200 && v != 300)) {
-            reply_err("BADCMD");
-            return;
+#ifdef C5R_FAST
+    } else if (cmd_is(line, "SPEED")) {     /* !SPEED [NORMAL|FAST|LR1200|LR300] */
+        uint8_t i = 0;
+        while (*args && !cmd_is(args, C5R_SPD_NAMES[i]))
+            if (++i == C5R_SPD_N) {
+                reply_err("BADCMD");
+                return;
+            }
+        if (*args) {
+            c5r_speed = i;
+            c5r_port_config_changed();
         }
-        if (c5r_addr_parse(a, &call, &ssid, &used) || a[used] != ' ') {
-            reply_err("BADCALL");
-            return;
-        }
-        a += used + 1;
-        reply_queued(strlen(a) > C5R_MAX_TEXT ? C5R_ERR_TOOLONG :
-                     c5r_link_send_lr(call, ssid, a, v == 300 ? C5R_LR_300 : C5R_LR_1200));
+        c5r_o_begin("!SPEED ");
+        c5r_o_str(C5R_SPD_NAMES[c5r_speed]);
+        c5r_o_end();
 #endif
     } else if (cmd_is(line, "PING")) {
         if (c5r_addr_parse(args, &call, &ssid, &used) || args[used]) {  /* CQ: everyone answers */

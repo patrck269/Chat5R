@@ -1,5 +1,5 @@
 CC ?= gcc
-CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Werror -g -DC5R_LR
+CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Werror -g -DC5R_FAST -DC5R_LR
 CORE = ../c5r_golay.c ../c5r_frame.c ../c5r_huff.c ../c5r_link.c ../c5r_line.c
 
 all: test_vectors test_vectors_combine test_vectors_nohuff

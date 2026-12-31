@@ -104,18 +104,28 @@ void c5r_link_tx_done(void);
 /* Queue TEXT (dst_call == C5R_CALL_CQ -> broadcast). Returns id (0-255) or C5R_ERR_*. */
 int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text);
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
+#ifdef C5R_FAST
+/* Speeds beside normal FFSK: direct FSK of the carrier (spec sections 7 and 8) */
+enum {
+    C5R_SPD_NORMAL,
+    C5R_SPD_FAST,                    /* 4800 baud: TEXT and PING to a station, their ACK and PONG */
 #ifdef C5R_LR
-/* Long range (spec section 7): direct FSK of the carrier, sent once. */
-enum { C5R_LR_OFF, C5R_LR_1200, C5R_LR_300, C5R_LR_N };
-/* Queue TEXT as c5r_link_send. C5R_ST_SENT follows the transmission; to a station, C5R_ST_ACK
- * follows if its ACK arrives before the next message is queued. C5R_ERR_RPT in repeater mode. */
-int c5r_link_send_lr(c5r_call_t dst, uint8_t dst_ssid, const char *text, uint8_t speed);
-extern uint8_t c5r_tx_lr;            /* speed of the transmission handed to c5r_port_tx */
+    C5R_SPD_LR1200, C5R_SPD_LR300,   /* long range: TEXT, sent once. C5R_ST_SENT follows the
+                                      * transmission; C5R_ST_ACK if the ACK arrives before the next
+                                      * message is queued. C5R_ERR_RPT in repeater mode. */
+#endif
+    C5R_SPD_N
+};
+extern const char *const C5R_SPD_NAMES[C5R_SPD_N];
+extern uint8_t c5r_speed;            /* how this station sends; what it receives does not depend on it */
+extern uint8_t c5r_tx_speed;         /* speed of the transmission handed to c5r_port_tx */
+extern uint8_t c5r_rx_speed;         /* set by the port before c5r_link_on_frame */
 #endif
 uint8_t c5r_link_busy(void);         /* outgoing message in progress */
 
 /* ---- shared clock (spec section 4.1) ---- */
 #define C5R_PRE_SYNC_MS 133          /* preamble + sync: 20 bytes at 1200 baud (133.3 ms) */
+#define C5R_PRE_SYNC_FAST_MS 33      /* the same at 4800 baud */
 extern uint32_t c5r_clock_ofs;       /* shared time = c5r_port_ms() + c5r_clock_ofs */
 extern uint8_t c5r_clock_synced;
 /* Set by the port before c5r_link_on_frame: local ms at the frame's reference instant

@@ -1,4 +1,4 @@
-"""Long-range frames (spec 7): direct 2-FSK of the carrier at 1200 or 300 baud, decoded from I/Q.
+"""Long-range frames (spec 8): direct 2-FSK of the carrier at 1200 or 300 baud, decoded from I/Q.
 
 Receiver turns I/Q samples of one channel into frames, both speeds side by side. The sync search
 tolerates +-SEARCH_HZ of frequency error. Bits are detected over blocks of SPAN symbols without a
@@ -195,7 +195,7 @@ def _variants(words, second, margin, tries):
 
 def decode_header(llr):
     """-> (Header, the 18 header bytes, corrected block) or None. Long-range frames carry no
-    time (spec 7), which makes the header's check stronger."""
+    time (spec 8), which makes the header's check stronger."""
     for words in _variants(*soft_words(llr, 0), 4):
         block = F.whiten(F.interleave([golay.encode(w) for w in words]))
         r = F.parse_header(block)

@@ -65,11 +65,18 @@ last status. A message arriving while the radio is idle on the main screen opens
 | 0–9 | type, multi-tap (`2` = a b c) | the key's digit |
 | `*` | lower / upper / digits mode (on release) | ping the conversation; on CQ every station answers |
 | `F` | backspace | clear the line |
-| `MENU` | send the line (on release) | make the typed `CALL-ssid` (or `CQ`) the destination |
+| `MENU` | send the line (on release) | make the typed `CALL-ssid` (or `CQ`) the destination; with nothing typed: the next speed (below) |
 | `UP` / `DOWN` | scroll messages | |
 | `EXIT` | back to the main screen | destination back to CQ |
 
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
+**Fast mode (K1, firmware built with `ENABLE_C5R_FAST`)**: hold `MENU` with nothing typed to change
+the speed, shown at the left of the input line (`NORMAL`, or `FAST` in white on black). In fast mode
+messages and pings to one station go out at 4800 baud and are confirmed in about a second instead of
+2.6. If no answer comes, the radio sends the message again at normal speed by itself, so stations
+without fast mode still get it, about 2 s later. Messages and pings to CQ always go at normal speed,
+and fast messages are received whatever the setting. The radio starts in normal mode.
+
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
 ### Channels and radio settings

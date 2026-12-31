@@ -56,7 +56,7 @@ def add_link_args(p):
     p.add_argument("--tx-level", type=float, default=0.5)
     p.add_argument("--busy-level", type=float, default=0.02)
     p.add_argument("--lr", type=float, metavar="MHZ",
-                   help="also receive long-range messages (spec 7) with the RTL-SDR on this frequency; "
+                   help="also receive long-range messages (spec 8) with the RTL-SDR on this frequency; "
                         "with a soundcard link they are acknowledged through its radio")
     p.add_argument("--lr-gain", type=float, default=40.2, help="SDR gain in dB for --lr")
     p.add_argument("--range-log", metavar="FILE",
@@ -322,7 +322,7 @@ def main(argv=None):
     p.add_argument("wav")
     p.set_defaults(fn=cmd_wav_decode)
 
-    p = sub.add_parser("lr-decode", help="decode long-range messages (spec 7) from an SDR recording: "
+    p = sub.add_parser("lr-decode", help="decode long-range messages (spec 8) from an SDR recording: "
                        "rtl_sdr -s 240000 (8-bit I/Q), raw or .npy")
     p.add_argument("file")
     p.add_argument("--offset", type=float, default=60000, help="Hz from the recording's centre to the channel")

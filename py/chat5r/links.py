@@ -1,7 +1,7 @@
 """Device links for the Windows program. Both emit the same events through on_event(dict):
 
   {"type": "msg", "from": "N0CALL-5", "to": "N0CALL-0" | "CQ", "id": 7, "text": "..."}
-      long-range messages (spec 7) also have "baud": 1200 | 300, "snr": dB in 2.5 kHz, "offset": Hz
+      long-range messages (spec 8) also have "baud": 1200 | 300, "snr": dB in 2.5 kHz, "offset": Hz
   {"type": "queued", "id": 7, "to": "...", "text": "..."}     (text absent for ping)
   {"type": "ack" | "sent", "id": 7}
   {"type": "pong", "id": 7, "from": "N0CALL-5"}
