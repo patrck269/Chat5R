@@ -87,8 +87,9 @@ from one indoor antenna is weak evidence, so listen before using them.
 `python tools/channels.py program K5|K1` writes them into the first free memory channels
 (K5: 45 and 46; K1: 1 and 2) and never overwrites a used one.
 
-For Chat5R, turn **dual watch off**: a radio watching two channels misses frames sent while
-it listens to the other one. The radios' FFSK receiver does not depend on the squelch
+**Dual watch and battery save are removed** from the K5 firmware: a radio that watches two
+channels or naps misses frames. On a radio that still has dual watch (stock or plain F4HWN),
+turn it off for Chat5R. The radios' FFSK receiver does not depend on the squelch
 setting (decoding was the same at squelch 0 and 9), but simplex Chat5R uses squelch to see a
 busy channel, so leave it at a normal level (not 0). On the PC side the KT-8900D's squelch
 does matter: the PC only hears what the KT lets through (see `spec/phy-measurements.md`).
@@ -96,6 +97,22 @@ does matter: the PC only hears what the KT lets through (see `spec/phy-measureme
 Both forks also transmit with the battery above 8.9 V, where F4HWN refuses with `VOLT HIGH`:
 a connected charger can read that high. Nothing stops a transmission at a much higher voltage
 either, so check the reading on your charger first. The low-battery lock is unchanged.
+
+### The K5 without the PC
+
+The K5 firmware leaves out what the radio does not need in the field, to make room for Chat5R.
+
+- **No scanner:** no channel, frequency or tone scan. Holding `*`, F then `*`, and F then 4 do
+  nothing, and a side button set to scan is ignored. `*` still starts typing a DTMF code.
+- **Short menu**, same keys as before (up/down or the entry's number, MENU, EXIT): Step, Power,
+  RxDCS, RxCTCS, TxDCS, TxCTCS, TxODir, TxOffs, W/N, BusyCL, Mode, TXLock, ChSave, ChDele,
+  ChName, KeyLck, TxTOut, Mic, ChDisp, BLTime, BLMin, BLMax, Beep, STE, RP STE, PTT ID, RxMode
+  (main only or cross band), Sql. Holding PTT and the upper side button while switching on adds
+  F Lock, BatCal, BatTyp and Reset.
+- **Every other setting** (side buttons, DTMF codes and timing, roger beep, power-on message and
+  so on) keeps its stored value and still works; change it from the PC with CHIRP.
+- **Stored dual watch and battery save** are read as off and written back as off. A radio set to
+  "main TX, dual RX" comes up on main only.
 
 Updating without the PTT-at-power-on combination, radio on normally with its cable in:
 `python tools/k1flash.py update` (K1) and `python tools/k5flash.py update` (K5 V1). The K5
@@ -112,8 +129,8 @@ by itself 30 s after power-on if it heard none. Every frame also carries the low
 its sender's clock, so stations that exchange any traffic stay in step without more TIME
 frames. Cheap radios' clocks run up to about 0.1 % off and wander; after times at least
 20 s apart they correct their rate too. `!CLOCK TRACE 1` (`/trace on`) prints
-`!SYNCT <shared ms> <from> <id>` for every frame received (not on the UV-K5 V1 release
-build, which is short of flash: use a test build there).
+`!SYNCT <shared ms> <from> <id>` for every frame received (the UV-K5 V1 release build leaves
+this out: use a test build there).
 
 **Time of day.** The PC program puts its local time into every TIME frame it sends; radios
 learn it, keep it running with the shared clock and pass it on in their own TIME frames, so
