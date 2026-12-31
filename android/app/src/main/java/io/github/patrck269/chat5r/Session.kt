@@ -57,6 +57,9 @@ class Session(private val out: Out) {
         fun pong(row: Long, from: String)
         fun received(msg: Line.Msg)
 
+        /** The phone's local time at this moment, in ms since midnight. */
+        fun timeOfDay(): Long
+
         /** For diagnosis; never contains texts or positions. */
         fun log(event: String)
     }
@@ -65,6 +68,7 @@ class Session(private val out: Out) {
     private data object Identify : Command
     private data object Probe : Command
     private data object AskClock : Command
+    private class SetTime(val timeOfDay: Long) : Command
     private class Send(val message: Outgoing) : Command
 
     private var up = false
@@ -79,6 +83,10 @@ class Session(private val out: Out) {
 
     private var clock: Line.Clock? = null       // the radio's last answer to !CLOCK
     private var clockAt = 0L
+
+    private var timeSetAt = 0L
+    private var timeOffset = 0L                 // time of day minus session time when it was set
+    private var timeRefused = false             // older firmware, until the next connection
 
     private val queue = ArrayDeque<Outgoing>()
     private var retryAt = 0L
@@ -149,6 +157,12 @@ class Session(private val out: Out) {
             }
             is Line.Clock -> if (current == AskClock) {
                 compareClock(line, now)
+                setTime(now)
+            }
+            is Line.Ok -> if (current is SetTime) {
+                val s = current.timeOfDay / 1000
+                val shown = listOf(s / 3600, s / 60 % 60, s % 60).joinToString(":") { "$it".padStart(2, '0') }
+                out.log("radio's time of day set to $shown")
                 probe(now)              // tells whether it is on a repeater channel
             }
             is Line.Queued -> if (current is Send) {
@@ -169,6 +183,11 @@ class Session(private val out: Out) {
                 Probe -> command = null         // too old for !RPT, but it answers
                 AskClock -> {
                     out.log("no clock: ${line.reason}")
+                    setTime(now)
+                }
+                is SetTime -> {
+                    out.log("radio does not take the time of day: ${line.reason}")
+                    timeRefused = true
                     probe(now)
                 }
                 else -> {}
@@ -249,6 +268,7 @@ class Session(private val out: Out) {
         ready = true
         refusedSince = null
         retryAt = 0
+        timeRefused = false
         out.ready(info)
         run(AskClock, now)
         out.write("!CLOCK")
@@ -265,13 +285,33 @@ class Session(private val out: Out) {
         clockAt = now
     }
 
+    private fun setTime(now: Long) {
+        val time = out.timeOfDay()
+        run(SetTime(time), now)
+        out.write("!CLOCK TOD $time")
+        timeSetAt = now
+        timeOffset = time - now
+    }
+
+    /** The radio's clock drifts, and the phone's jumps: set by hand, another time zone, daylight saving. */
+    private fun timeDue(now: Long): Boolean {
+        if (timeRefused) return false
+        if (now - timeSetAt >= TIME_REPEAT_MS) return true
+        val jump = (out.timeOfDay() - now - timeOffset).mod(DAY_MS)
+        return jump in TIME_JUMP_MS..DAY_MS - TIME_JUMP_MS
+    }
+
     private fun restart(now: Long) {
         linkDown(now)
         out.reopen()
     }
 
     private fun pump(now: Long) {
-        if (!ready || command != null || onAir != null || queue.isEmpty() || now < retryAt) return
+        if (!ready || command != null || onAir != null || now < retryAt) return
+        if (queue.isEmpty()) {
+            if (timeDue(now)) setTime(now)
+            return
+        }
         val message = queue.removeFirst()
         message.renew(now)
         run(Send(message), now)
@@ -354,5 +394,7 @@ class Session(private val out: Out) {
         const val PROBE_MS = 15_000L
         const val QFULL_RETRY_MS = 2_000L
         const val DISCONNECT_MS = 60_000L
+        const val TIME_REPEAT_MS = 10 * 60_000L
+        const val TIME_JUMP_MS = 1_000L
     }
 }

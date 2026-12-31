@@ -154,7 +154,8 @@ asked for at the first test. Android's battery saver may turn GPS off with the s
 messages on a PC with `--range-log` (see above).
 
 The app takes its address from the radio. Text typed on the radio's own keypad does not show up
-in the app. The K5 is not supported.
+in the app. While connected, the app keeps the radio's time of day set to the phone's local time, if
+the radio's firmware knows `!CLOCK TOD`. The K5 is not supported.
 
 Building needs JDK 17 and the Android SDK (platform 35, build-tools 35.0.0). With `JAVA_HOME` and
 `ANDROID_HOME` pointing at them, in `android/`:

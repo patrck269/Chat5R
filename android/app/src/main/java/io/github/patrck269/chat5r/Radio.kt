@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import java.util.TimeZone
 
 enum class Phase {
     NO_RADIO, DISCONNECTED, STOCK_FIRMWARE, NEEDS_PERMISSION, PERMISSION_REFUSED,
@@ -361,6 +362,8 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
         if (!app.inFront) app.notifications.showMessages(peer, store.unread(peer))
         changed()
     }
+
+    override fun timeOfDay() = timeOfDay(System.currentTimeMillis(), TimeZone.getDefault())
 
     override fun log(event: String) {
         Log.i(TAG, event)
