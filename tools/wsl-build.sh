@@ -39,7 +39,8 @@ K5_FLAGS=(ENABLE_CHAT5R=1
   EDITION_STRING=Chat5R TARGET=f4hwn.chat5r)
 
 build_core() {
-  make -C "$DST/core/test" -s && "$DST/core/test/test_vectors" && "$DST/core/test/test_vectors_combine"
+  make -C "$DST/core/test" -s && "$DST/core/test/test_vectors" && "$DST/core/test/test_vectors_combine" &&
+    "$DST/core/test/test_vectors_strd"
 }
 
 build_k5() {

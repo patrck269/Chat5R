@@ -3,6 +3,7 @@
 #ifndef C5R_LR_H
 #define C5R_LR_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "c5r.h"
 
@@ -83,6 +84,8 @@ typedef struct {
         } v;
     } u;
 } c5r_lr_rx_t;
+/* What the search uses; the rest only from the decoding of a whole message on */
+#define C5R_LR_SEARCH_SIZE (offsetof(c5r_lr_rx_t, u) + C5R_LR_HIST * C5R_LR_BINS)
 
 void c5r_lr_in_init(c5r_lr_in_t *in);
 void c5r_lr_in(c5r_lr_in_t *in, const uint16_t *adc, uint16_t n);

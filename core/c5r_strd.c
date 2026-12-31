@@ -21,6 +21,37 @@ static uint8_t len_bit(uint8_t n, uint8_t i)
     return (uint8_t)(c5r_golay_enc((uint16_t)(n * 29u & 0xFFFu)) >> (23u - i) & 1u);
 }
 
+/* ---- message bytes ---- */
+
+uint8_t c5r_strd_pack(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out)
+{
+    uint8_t n = c5r_lr_pack(h, payload, out);
+    if (h->tvalid && (h->type == C5R_TEXT || h->type == C5R_PING) && n + 2u <= C5R_STRD_MAX) {
+        out[0] |= 1u;
+        out[n++] = (uint8_t)(h->time >> 8);
+        out[n++] = (uint8_t)h->time;
+    }
+    return n;
+}
+
+uint8_t c5r_strd_unpack(uint8_t *in, uint8_t n, c5r_hdr_t *h)
+{
+    const uint8_t timed = in[0] & 1u;
+    uint8_t k;
+    if (timed) {
+        if (n < C5R_STRD_MIN + 2u)
+            return 0;
+        in[0] ^= 1u;
+        n = (uint8_t)(n - 2u);
+    }
+    k = c5r_lr_unpack(in, n, h);
+    if (k && timed) {
+        h->tvalid = 1;
+        h->time = (uint16_t)(in[n] << 8 | in[n + 1u]);
+    }
+    return k;
+}
+
 /* ---- sending ---- */
 
 static uint16_t coded_bits(uint8_t n)
@@ -346,6 +377,38 @@ static uint8_t confirm(c5r_strd_t *r, c5r_strd_msg_t *m, uint32_t n, const int16
         m->gaps[d].low = 0xFFFFu;
     }
     return 1;
+}
+
+void c5r_strd_resume(c5r_strd_t *r)
+{
+    restart(r);
+    r->rd = r->wr;
+}
+
+uint8_t c5r_strd_hold(const c5r_strd_t *r, uint8_t t)
+{
+    /* The sync ends 45 ms after the carrier starts, mostly before the squelch opens. Until then the signal, plain
+     * carrier or data, has an even strength here and is on average within 450 Hz of the centre. Speech and
+     * signals centred on the channel are not: cut by the filter, folded at the channel's centre. */
+    uint32_t sum = 0, sq = 0, i = r->wr;
+    int32_t turn = 0;
+    int8_t x0 = 0, x1 = 0;
+    uint8_t k;
+    if (r->state != SEARCH)
+        return 1;
+    if (t >= 5u)
+        return 0;
+    for (k = 0; k <= 64u; k++) {
+        const int8_t *const p = r->iq[place(r, --i)];
+        const uint32_t m = mag(p[0], p[1]);
+        if (k)
+            turn += (int16_t)angle(x0 * p[0] + x1 * p[1], x1 * p[0] - x0 * p[1]);
+        x0 = p[0];
+        x1 = p[1];
+        sum += m;
+        sq += m * m;
+    }
+    return sum * sum / 65u >= sq - sq / 32u && turn > -64 * 5760 && turn < 64 * 5760;
 }
 
 /* The sum over 16 ones and 16 zeros of the phase steps that end at z */

@@ -101,7 +101,11 @@ void c5r_link_tick(uint16_t ms);
 void c5r_link_on_frame(uint8_t *frame, uint16_t len);
 #ifdef C5R_LR
 /* A long-range message (bytes from c5r_lr_rx). Sets c5r_rx_speed. */
-void c5r_link_on_lr(const uint8_t *msg, uint8_t n);
+void c5r_link_on_lr(uint8_t *msg, uint8_t n);
+#ifdef C5R_STRD
+/* The same for a STRD message (bytes from c5r_strd_rx); set c5r_rx_ref_ms before. */
+void c5r_link_on_strd(uint8_t *msg, uint8_t n);
+#endif
 #endif
 /* Port calls this when the transmission handed to c5r_port_tx has ended. */
 void c5r_link_tx_done(void);
@@ -112,7 +116,12 @@ int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
 /* How a station sends (spec sections 7 and 8) */
 enum {
     C5R_SPD_LEGACY,                  /* FFSK 1200/1800, every station */
-    C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on */
+#ifdef C5R_STRD
+    C5R_SPD_STRD,                    /* direct FSK of the carrier, 2400 baud (c5r_strd.h); at power-on.
+                                      * c5r_port_tx gets the bytes of c5r_strd_pack() then, in a
+                                      * buffer it may change. */
+#endif
+    C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on without STRD */
 #ifdef C5R_LR
     C5R_SPD_LR,                      /* 8-tone FSK, 40 symbols per second (c5r_lr.h); TIME goes in
                                       * legacy. c5r_port_tx gets the bytes of

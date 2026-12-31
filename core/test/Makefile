@@ -2,9 +2,9 @@ CC ?= gcc
 CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Werror -g -DC5R_FAST -DC5R_LR
 CORE = ../c5r_golay.c ../c5r_frame.c ../c5r_huff.c ../c5r_link.c ../c5r_line.c ../c5r_lr.c ../c5r_strd.c
 
-all: test_vectors test_vectors_combine test_vectors_nohuff
+all: test_vectors test_vectors_combine test_vectors_strd test_vectors_nohuff
 
-vectors.h: gen_vectors.py ../../spec/vectors.json ../../spec/vectors-longrange.json
+vectors.h: gen_vectors.py ../../spec/vectors.json ../../spec/vectors-longrange.json ../../spec/vectors-strd.json
 	python3 gen_vectors.py vectors.h
 
 test_vectors: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_port.h vectors.h
@@ -13,12 +13,15 @@ test_vectors: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_p
 test_vectors_combine: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_port.h vectors.h
 	$(CC) $(CFLAGS) -DC5R_COMBINE -o $@ test_vectors.c $(CORE) -lm
 
+test_vectors_strd: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_port.h vectors.h
+	$(CC) $(CFLAGS) -DC5R_COMBINE -DC5R_STRD -o $@ test_vectors.c $(CORE) -lm
+
 # decoder-only Huffman build (K5 flash fallback): must still compile and decode
 test_vectors_nohuff: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_port.h vectors.h
 	$(CC) $(CFLAGS) -DC5R_NO_HUFF_ENC -c -o /dev/null ../c5r_huff.c
 	touch $@
 
 clean:
-	rm -f test_vectors test_vectors_combine test_vectors_nohuff vectors.h
+	rm -f test_vectors test_vectors_combine test_vectors_strd test_vectors_nohuff vectors.h
 
 .PHONY: all clean

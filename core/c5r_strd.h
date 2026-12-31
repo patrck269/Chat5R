@@ -16,6 +16,12 @@
 #define C5R_STRD_MAX C5R_LR_MAX
 #define C5R_STRD_BUF ((C5R_STRD_SYNC + C5R_STRD_LENBITS + ((C5R_STRD_MAX + 2) * 8 + 6) * 2 + 7) / 8)
 
+/* ---- message bytes ---- */
+/* As c5r_lr_pack; a TEXT or PING of a synchronized station also carries the header time where it fits. */
+uint8_t c5r_strd_pack(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out);
+/* As c5r_lr_unpack; changes in. */
+uint8_t c5r_strd_unpack(uint8_t *in, uint8_t n, c5r_hdr_t *h);
+
 /* ---- sending ---- */
 /* data as from c5r_lr_pack, with room for CRC and a zero byte: data[n + 3]. Writes the bits for the
  * chip's modem (1 = the higher tone, first bit = top bit) to out, returns their number. */
@@ -28,6 +34,11 @@ uint16_t c5r_strd_encode(uint8_t *data, uint8_t n, uint8_t *out);
 
 /* The first part is all that searching needs; the second is used from a sync on. */
 typedef struct {
+    union {
+        int8_t z[C5R_STRD_HIST][2];
+        uint8_t msg[C5R_STRD_MAX + 2];          /* a message received, until the next call */
+    } u;
+    int8_t iq[C5R_STRD_RING][2];
     /* interrupt */
     int32_t dc;                     /* mean of the samples, x 1024 */
     int32_t i1, i2, q1, q2, ci1, ci2, cq1, cq2;    /* second-order CIC filter */
@@ -40,15 +51,10 @@ typedef struct {
     uint8_t state, len, zi, age;
     int8_t last[2][2];              /* the two samples before rd */
     uint16_t best;
-    uint32_t best_rd;
+    uint32_t best_rd;               /* the sample that completes the sync, also after the message */
     int32_t rate;                   /* change of the bit length in the last message, 1/65536 sample: the clocks */
     int32_t msum;                   /* sum of |z| over the history */
     int16_t bestc[2];
-    int8_t iq[C5R_STRD_RING][2];
-    union {
-        int8_t z[C5R_STRD_HIST][2];
-        uint8_t msg[C5R_STRD_MAX + 2];          /* a message received, until the next call */
-    } u;
 } c5r_strd_t;
 
 typedef struct {
@@ -68,6 +74,8 @@ typedef struct {
 } c5r_strd_msg_t;
 
 void c5r_strd_init(c5r_strd_t *r);
+/* Search again after u and iq were used for something else; the rest was kept. */
+void c5r_strd_resume(c5r_strd_t *r);
 /* n raw ADC samples at C5R_LR_ADC_HZ; from the interrupt, always 32 at a time. */
 void c5r_strd_in(c5r_strd_t *r, const uint16_t *adc, uint16_t n);
 /* Work on what has arrived; call often. m is not touched while searching. Returns the bytes of a
@@ -75,5 +83,7 @@ void c5r_strd_in(c5r_strd_t *r, const uint16_t *adc, uint16_t n);
 uint8_t c5r_strd_rx(c5r_strd_t *r, c5r_strd_msg_t *m);
 /* 1 from the sync to the end of a message, false starts (about one an hour in noise) included */
 uint8_t c5r_strd_receiving(const c5r_strd_t *r);
+/* The squelch opened t x 10 ms ago: 1 while this is a STRD message, or may be the start of one. */
+uint8_t c5r_strd_hold(const c5r_strd_t *r, uint8_t t);
 
 #endif

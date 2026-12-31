@@ -5,12 +5,18 @@
 #ifdef C5R_LR
 #include "c5r_lr.h"
 #endif
+#ifdef C5R_STRD
+#include "c5r_strd.h"
+#endif
 
 #define ACK_DELAY_MS 250
 #define ACK_WAIT_MS 2500
 #ifdef C5R_FAST
 #define FAST_ACK_DELAY_MS (c5r_trim ? 10 : 30)      /* fast mode (spec 7) */
 #define FAST_ACK_WAIT_MS 400
+#endif
+#ifdef C5R_STRD
+#define STRD_ACK_WAIT_MS 500        /* spec 9: an ACK is 0.17 s on air */
 #endif
 #ifdef C5R_LR
 #define LR_ACK_WAIT_MS 6000         /* long range (spec 8): an ACK is 3.4 s on air */
@@ -60,9 +66,18 @@ uint16_t c5r_rpt_delay_ms;
 uint16_t c5r_busylim_s[2] = {10, 60};
 uint16_t c5r_txd_mode[2] = {300, 700};
 #ifdef C5R_FAST
-uint8_t c5r_speed = C5R_SPD_FAST, c5r_tx_speed, c5r_rx_speed;
+#ifdef C5R_STRD
+#define SPD_FIRST C5R_SPD_STRD      /* at power-on, and always for TIME */
+#else
+#define SPD_FIRST C5R_SPD_FAST
+#endif
+uint8_t c5r_speed = SPD_FIRST, c5r_tx_speed, c5r_rx_speed;
 const char *const C5R_SPD_NAMES[C5R_SPD_N] = {
-    "LEGACY", "FAST",
+    "LEGACY",
+#ifdef C5R_STRD
+    "STRD",
+#endif
+    "FAST",
 #ifdef C5R_LR
     "LR",
 #endif
@@ -236,7 +251,7 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
 #ifdef C5R_FAST
     out.speed = c5r_speed_now();
     if (h->type == C5R_TIME && !c5r_rpt)
-        out.speed = C5R_SPD_FAST;       /* whatever the user's choice */
+        out.speed = SPD_FIRST;          /* whatever the user's choice */
 #endif
     start_access();
     return out.h.id;
@@ -380,6 +395,10 @@ static uint16_t build_tx(uint32_t ref)
     if (c5r_tx_speed == C5R_SPD_LR)
         return c5r_lr_pack(h, p, txbuf);
 #endif
+#ifdef C5R_STRD
+    if (c5r_tx_speed == C5R_SPD_STRD)
+        return c5r_strd_pack(h, p, txbuf);
+#endif
     return c5r_tx_pad(txbuf, c5r_build(h, p, txbuf));
 }
 
@@ -434,6 +453,10 @@ void c5r_link_tx_done(void)
 #endif
     if (out.speed && !is_cq(out.h.dst))
         out.t = now + FAST_ACK_WAIT_MS;
+#ifdef C5R_STRD
+    if (out.speed == C5R_SPD_STRD && !is_cq(out.h.dst))
+        out.t = now + STRD_ACK_WAIT_MS;
+#endif
 #endif
 }
 
@@ -460,7 +483,7 @@ static uint8_t retries(void)
         return LR_RETRIES;
 #endif
 #ifdef C5R_FAST
-    if (out.speed == C5R_SPD_FAST)
+    if (out.speed != C5R_SPD_LEGACY)
         return FAST_RETRIES;
 #endif
     return MAX_RETRIES;
@@ -475,7 +498,7 @@ static uint32_t backoff_ms(void)
         return 500u + c5r_port_rand() % 4001u;
 #endif
 #ifdef C5R_FAST
-    if (out.speed == C5R_SPD_FAST)
+    if (out.speed != C5R_SPD_LEGACY)
         return 200u + c5r_port_rand() % 801u;
 #endif
     return 500u + c5r_port_rand() % 1001u;
@@ -547,8 +570,8 @@ void c5r_link_tick(uint16_t ms)
 }
 
 #ifdef C5R_FAST
-#define RX_SPEED c5r_rx_speed       /* ACK and PONG go out in the speed of what they answer, TIME always fast */
-#define TIME_SPEED C5R_SPD_FAST
+#define RX_SPEED c5r_rx_speed       /* ACK and PONG go out in the speed of what they answer, TIME always in one */
+#define TIME_SPEED SPD_FIRST
 #else
 #define RX_SPEED 0
 #define TIME_SPEED 0
@@ -566,8 +589,12 @@ static void respond(uint8_t type, const c5r_hdr_t *rx, uint8_t bcast, uint8_t sp
     resp.due = now + ACK_DELAY_MS;
 #ifdef C5R_FAST
     resp.speed = C5R_SPD_LEGACY;
+#ifdef C5R_STRD
+    if ((speed == C5R_SPD_FAST || speed == C5R_SPD_STRD) && !c5r_rpt) {
+#else
     if (speed == C5R_SPD_FAST && !c5r_rpt) {
-        resp.speed = C5R_SPD_FAST;
+#endif
+        resp.speed = speed;
         if (!bcast)
             resp.due = now + FAST_ACK_DELAY_MS;
     }
@@ -668,17 +695,29 @@ static uint8_t from_peer(const c5r_hdr_t *h)
 }
 
 #ifdef C5R_LR
-static const uint8_t *lr_msg;       /* the long-range message being handled instead of a frame */
+static uint8_t *lr_msg;             /* the long-range or STRD message being handled instead of a frame */
 static uint8_t lr_len;
 
-void c5r_link_on_lr(const uint8_t *msg, uint8_t n)
+static void on_message(uint8_t *msg, uint8_t n, uint8_t speed)
 {
-    c5r_rx_speed = C5R_SPD_LR;
+    c5r_rx_speed = speed;
     lr_msg = msg;
     lr_len = n;
     c5r_link_on_frame(0, 0);
     lr_msg = 0;
 }
+
+void c5r_link_on_lr(uint8_t *msg, uint8_t n)
+{
+    on_message(msg, n, C5R_SPD_LR);
+}
+
+#ifdef C5R_STRD
+void c5r_link_on_strd(uint8_t *msg, uint8_t n)
+{
+    on_message(msg, n, C5R_SPD_STRD);
+}
+#endif
 #endif
 
 void c5r_link_on_frame(uint8_t *frame, uint16_t len)
@@ -693,7 +732,11 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
 
 #ifdef C5R_LR
     if (lr_msg) {
+#ifdef C5R_STRD
+        const uint8_t k = c5r_rx_speed == C5R_SPD_STRD ? c5r_strd_unpack(lr_msg, lr_len, &h) : c5r_lr_unpack(lr_msg, lr_len, &h);
+#else
         const uint8_t k = c5r_lr_unpack(lr_msg, lr_len, &h);
+#endif
         if (!k)
             return;
         memcpy(payload, lr_msg + k, h.len);
@@ -750,7 +793,7 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
 
 #ifdef C5R_LR
     if (lr_msg) {
-        if (!h.len || h.type != C5R_TEXT)
+        if (!h.len || (h.type != C5R_TEXT && c5r_rx_speed == C5R_SPD_LR))
             return;
     } else
 #endif

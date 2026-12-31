@@ -297,7 +297,7 @@ enum { SEARCH, LENGTH, DATA };
 
 static void search(c5r_lr_rx_t *r)
 {
-    memset(&r->u, 0, sizeof r->u);
+    memset(r->u.hist, 0, sizeof r->u.hist);
     r->state = SEARCH;
     r->slot = r->filled = 0;
     r->best = 0;
@@ -305,7 +305,7 @@ static void search(c5r_lr_rx_t *r)
 
 void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in)
 {
-    memset(r, 0, sizeof *r);
+    memset(r, 0, C5R_LR_SEARCH_SIZE);
     r->srd = in->wr;
 }
 
