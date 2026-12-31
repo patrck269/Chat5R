@@ -100,15 +100,30 @@ either, so check the reading on your charger first. The low-battery lock is unch
 
 ### The K5 without the PC
 
-The K5 firmware leaves out what the radio does not need in the field, to make room for Chat5R.
+The K5 firmware leaves out what the radio does not need in the field, to make room for Chat5R
+and for what is useful there.
 
-- **No scanner:** no channel, frequency or tone scan. Holding `*`, F then `*`, and F then 4 do
-  nothing, and a side button set to scan is ignored. `*` still starts typing a DTMF code.
+- **No scanner:** no channel, frequency or tone scan. Holding `*` and F then `*` do nothing, and
+  a side button set to scan is ignored. `*` still starts typing a DTMF code.
+- **Weather (NOAA):** F then 5, or hold 5, switches to the weather channels and back to where you
+  were. Up/down or two digits (01 to 10) choose the channel: 162.550, .400, .475, .425, .450,
+  .500, .525, 161.525, 161.775, 163.275 MHz. With NOAA-S on in the menu the radio steps through
+  all ten and stops on one it hears. **There is no chat on a weather channel** (the screen says
+  so), and the radio does not transmit on it. Opening the chat (F then MENU), A/B (F then 2)
+  and switching the radio off also go back.
+- **Flashlight:** F then 4, or hold 4.
+- **Wide receive:** 18 to 630 and 840 to 1300 MHz, by typing the frequency or band by band with
+  F then 1. Transmitting is not wider: F Lock as before, and even with TXLock off only 50 to 76
+  and 108 to 600 MHz.
+- **Signal bar** while receiving and **voice bar** while you talk (MicBar in the menu), in the
+  empty line of the main screen. A DTMF code being typed or received has priority there.
+- **AM fix** is always on and only acts in AM.
+- **Planned:** the FM broadcast radio (F then 0). It builds and fits, but is not in yet.
 - **Short menu**, same keys as before (up/down or the entry's number, MENU, EXIT): Step, Power,
   RxDCS, RxCTCS, TxDCS, TxCTCS, TxODir, TxOffs, W/N, BusyCL, Mode, TXLock, ChSave, ChDele,
   ChName, KeyLck, TxTOut, Mic, ChDisp, BLTime, BLMin, BLMax, Beep, STE, RP STE, PTT ID, RxMode
-  (main only or cross band), Sql. Holding PTT and the upper side button while switching on adds
-  F Lock, BatCal, BatTyp and Reset.
+  (main only or cross band), Sql, MicBar, NOAA-S. Holding PTT and the upper side button while
+  switching on adds F Lock, BatCal, BatTyp and Reset.
 - **Every other setting** (side buttons, DTMF codes and timing, roger beep, power-on message and
   so on) keeps its stored value and still works; change it from the PC with CHIRP.
 - **Stored dual watch and battery save** are read as off and written back as off. A radio set to
@@ -138,10 +153,8 @@ a radio switched on later gets it within seconds (it sends a TIME 30 s after pow
 any station that knows the time answers). The chat screen then shows `HH:MM` in the header
 and before every message; until then it shows neither. `!CLOCK` adds the minute of the day.
 The time is lost at power-off and comes back with the next TIME from the PC. To make room
-on the UV-K5 V1 its release build leaves out wide-band receive, F4HWN's more sensitive
-squelch table, the inverted display option and the Huffman encoder (the K5 sends packed
-7-bit text, a 44-character message 18–24 bytes, 0.12–0.16 s, longer on air; it still reads
-Huffman).
+on the UV-K5 V1 its release build leaves out F4HWN's more sensitive squelch table and the
+inverted display option.
 
 ## Android app
 

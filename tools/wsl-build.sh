@@ -3,10 +3,8 @@
 # Usage (from Windows): wsl -d Ubuntu-22.04 --exec bash -lc '"/path/to/Chat5R/tools/wsl-build.sh" k5|k1|core|all'
 # Extra flags: K5_EXTRA="ENABLE_C5R_PROBE=1 TARGET=f4hwn.chat5r.probe"
 #              K1_EXTRA="-DENABLE_C5R_PROBE=ON -DTARGET=f4hwn.chat5r.probe"
-#              K5 register monitor ("!AF ..." every 100 ms; needs room, e.g. with
-#              ENABLE_WIDE_RX=0 ENABLE_KEEP_MEM_NAME=0
-#              ENABLE_FEAT_F4HWN_INV=0
-#              C5R_NO_HUFF_ENC=1): K5_EXTRA="ENABLE_C5R_AFMON=1 ... TARGET=f4hwn.chat5r.afmon"
+#              K5 register monitor ("!AF ..." every 100 ms):
+#              K5_EXTRA="ENABLE_C5R_AFMON=1 TARGET=f4hwn.chat5r.afmon"
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 DST="$HOME/Chat5R"
@@ -18,17 +16,22 @@ export PATH=/opt/toolchain/bin:$PATH
 rsync -a --delete --exclude .git --exclude 'build/' --exclude '*.o' --exclude '*.d' \
   --exclude 'esp32/.pio/' "$SRC/" "$DST/"
 
-K5_FLAGS=(ENABLE_CHAT5R=1 ENABLE_SPECTRUM=0 ENABLE_FMRADIO=0 ENABLE_VOX=0 ENABLE_AIRCOPY=0 ENABLE_NOAA=0
+K5_FLAGS=(ENABLE_CHAT5R=1
+  # in, next to Chat5R: weather channels, light, wide receive, voice and signal bars, AM fix,
+  # Huffman coding of sent text
+  ENABLE_NOAA=1 ENABLE_FLASHLIGHT=1 ENABLE_WIDE_RX=1 ENABLE_AUDIO_BAR=1 ENABLE_RSSI_BAR=1
+  ENABLE_AM_FIX=1 C5R_NO_HUFF_ENC=0
+  # planned, not in yet: the FM broadcast radio on F then 0. It builds and fits
+  # (K5_EXTRA="ENABLE_FMRADIO=1 TARGET=f4hwn.chat5r.fm"), but nobody has checked it with Chat5R.
+  ENABLE_FMRADIO=0
+  # out
+  ENABLE_SPECTRUM=0 ENABLE_VOX=0 ENABLE_AIRCOPY=0
   ENABLE_FEAT_F4HWN_GAME=0 ENABLE_FEAT_F4HWN_SCREENSHOT=0 ENABLE_FEAT_F4HWN_PMR=0
   ENABLE_FEAT_F4HWN_GMRS_FRS_MURS=0 ENABLE_FEAT_F4HWN_RESCUE_OPS=0 ENABLE_FEAT_F4HWN_SPECTRUM=0
-  ENABLE_AUDIO_BAR=0 ENABLE_TX1750=0 ENABLE_FLASHLIGHT=0 ENABLE_FEAT_F4HWN_RESUME_STATE=0
-  ENABLE_SMALL_BOLD=0
+  ENABLE_TX1750=0 ENABLE_FEAT_F4HWN_RESUME_STATE=0 ENABLE_SMALL_BOLD=0
   ENABLE_FEAT_F4HWN_CA=0 ENABLE_FEAT_F4HWN_CTR=0 ENABLE_FEAT_F4HWN_RX_TX_TIMER=0
   ENABLE_FEAT_F4HWN_NARROWER=0 ENABLE_COPY_CHAN_TO_VFO=0
-  ENABLE_AM_FIX=0 ENABLE_RSSI_BAR=0
-  # time of day on the chat screen: wide RX, the more sensitive squelch table, the inverted
-  # display option and the Huffman encoder (sends packed 7-bit text; still reads Huffman)
-  ENABLE_WIDE_RX=0 ENABLE_SQUELCH_MORE_SENSITIVE=0 ENABLE_FEAT_F4HWN_INV=0 C5R_NO_HUFF_ENC=1
+  ENABLE_SQUELCH_MORE_SENSITIVE=0 ENABLE_FEAT_F4HWN_INV=0
   # Release only: !CLOCK TRACE/!SYNCT left to test builds (C5R_NO_TRACE=0 in K5_EXTRA), and
   # compiler options for the Chat5R sources that measured smallest (same behaviour).
   C5R_NO_TRACE=1
