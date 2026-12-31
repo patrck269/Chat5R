@@ -43,6 +43,8 @@ def take_turn(minutes=4):
                 left = (int(w[2][:2]) * 60 + int(w[2][3:5]) - t.tm_hour * 60 - t.tm_min) % 1440
                 if 0 < left < 60:           # else over
                     busy = ln
+            elif ln.startswith("free "):
+                busy = None
         if not busy:
             break
         if told != busy:

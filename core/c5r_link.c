@@ -9,7 +9,7 @@
 #define ACK_DELAY_MS 250
 #define ACK_WAIT_MS 2500
 #ifdef C5R_FAST
-#define FAST_ACK_DELAY_MS 30        /* fast mode (spec 7) */
+#define FAST_ACK_DELAY_MS (c5r_trim ? 10 : 30)      /* fast mode (spec 7) */
 #define FAST_ACK_WAIT_MS 400
 #endif
 #ifdef C5R_LR
@@ -19,6 +19,7 @@
 #endif
 /* repeats of a TEXT without an ACK, in the speed it was sent in, each after a random wait */
 #define MAX_RETRIES 3
+#define QUIET_MS 500                /* clear this long: send at once (not in legacy) */
 #define FAST_RETRIES 2
 #define LR_RETRIES 1
 #define CLEAR_MS 100
@@ -177,6 +178,9 @@ static void lbt_reset(lbt_t *l)
 }
 
 /* One tick of listen before talk; returns 1 when the station may transmit now. */
+uint8_t c5r_tx_answer;
+static uint16_t quiet_ms;           /* nothing on the channel for this long, not even from us */
+
 static uint8_t lbt_step(lbt_t *l, uint16_t ms)
 {
     if (c5r_port_channel_busy()) {
@@ -209,6 +213,7 @@ static void start_access(void)
 static void finish(uint8_t st, c5r_call_t call, uint8_t ssid)
 {
     uint8_t id = out.h.id;
+    c5r_tl(12);
     out.state = O_IDLE;
     c5r_port_on_status(st, id, call, ssid);
 }
@@ -227,6 +232,7 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
     if (payload)
         memcpy(out.payload, payload, h->len);
     out.tries = 0;
+    c5r_tl(1);
 #ifdef C5R_FAST
     out.speed = c5r_speed_now();
     if (h->type == C5R_TIME && !c5r_rpt)
@@ -388,7 +394,9 @@ void c5r_link_tx_stamp(uint32_t ref)
 static void transmit(uint8_t which)
 {
     uint16_t n;
+    c5r_tl(2);
     tx_active = which;
+    c5r_tx_answer = which == TX_RESP;
     tx_id = which == TX_OUT ? out.h.id : resp.h.id;
 #ifdef C5R_FAST
     c5r_tx_speed = which == TX_OUT ? out.speed : resp.speed;
@@ -405,6 +413,7 @@ void c5r_link_tx_done(void)
 {
     uint8_t which = tx_active;
     tx_active = TX_NONE;
+    quiet_ms = 0;
 #ifdef C5R_FAST
     c5r_tx_speed = C5R_SPD_LEGACY;
 #endif
@@ -431,6 +440,17 @@ void c5r_link_tx_done(void)
 static uint32_t busylim_ms(void)
 {
     return (uint32_t)c5r_busylim_s[c5r_rpt] * 1000u;
+}
+
+/* On a channel that has been quiet for a while there is nobody to give way to. Not for TIME: stations switched
+ * on together send it together. Legacy keeps the waits of section 4, for repeaters. */
+static uint8_t at_once(void)
+{
+#ifdef C5R_FAST
+    return c5r_trim && out.speed != C5R_SPD_LEGACY && out.h.type != C5R_TIME && quiet_ms >= QUIET_MS;
+#else
+    return 0;
+#endif
 }
 
 static uint8_t retries(void)
@@ -466,6 +486,10 @@ void c5r_link_tick(uint16_t ms)
     now += ms;
     if (tx_active)
         return;
+    if (c5r_port_channel_busy())
+        quiet_ms = 0;
+    else if (quiet_ms < QUIET_MS)
+        quiet_ms = (uint16_t)(quiet_ms + ms);
     if (!time_done && now >= TIME_BOOT_MS && out.state == O_IDLE)
         c5r_link_time();
     /* via a repeater a broadcast answer's window pauses while the channel is busy */
@@ -494,7 +518,7 @@ void c5r_link_tick(uint16_t ms)
     case O_ACCESS:
         if ((uint32_t)(now - out.access_start) >= busylim_ms())
             finish(C5R_ST_FAIL_BUSY, out.h.dst, out.h.dst_ssid);
-        else if (lbt_step(&out.lbt, ms))
+        else if (at_once() || lbt_step(&out.lbt, ms))
             transmit(TX_OUT);
         break;
     case O_WAIT:
