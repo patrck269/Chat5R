@@ -87,8 +87,9 @@ from one indoor antenna is weak evidence, so listen before using them.
 `python tools/channels.py program K5|K1` writes them into the first free memory channels
 (K5: 45 and 46; K1: 1 and 2) and never overwrites a used one.
 
-For Chat5R, turn **dual watch off**: a radio watching two channels misses frames sent while
-it listens to the other one. The radios' FFSK receiver does not depend on the squelch
+The Chat5R firmware listens to one channel all the time: dual watch and battery save are removed
+on both radios, on the K1 also Full Watch, deep sleep, the spectrum analyzer and the RF log. Settings
+of the original firmware that turn them on are ignored. The radios' FFSK receiver does not depend on the squelch
 setting (decoding was the same at squelch 0 and 9), but simplex Chat5R uses squelch to see a
 busy channel, so leave it at a normal level (not 0). On the PC side the KT-8900D's squelch
 does matter: the PC only hears what the KT lets through (see `spec/phy-measurements.md`).
