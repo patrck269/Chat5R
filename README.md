@@ -70,12 +70,17 @@ last status. A message arriving while the radio is idle on the main screen opens
 | `EXIT` | back to the main screen | destination back to CQ |
 
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
-**Fast mode (K1, firmware built with `ENABLE_C5R_FAST`)**: hold `MENU` with nothing typed to change
-the speed, shown at the left of the input line (`NORMAL`, or `FAST` in white on black). In fast mode
-messages and pings to one station go out at 4800 baud and are confirmed in about a second instead of
-2.6. If no answer comes, the radio sends the message again at normal speed by itself, so stations
-without fast mode still get it, about 2 s later. Messages and pings to CQ always go at normal speed,
-and fast messages are received whatever the setting. The radio starts in normal mode.
+**Speeds (K1)**: hold `MENU` with nothing typed to change between `FAST` and `LEGACY`; the speed in use
+is shown at the left of the input line, `FAST` in white on black. The radio starts in `FAST`.
+
+- `FAST` (4800 baud): messages to one station are confirmed in about a second instead of 2.6. If no
+  answer comes, the radio repeats the message in legacy by itself, so the UV-K5, the PC and older K1
+  firmware still get it, about 2 s later.
+- `LEGACY` (1200 baud): understood by every Chat5R station.
+- **Messages and pings to `CQ` go out once, in the chosen speed.** Nobody confirms them, so they are not
+  repeated: a fast one reaches only K1s with this firmware. Choose `LEGACY` to reach everyone.
+- Received messages do not depend on the setting. On a repeater channel the radio always uses
+  `LEGACY` and shows it.
 
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 

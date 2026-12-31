@@ -65,12 +65,6 @@ static void reply_queued(int r)
         c5r_o_num((uint16_t)r);
         c5r_o_end();
     } else {
-#ifdef C5R_LR
-        if (r == C5R_ERR_RPT) {
-            reply_err("RPT");
-            return;
-        }
-#endif
         reply_err(r == C5R_ERR_BADCALL ? "BADCALL" : r == C5R_ERR_TOOLONG ? "TOOLONG" : "QFULL");
     }
 }
@@ -198,7 +192,7 @@ static void dispatch(char *line)
         }
         reply_queued(c5r_link_send(C5R_CALL_CQ, 0, args));
 #ifdef C5R_FAST
-    } else if (cmd_is(line, "SPEED")) {     /* !SPEED [NORMAL|FAST|LR1200|LR300] */
+    } else if (cmd_is(line, "SPEED")) {     /* !SPEED [LEGACY|FAST] */
         uint8_t i = 0;
         while (*args && !cmd_is(args, C5R_SPD_NAMES[i]))
             if (++i == C5R_SPD_N) {
@@ -210,7 +204,7 @@ static void dispatch(char *line)
             c5r_port_config_changed();
         }
         c5r_o_begin("!SPEED ");
-        c5r_o_str(C5R_SPD_NAMES[c5r_speed]);
+        c5r_o_str(C5R_SPD_NAMES[c5r_speed_now()]);
         c5r_o_end();
 #endif
     } else if (cmd_is(line, "PING")) {

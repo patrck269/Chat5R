@@ -752,7 +752,7 @@ static void test_long_range(void)
         }
         CHECK(id == v->id && last_speed == v->speed && last_tx_len == v->txlen && !memcmp(last_tx, v->tx, v->txlen),
               "long-range vector %d", i);
-        CHECK(c5r_tx_speed == C5R_SPD_NORMAL && !c5r_link_busy(), "long-range state %d", i);
+        CHECK(c5r_tx_speed == C5R_SPD_LEGACY && !c5r_link_busy(), "long-range state %d", i);
     }
 
     c5r_call_enc("N0CALL", &me);
@@ -766,19 +766,16 @@ static void test_long_range(void)
     ticks(10000);
     CHECK(tx_count == 1 && last_speed == C5R_SPD_LR300, "sent once: %d", tx_count);
     CHECK(status_count == 1 && last_status == C5R_ST_SENT, "sent status");
-    reply(C5R_ACK, me, (uint8_t)(id + 1), C5R_SPD_NORMAL);
+    reply(C5R_ACK, me, (uint8_t)(id + 1), C5R_SPD_LEGACY);
     CHECK(status_count == 1, "ACK of another message");
     for (k = 0; k < 2; k++) {               /* the second copy changes nothing */
-        reply(C5R_ACK, me, (uint8_t)id, C5R_SPD_NORMAL);
+        reply(C5R_ACK, me, (uint8_t)id, C5R_SPD_LEGACY);
         CHECK(status_count == 2 && last_status == C5R_ST_ACK, "late ACK, copy %d", k);
     }
-    c5r_link_set_rpt(1);
-    CHECK(c5r_link_send(me, 5, "x") == C5R_ERR_RPT, "long range in repeater mode");
-    c5r_link_set_rpt(0);
     c5r_link_ping(me, 5);
     ticks(1000);
-    CHECK(last_speed == C5R_SPD_NORMAL && tx_count == 2, "long range: pings are normal");
-    c5r_speed = C5R_SPD_NORMAL;
+    CHECK(last_speed == C5R_SPD_LEGACY && tx_count == 2, "long range: pings are legacy");
+    c5r_speed = C5R_SPD_LEGACY;
 }
 
 /* "!CLOCK TOD <ms>" (spec 4.1, 5): the time of day from the host; nothing else changes */
@@ -842,8 +839,8 @@ static void test_fast(void)
     c5r_link_set_rpt(0);
     busy = 0;
     tx_count = status_count = 0;
-    host("!SPEED fast\n!SPEED\n!SPEED warp\n");
-    CHECK(!strcmp(host_out, "!SPEED FAST\r\n!SPEED FAST\r\n!ERR BADCMD\r\n"), "!SPEED: %s", host_out);
+    host("!SPEED legacy\n!SPEED normal\n!SPEED fast\n!SPEED\n");
+    CHECK(!strcmp(host_out, "!SPEED LEGACY\r\n!ERR BADCMD\r\n!SPEED FAST\r\n!SPEED FAST\r\n"), "!SPEED: %s", host_out);
 
     /* answered: one transmission */
     id = c5r_link_send(peer, 5, "hello");
@@ -854,39 +851,104 @@ static void test_fast(void)
     ticks(5000);
     CHECK(tx_count == 1, "nothing after the ACK");
 
-    /* no answer: at once at normal speed with the same id, then the normal retries */
+    /* no answer: at once in legacy with the same id, then its retries */
     id = c5r_link_send(peer, 5, "hello");
     ticks(600);
     CHECK(tx_count == 2 && last_speed == C5R_SPD_FAST, "second fast TEXT");
     fast_len = last_tx_len;
     ticks(1000);
-    CHECK(tx_count == 3 && last_speed == C5R_SPD_NORMAL && last_tx_len == fast_len, "normal after 0.4 s: %d", tx_count);
+    CHECK(tx_count == 3 && last_speed == C5R_SPD_LEGACY && last_tx_len == fast_len, "legacy after 0.4 s: %d", tx_count);
     CHECK(!c5r_parse_header(last_tx, &h, hb) && h.id == (uint8_t)id && h.ack_req, "same message");
     ticks(15000);
-    CHECK(tx_count == 6 && last_speed == C5R_SPD_NORMAL && last_status == C5R_ST_FAIL_NOACK, "retries: %d", tx_count);
+    CHECK(tx_count == 6 && last_speed == C5R_SPD_LEGACY && last_status == C5R_ST_FAIL_NOACK, "retries: %d", tx_count);
 
-    /* a normal station answers the repeated one */
+    /* a legacy station answers the repeated one */
     id = c5r_link_send(peer, 5, "hello");
     ticks(1500);
-    CHECK(tx_count == 8 && last_speed == C5R_SPD_NORMAL, "fallback");
-    reply(C5R_ACK, peer, (uint8_t)id, C5R_SPD_NORMAL);
-    CHECK(last_status == C5R_ST_ACK, "normal ACK");
+    CHECK(tx_count == 8 && last_speed == C5R_SPD_LEGACY, "fallback");
+    reply(C5R_ACK, peer, (uint8_t)id, C5R_SPD_LEGACY);
+    CHECK(last_status == C5R_ST_ACK, "legacy ACK");
 
     /* PING: the same, with one repeat */
     id = c5r_link_ping(peer, 5);
     ticks(5000);
-    CHECK(tx_count == 10 && last_speed == C5R_SPD_NORMAL && last_status == C5R_ST_FAIL_NOACK, "ping: %d", tx_count);
+    CHECK(tx_count == 10 && last_speed == C5R_SPD_LEGACY && last_status == C5R_ST_FAIL_NOACK, "ping: %d", tx_count);
 
-    /* broadcasts are normal */
-    c5r_link_send(C5R_CALL_CQ, 0, "to all");
+    /* broadcasts go out once in the chosen speed, the same frame in both */
+    for (k = 1; k >= 0; k--) {
+        c5r_link_init(me, 1);
+        c5r_speed = (uint8_t)k;
+        tx_count = status_count = 0;
+        id = c5r_link_send(C5R_CALL_CQ, 0, "to all");
+        ticks(5000);
+        CHECK(tx_count == 1 && last_speed == k && status_count == 1 && last_status == C5R_ST_SENT, "CQ, speed %d", k);
+        CHECK(!c5r_parse_header(last_tx, &h, hb) && h.id == (uint8_t)id && !h.ack_req, "CQ header, speed %d", k);
+        c5r_link_time();
+        ticks(1000);
+        CHECK(tx_count == 2 && last_speed == k, "TIME, speed %d: %d", k, tx_count);
+    }
+    c5r_speed = C5R_SPD_FAST;
+
+    /* broadcast PING: sent once, fast answers for 8 s, also close together; no legacy repeat */
+    tx_count = status_count = 0;
+    CHECK(!c5r_link_fast_wait(), "no wait yet");
+    id = c5r_link_ping(C5R_CALL_CQ, 0);
     ticks(600);
-    CHECK(tx_count == 11 && last_speed == C5R_SPD_NORMAL && last_status == C5R_ST_SENT, "CQ");
-    /* and everything on a repeater */
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_FAST && c5r_link_fast_wait(), "fast PING CQ");
+    ticks(400);
+    for (k = 0; k < 4; k++) {
+        c5r_call_t who;
+        char name[] = "W1AW-A";
+        name[5] = (char)('A' + k);
+        c5r_call_enc(name, &who);
+        reply(C5R_PONG, who, (uint8_t)id, C5R_SPD_FAST);
+        CHECK(status_count == k + 1 && last_status == C5R_ST_PONG && c5r_link_fast_wait(), "answer %d", k);
+        ticks(k & 1 ? 2900 : 10);
+    }
+    CHECK(c5r_link_fast_wait(), "still waiting");
+    ticks(2500);
+    CHECK(tx_count == 1 && status_count == 5 && last_status == C5R_ST_SENT && !c5r_link_fast_wait(), "PING CQ done: %d %d",
+          tx_count, status_count);
+
+    /* a broadcast PING is answered in its own speed, spread out in both */
+    for (k = 0; k < 40; k++) {
+        uint16_t t = 0;
+        static uint16_t lo[2] = {9999, 9999}, hi[2];
+        c5r_link_init(me, 1);
+        tx_count = 0;
+        c5r_speed = (uint8_t)(k >> 1 & 1);
+        c5r_rx_speed = (uint8_t)(k & 1);
+        memset(&h, 0, sizeof h);
+        h.type = C5R_PING; h.src = peer; h.src_ssid = 5; h.dst = C5R_CALL_CQ; h.id = (uint8_t)k;
+        c5r_link_on_frame(f, c5r_build(&h, 0, f));
+        while (!tx_count && t < 7000) {
+            ticks(10);
+            t = (uint16_t)(t + 10);
+        }
+        CHECK(tx_count == 1 && last_speed == (k & 1) && t >= 250 && t <= 5810, "PONG %d: speed %d after %u ms", k, last_speed, t);
+        if (t < lo[k & 1]) lo[k & 1] = t;
+        if (t > hi[k & 1]) hi[k & 1] = t;
+        if (k >= 38)
+            CHECK(hi[k & 1] - lo[k & 1] > 3000, "answers spread: %u-%u ms", lo[k & 1], hi[k & 1]);
+    }
+
+    /* a repeater: legacy whatever was chosen, for all frames; the choice comes back after it */
+    c5r_link_init(me, 1);
+    c5r_speed = C5R_SPD_FAST;
     c5r_link_set_rpt(1);
+    host("!SPEED\n");
+    CHECK(!strcmp(host_out, "!SPEED LEGACY\r\n") && c5r_speed_now() == C5R_SPD_LEGACY, "repeater: %s", host_out);
+    tx_count = 0;
     c5r_link_send(peer, 5, "x");
     ticks(600);
-    CHECK(tx_count == 12 && last_speed == C5R_SPD_NORMAL, "repeater");
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_LEGACY && !c5r_link_fast_wait(), "TEXT on a repeater");
+    c5r_link_init(me, 1);
+    c5r_link_ping(C5R_CALL_CQ, 0);
+    ticks(600);
+    CHECK(tx_count == 2 && last_speed == C5R_SPD_LEGACY, "PING CQ on a repeater");
     c5r_link_set_rpt(0);
+    host("!SPEED\n");
+    CHECK(!strcmp(host_out, "!SPEED FAST\r\n"), "after the repeater: %s", host_out);
 
     /* receiving does not depend on the station's own speed: the answer comes at the frame's */
     for (k = 0; k < 4; k++) {
@@ -904,19 +966,21 @@ static void test_fast(void)
         ticks(20);
         CHECK(tx_count == 1 && last_speed == k >> 1, "ACK speed, case %d", k);
     }
-    /* a fast TEXT whose ACK was lost comes again at normal speed: acknowledged, shown once */
+    /* a fast TEXT whose ACK was lost comes again in legacy: acknowledged, shown once */
     n = c5r_build(&h, pl, f);
     msg_count = 0;
-    c5r_rx_speed = C5R_SPD_NORMAL;
+    c5r_rx_speed = C5R_SPD_LEGACY;
     c5r_link_on_frame(f, n);
     ticks(300);
-    CHECK(tx_count == 2 && last_speed == C5R_SPD_NORMAL && msg_count == 0, "duplicate at normal speed");
-    c5r_speed = C5R_SPD_NORMAL;
+    CHECK(tx_count == 2 && last_speed == C5R_SPD_LEGACY && msg_count == 0, "duplicate in legacy");
+    c5r_speed = C5R_SPD_LEGACY;
 }
 
 int main(void)
 {
     int vok = test_vectors();
+    CHECK(c5r_speed == C5R_SPD_FAST && !strcmp(C5R_SPD_NAMES[0], "LEGACY"), "fast at power-on");
+    c5r_speed = C5R_SPD_LEGACY;         /* the tests of sections 4.1 and 4.2 are about legacy frames */
     test_golay();
     test_text();
     test_addr();

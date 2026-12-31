@@ -1,6 +1,6 @@
-"""Messages between two K1s over the air: fast mode (spec 7) against normal mode.
+"""Messages between two K1s over the air: fast mode (spec 7) against legacy.
 
-  python tools/fast_test.py [--modes FAST,NORMAL] [--rounds 25] [--drive A88] [--gain 5F]
+  python tools/fast_test.py [--modes FAST,LEGACY] [--rounds 25] [--drive A88] [--gain 5F]
 
 Every round sends one message with ACK each way in every mode, the modes taking turns. Printed per
 mode and direction: delivered at all, delivered by the first transmission, median time from the
@@ -80,7 +80,7 @@ class Pair:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--modes", default="FAST,NORMAL")
+    ap.add_argument("--modes", default="FAST,LEGACY")
     ap.add_argument("--rounds", type=int, default=25)
     ap.add_argument("--drive", help="REG_36 of both transmitters (hex)")
     ap.add_argument("--gain", help="weaken both receivers: amplifier off, fixed REG_13 value such as 005F")
@@ -109,7 +109,7 @@ def main():
         for i in range(a.rounds):
             for m in a.modes.split(","):
                 for s, d in (names, names[::-1]):
-                    p.r[s].cmd(f"!SPEED {m}", ("!SPEED", "!ERR"))    # a release build: always normal
+                    p.r[s].cmd(f"!SPEED {m}", ("!SPEED", "!ERR"))    # an old release: always legacy
                     p.n += 1
                     if a.gain:
                         for r in p.r.values():
@@ -127,7 +127,7 @@ def main():
                   f"first try {sum(x[1] == 1 and x[3] is not None for x in v)}, to !MSG {med(2):.2f} s, to !ACK {med(3):.2f} s", flush=True)
     finally:
         for n in names:
-            p.r[n].cmd("!SPEED NORMAL", ("!SPEED", "!ERR"))
+            p.r[n].cmd("!SPEED LEGACY", ("!SPEED", "!ERR"))
             if a.gain:
                 p.r[n].cs("!CSLNA 3")
                 p.reg(n, 0x7E, 0x303E)

@@ -1,4 +1,4 @@
-"""Does listening for fast frames cost normal ones? Radio 7 sends normal CQ frames, radio 6 receives.
+"""Does listening for fast frames cost legacy ones? Radio 7 sends legacy CQ frames, radio 6 receives.
 
   python tools/listen_cost.py COUNT DRIVE[,DRIVE..] [KNOBS | release]
 
@@ -32,7 +32,7 @@ def main():
     t_id = time.monotonic()
     n = int(time.time()) % 1000
     try:
-        tx.cmd("!SPEED NORMAL", ("!SPEED",))
+        tx.cmd("!SPEED LEGACY", ("!SPEED",))
         tx.cmd(f"!TXD {a.txd}", ("!OK",))
         if a.gain:
             K.GAIN = int(a.gain, 16)

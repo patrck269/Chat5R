@@ -50,6 +50,7 @@ class Radio(P.Radio):
         P.RADIOS[name] = (PORTS.get(name, name), 115200)
         self.raw = None
         super().__init__(name)
+        self.cmd("!SPEED LEGACY", ("!SPEED", "!ERR"))   # tests choose fast mode themselves
 
     def _reader(self):
         buf = b""

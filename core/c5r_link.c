@@ -47,9 +47,9 @@ uint16_t c5r_rpt_delay_ms;
 uint16_t c5r_busylim_s[2] = {10, 60};
 uint16_t c5r_txd_mode[2] = {300, 700};
 #ifdef C5R_FAST
-uint8_t c5r_speed, c5r_tx_speed, c5r_rx_speed;
+uint8_t c5r_speed = C5R_SPD_FAST, c5r_tx_speed, c5r_rx_speed;
 const char *const C5R_SPD_NAMES[C5R_SPD_N] = {
-    "NORMAL", "FAST",
+    "LEGACY", "FAST",
 #ifdef C5R_LR
     "LR1200", "LR300",
 #endif
@@ -146,6 +146,18 @@ uint8_t c5r_link_busy(void)
     return out.state != O_IDLE;
 }
 
+#ifdef C5R_FAST
+uint8_t c5r_speed_now(void)
+{
+    return c5r_rpt ? C5R_SPD_LEGACY : c5r_speed;    /* a repeater passes audio, not the carrier */
+}
+
+uint8_t c5r_link_fast_wait(void)
+{
+    return out.state == O_WAIT && out.speed == C5R_SPD_FAST;
+}
+#endif
+
 static void lbt_reset(lbt_t *l)
 {
     l->clear_ms = 0;
@@ -188,7 +200,7 @@ static void finish(uint8_t st, c5r_call_t call, uint8_t ssid)
     out.state = O_IDLE;
 #ifdef C5R_LR
     if (st != C5R_ST_SENT)
-        out.speed = C5R_SPD_NORMAL;
+        out.speed = C5R_SPD_LEGACY;
 #endif
     c5r_port_on_status(st, id, call, ssid);
 }
@@ -208,14 +220,10 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
         memcpy(out.payload, payload, h->len);
     out.tries = 0;
 #ifdef C5R_FAST
-    /* broadcasts go at normal speed, so that every station gets them; a repeater passes
-     * audio, not the carrier */
-    out.speed = C5R_SPD_NORMAL;
-    if (c5r_speed == C5R_SPD_FAST && !c5r_rpt && !is_cq(h->dst))
-        out.speed = C5R_SPD_FAST;
+    out.speed = c5r_speed_now();
 #ifdef C5R_LR
-    if (c5r_speed > C5R_SPD_FAST && h->type == C5R_TEXT)
-        out.speed = c5r_speed;
+    if (out.speed > C5R_SPD_FAST && h->type != C5R_TEXT)
+        out.speed = C5R_SPD_LEGACY;
 #endif
 #endif
     start_access();
@@ -238,10 +246,6 @@ int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
         return C5R_ERR_BADCALL;
     if (out.state != O_IDLE)
         return C5R_ERR_QFULL;
-#ifdef C5R_LR
-    if (c5r_rpt && c5r_speed > C5R_SPD_FAST)
-        return C5R_ERR_RPT;
-#endif
     memset(&h, 0, sizeof h);
     h.len = c5r_text_encode(text, payload, &h.enc);
     if (!h.len)
@@ -386,7 +390,7 @@ void c5r_link_tx_done(void)
     uint8_t which = tx_active;
     tx_active = TX_NONE;
 #ifdef C5R_FAST
-    c5r_tx_speed = C5R_SPD_NORMAL;
+    c5r_tx_speed = C5R_SPD_LEGACY;
 #endif
     if (which != TX_OUT || out.state != O_TX)
         return;
@@ -402,7 +406,7 @@ void c5r_link_tx_done(void)
     out.wait_start = now;
     out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
 #ifdef C5R_FAST
-    if (out.speed)
+    if (out.speed && !is_cq(out.h.dst))
         out.t = now + FAST_ACK_WAIT_MS;
 #endif
 }
@@ -454,8 +458,8 @@ void c5r_link_tick(uint16_t ms)
             out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
         if (due(out.t)) {
 #ifdef C5R_FAST
-            if (out.speed) {            /* no answer: again at normal speed (spec 7) */
-                out.speed = C5R_SPD_NORMAL;
+            if (out.speed && !is_cq(out.h.dst)) {   /* no answer: again in legacy (spec 7) */
+                out.speed = C5R_SPD_LEGACY;
                 start_access();
                 break;
             }
@@ -490,10 +494,11 @@ static void respond(uint8_t type, const c5r_hdr_t *rx, uint8_t bcast)
     resp.sense = bcast ? S_BCAST : c5r_rpt ? S_RPT : S_NONE;
     resp.due = now + ACK_DELAY_MS;
 #ifdef C5R_FAST
-    resp.speed = C5R_SPD_NORMAL;
-    if (c5r_rx_speed == C5R_SPD_FAST && resp.sense == S_NONE) {
+    resp.speed = C5R_SPD_LEGACY;
+    if (c5r_rx_speed == C5R_SPD_FAST && !c5r_rpt) {     /* in the speed it was asked */
         resp.speed = C5R_SPD_FAST;
-        resp.due = now + FAST_ACK_DELAY_MS;
+        if (!bcast)
+            resp.due = now + FAST_ACK_DELAY_MS;
     }
 #endif
     resp.limit = now + BCAST_ANSWER_MS;

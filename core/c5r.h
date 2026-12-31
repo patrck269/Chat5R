@@ -89,7 +89,7 @@ int c5r_text_decode(uint8_t enc, const uint8_t *p, uint8_t n, char *out);
 enum {
     C5R_ST_ACK = 1, C5R_ST_SENT, C5R_ST_PONG, C5R_ST_FAIL_NOACK, C5R_ST_FAIL_BUSY
 };
-enum { C5R_ERR_BADCALL = -1, C5R_ERR_TOOLONG = -2, C5R_ERR_QFULL = -3, C5R_ERR_RPT = -4 };
+enum { C5R_ERR_BADCALL = -1, C5R_ERR_TOOLONG = -2, C5R_ERR_QFULL = -3 };
 
 extern c5r_call_t c5r_my_call;
 extern uint8_t c5r_my_ssid;
@@ -105,19 +105,23 @@ void c5r_link_tx_done(void);
 int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text);
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
 #ifdef C5R_FAST
-/* Speeds beside normal FFSK: direct FSK of the carrier (spec sections 7 and 8) */
+/* How a station sends (spec sections 7 and 8) */
 enum {
-    C5R_SPD_NORMAL,
-    C5R_SPD_FAST,                    /* 4800 baud: TEXT and PING to a station, their ACK and PONG */
+    C5R_SPD_LEGACY,                  /* FFSK 1200/1800, every station */
+    C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on */
 #ifdef C5R_LR
     C5R_SPD_LR1200, C5R_SPD_LR300,   /* long range: TEXT, sent once. C5R_ST_SENT follows the
                                       * transmission; C5R_ST_ACK if the ACK arrives before the next
-                                      * message is queued. C5R_ERR_RPT in repeater mode. */
+                                      * message is queued. */
 #endif
     C5R_SPD_N
 };
 extern const char *const C5R_SPD_NAMES[C5R_SPD_N];
-extern uint8_t c5r_speed;            /* how this station sends; what it receives does not depend on it */
+extern uint8_t c5r_speed;            /* the user's choice; what is received does not depend on it */
+uint8_t c5r_speed_now(void);         /* the speed in use: always legacy in repeater mode */
+/* A fast answer may arrive: ACK, PONG, or the PONGs to a broadcast PING for 8 s. The port listens
+ * for fast frames all that time. */
+uint8_t c5r_link_fast_wait(void);
 extern uint8_t c5r_tx_speed;         /* speed of the transmission handed to c5r_port_tx */
 extern uint8_t c5r_rx_speed;         /* set by the port before c5r_link_on_frame */
 #endif

@@ -489,12 +489,12 @@ messages of 2 to 66 characters, both directions:
 | tight loop, repeated interrupts ignored (used) | 79/80 |
 
 In the last two rows no received frame had a wrong payload bit before error correction. The second cause was
-the normal receiver itself: after a false sync in noise it waited for a whole header, deaf for
+the legacy receiver itself: after a false sync in noise it waited for a whole header, deaf for
 about 0.3 s. Now the first 8 bytes decide, after 53 ms.
 
-### Fast against normal
+### Fast against legacy
 
-| | Fast | Normal |
+| | Fast | Legacy |
 |---|---|---|
 | Strong, 50 messages each way: first try | 100/100 | 98/100 |
 | the same: delivered | 100/100 | 100/100 |
@@ -507,12 +507,12 @@ about 0.3 s. Now the first 8 bytes decide, after 53 ms.
 So fast mode has the same range. The time includes listening before talking (0.1 to 0.45 s). A
 lead-in of 20 and of 30 ms worked too (29/30 each, 40 ms 30/30); 40 ms is used.
 
-To a K1 with the release firmware of the same day: 25/25 delivered through the repetition at normal speed,
-`!MSG` after 2.67 s and `!ACK` after 3.72 s (normal mode: 1.64 and 2.69 s). From it: 50/50.
+To a K1 with the release firmware of the same day: 25/25 delivered through the repetition in legacy,
+`!MSG` after 2.67 s and `!ACK` after 3.72 s (legacy: 1.64 and 2.69 s). From it: 50/50.
 
-### What listening for fast frames costs normal ones
+### What listening for fast frames costs legacy ones
 
-Normal CQ frames from one K1; the other switched the listening on and off (`!REG 82`) from frame to
+Legacy CQ frames from one K1; the other switched the listening on and off (`!REG 82`) from frame to
 frame. "Late": the receiver is retuned at a random moment, so it meets the carrier anywhere in the
 lead-in.
 
@@ -533,4 +533,29 @@ A fast frame's sync end is known to about 1 ms from its FIFO events. Difference 
 receiver's stamp and the sender's, both directions averaged (which cancels the clocks' offset):
 -1.0 ms, corrected by 1 ms in the firmware.
 
-Not measured: a narrow channel, real distance, moving stations, more than two stations.
+### Broadcasts in fast mode, 2026-12-31
+
+Nothing repeats a CQ, so here the first try is all there is. Same bench; `tools/cq_test.py`. The test build
+now also starts a transmission at the reduced drive (before, the first 25 ms at normal power told the
+receiver to listen for a fast frame, which hid the next point).
+
+- Strong signal: 466/469 and 469/469 fast CQs of 40 characters, one every 2 s for 15 minutes.
+- A receiver has to notice the carrier before it listens for a fast frame. With a threshold of 10 dB above
+  the idle RSSI it did not at the weakest level where legacy frames still arrive: fast 0/6, legacy 6/6.
+  The threshold is now 5 dB: fast 31/40, legacy 39/40 there (signal 8 dB above idle), and 0/10 for both
+  one step below. So a fast CQ reaches a little less far, about 1 to 2 dB.
+- Cost for legacy frames at that level: 40/40 with the listening at 5 dB, 38/40 without any.
+- False starts: none in 11 minutes on 144.930 MHz with the normal receive gain (idle RSSI within
+  -1.5 and +2 dB of its median), none in 20 s on 145.570 even at 4 dB.
+- Broadcast PING in fast mode: answered 11/12. Four answers in a row, 0, 30 or 100 ms apart plus the
+  lead-in: 60/60 (at 0 and 30 ms only 21/40 before the receiver noticed gaps between carriers while listening).
+  A legacy CQ during those 8 s: 10/10.
+- Narrow channel, 10 each way: 20/20 fast (18 at the first try), 10/10 legacy. Longest message (96
+  characters): 40/40 fast at the first try, wide and narrow; `!ACK` after 0.96 to 1.00 s, legacy 3.0 to 3.1 s.
+- The message beep makes the radio deaf for 0.34 s, and a fast frame's lead-in is too short to
+  survive that. Beeping 0.4 s after a fast message cost the second of two CQs in 4 to 9 of 10 cases and
+  5 of 20 messages sent right after an ACK. Now it comes 1 s after the last fast message, later while the
+  channel is busy: 10/10 and 20/20. A fast CQ that starts 1.0 to 1.3 s after another can still be lost.
+- Two K1s restarted at the same moment, three times: each kept its COM port.
+
+Not measured: real distance, moving stations, more than two stations.

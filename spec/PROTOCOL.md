@@ -340,7 +340,7 @@ section 2.1.1 (a name of up to 10 characters).
 | `!CQ <text>` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!PING <CALL-ssid>` | `!QUEUED <id>` | `!PONG <id> <CALL-ssid>` or `!FAIL <id> NOACK\|BUSY` |
 | `!PING CQ` | `!QUEUED <id>` | one `!PONG <id> <CALL-ssid>` per station that answers, then `!SENT <id>` (or `!FAIL <id> BUSY`) |
-| `!SPEED [NORMAL\|FAST\|LR1200\|LR300]` | `!SPEED <speed>`: how this station sends from now on, until power-off (sections 7, 8). Only in builds with those modes, else `!ERR BADCMD`; `!SEND` in repeater mode answers `!ERR RPT` with a long-range speed | |
+| `!SPEED [LEGACY\|FAST]` | `!SPEED <speed>`: the speed in use, after choosing one if given (until power-off, section 7). `LEGACY` in repeater mode whatever was chosen. `!ERR BADCMD` on stations with one speed | |
 | `!CLOCK` | `!CLOCK <shared ms> <synced 0\|1> [<minute of day, 0–1439>]` (the last field when the time of day is known, section 4.1) | |
 | `!CLOCK SYNC` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!CLOCK TOD <ms>` | `!OK`; `!ERR BADCMD` if missing, malformed or above 86399999. Sets the time of day, ms since local midnight, as of now; transmits nothing | |
@@ -357,7 +357,7 @@ With trace on, every received frame whose header decodes also gives
 instant (section 4.1). Trace is off at power-on, except in test builds. Devices short of
 flash may leave `!CLOCK TRACE` to test builds (the UV-K5 V1 release does; it answers
 `!ERR BADCMD`).
-Errors: `!ERR BADCMD|BADCALL|TOOLONG|QFULL|RPT` (one outgoing message at a time).
+Errors: `!ERR BADCMD|BADCALL|TOOLONG|QFULL` (one outgoing message at a time).
 
 Default station addresses used by the reference build: PC/Digirig `N0CALL-0`, UV-K1
 `N0CALL-1`, ESP32 modem `N0CALL-3`, UV-K5 V1 `N0CALL-5`.
@@ -369,29 +369,37 @@ clear in every frame header and is decodable with this document. On bands that r
 identification, such as amateur bands, the source name must carry the station's callsign
 (for example `N0CALL` or `N0CALL-PC`); usernames are for bands that need no callsign.
 
-## 7. Fast mode (optional)
+## 7. Speeds: legacy and fast
 
-The frames of section 2, unchanged, at 4800 baud between stations close enough to each other. A
-station needs it neither to send nor to receive anything else in this document.
+A station sends in one of two speeds, chosen by its user. **Legacy** is the physical layer of section 1
+and is understood by every station. **Fast** carries the frames of section 2, unchanged, at 4800 baud,
+between stations that have it (today the UV-K1) and are close enough to each other; those start up in
+fast mode. A station without fast mode needs nothing of this section.
 
 - **Physical layer**: binary FSK of the carrier itself, not of an audio tone: 4800 baud, bit 1 = the
   higher frequency, tone spacing 4.7 kHz (±0.5 kHz) centred on the channel, 8 kHz wide. Preamble,
   sync, frame and fill are those of section 1 and take 1/4 of the time (preamble and sync 33.3 ms).
-  Lead-in: 40 ms of unmodulated carrier. Not through repeaters: they pass audio.
-- **What is sent fast**: TEXT and PING to one station when the user chose fast mode, and the ACK or
-  PONG to a frame that arrived fast, whatever the answering station's own choice. Everything to `CQ`
-  (TEXT, PING, TIME) and everything in repeater mode is sent at normal speed, so every station gets
-  it.
-- **Answer**: 30 ms after the frame ends, without listening first.
-- **Fallback**: the sender waits 400 ms after its transmission. With no answer it sends the same
-  frame (same id) again at normal speed, with the channel access of section 4 and without a back-off
-  first, and from there on the rules of section 4 apply: 3 retries for a TEXT, none for a PING. So a
-  station without fast mode, or too far away for it, gets the message about 2 s later. A receiver
-  that had the fast frame but whose ACK was lost sees a duplicate and acknowledges it again.
-- **Receiving both**: a chip modem hears one modulation at a time. Receivers listen for normal frames
+  Lead-in: 40 ms of unmodulated carrier.
+- **What is sent fast**: everything a station starts itself in fast mode: TEXT and PING to a station or
+  to `CQ`, and TIME. Answers (ACK, PONG, a TIME that answers) go back in the speed of the frame they
+  answer, whatever the answering station's own choice.
+- **Repeater mode** (section 4.2) is always legacy, because repeaters pass audio. The user's choice
+  applies again on the next simplex channel.
+- **Answer to one station**: 30 ms after the frame ends, without listening first.
+- **Fallback**: the sender of a TEXT or PING to one station waits 400 ms after its transmission. With no
+  answer it sends the same frame (same id) again in legacy, with the channel access of section 4 and
+  without a back-off first, and from there on the rules of section 4 apply: 3 retries for a TEXT, none
+  for a PING. So a station without fast mode, or too far away for it, gets the message about 2 s later.
+  A receiver that had the fast frame but whose ACK was lost sees a duplicate and acknowledges it again.
+- **No fallback for `CQ`**: nobody confirms a broadcast, so it is sent once, in the chosen speed. Stations
+  without fast mode do not get a fast one.
+- **Broadcast PING**: answers are spread out as in section 4, and the sender listens for 8 s.
+- **Receiving both**: a chip modem hears one modulation at a time. Receivers listen for legacy frames
   and for fast ones only in the first 120 ms after a carrier appears on a channel that was quiet for
-  80 ms, and for 250 ms after their own fast transmission. A normal frame's lead-in is long enough
-  for that; a station whose `!TXD` is below 200 ms may be missed by them.
+  80 ms. A legacy frame's lead-in is long enough for that; a station whose `!TXD` is below 200 ms may be
+  missed by them. While a station waits for fast answers (400 ms, or 8 s after a broadcast PING) it
+  listens for fast frames all the time, and for legacy ones when a carrier has lasted 100 ms without a
+  fast frame.
 
 ## 8. Long range (experimental)
 
@@ -402,7 +410,7 @@ SDR). TEXT only, sent once.
   254 Hz. Lead-in 100 ms. Receivers should accept a carrier up to 1.5 kHz off.
 - The header's S bit and time are always 0: at 300 baud the frame's reference instant is not worth
   stamping, and a constant field makes false headers rarer.
-- Channel access as in section 4. A TEXT to a station has "ack requested" set; its ACK is a normal
+- Channel access as in section 4. A TEXT to a station has "ack requested" set; its ACK is a legacy
   frame (section 4). The sender does not repeat the message: it reports it as sent, and as
   acknowledged if the ACK arrives before it sends the next one.
 - Test vectors: `spec/vectors-longrange.json` (every byte on air, preamble included).
