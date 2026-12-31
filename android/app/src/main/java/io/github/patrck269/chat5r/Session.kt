@@ -69,6 +69,8 @@ class Session(private val out: Out) {
     private data object Probe : Command
     private data object AskClock : Command
     private class SetTime(val timeOfDay: Long) : Command
+    private data object AskSpeed : Command
+    private class SetSpeed(val speed: String) : Command
     private class Send(val message: Outgoing) : Command
 
     private var up = false
@@ -87,6 +89,17 @@ class Session(private val out: Out) {
     private var timeSetAt = 0L
     private var timeOffset = 0L                 // time of day minus session time when it was set
     private var timeRefused = false             // older firmware, until the next connection
+
+    private enum class Legacy { UNSURE, CONFIRMED, FAILED }
+
+    private var legacyWanted = false            // by a range test
+    private var legacy = Legacy.UNSURE
+    private var speed: String? = null           // the radio's last answer in this connection
+    private var speedBefore: String? = null     // to be put back after the range test
+    private var speedUnanswered = 0
+
+    /** The radio did not confirm legacy speed. Nothing is sent until [releaseLegacy]. */
+    val legacyFailed get() = legacyWanted && legacy == Legacy.FAILED
 
     private val queue = ArrayDeque<Outgoing>()
     private var retryAt = 0L
@@ -120,6 +133,20 @@ class Session(private val out: Out) {
         }
     }
 
+    /** From now on messages only go out in legacy speed. */
+    fun requireLegacy() {
+        legacyWanted = true
+        legacy = Legacy.UNSURE
+        speedUnanswered = 0
+    }
+
+    /** Puts the radio's speed back, unless the radio is gone: it stays as it is then. */
+    fun releaseLegacy(now: Long) {
+        legacyWanted = false
+        if (!ready) speedBefore = null
+        pump(now)
+    }
+
     fun linkUp(now: Long) {
         up = true
         identifyTries = 0
@@ -130,6 +157,9 @@ class Session(private val out: Out) {
         if (ready) lostAt = now
         up = false
         ready = false
+        speed = null                // it may restart meanwhile, and then has its own again
+        if (legacy == Legacy.CONFIRMED) legacy = Legacy.UNSURE
+        if (!legacyWanted) speedBefore = null
         (command as? Send)?.let { finish(it.message, Status.FAILED, Failure.NO_REPLY) }
         command = null
     }
@@ -165,6 +195,16 @@ class Session(private val out: Out) {
                 out.log("radio's time of day set to $shown")
                 probe(now)              // tells whether it is on a repeater channel
             }
+            is Line.Speed -> if (current == AskSpeed || current is SetSpeed) {
+                command = null
+                speed = line.name
+                speedUnanswered = 0
+                out.log("radio's speed is ${line.name}")
+                if (legacyWanted && current == AskSpeed) speedBefore = line.name
+                if (legacyWanted && current is SetSpeed && current.speed == LEGACY) {
+                    legacy = if (line.name == LEGACY) Legacy.CONFIRMED else Legacy.FAILED
+                }
+            }
             is Line.Queued -> if (current is Send) {
                 command = null
                 refusedSince = null
@@ -189,6 +229,14 @@ class Session(private val out: Out) {
                     out.log("radio does not take the time of day: ${line.reason}")
                     timeRefused = true
                     probe(now)
+                }
+                AskSpeed, is SetSpeed -> {
+                    command = null
+                    speedUnanswered = 0
+                    out.log("radio does not take the speed command: ${line.reason}")
+                    // Firmware that does not know the question has legacy speed only.
+                    val legacyOnly = current == AskSpeed && line.reason == "BADCMD"
+                    legacy = if (legacyOnly) Legacy.CONFIRMED else Legacy.FAILED
                 }
                 else -> {}
             }
@@ -222,6 +270,10 @@ class Session(private val out: Out) {
                 return
             }
             else -> if (now - commandAt >= REPLY_MS) {
+                if (legacyWanted && (command == AskSpeed || command is SetSpeed) && ++speedUnanswered >= SPEED_TRIES) {
+                    out.log("radio does not answer the speed command")
+                    legacy = Legacy.FAILED
+                }
                 restart(now)
                 return
             }
@@ -260,6 +312,8 @@ class Session(private val out: Out) {
             abandon(Failure.OTHER_RADIO, Failure.DISCONNECTED_SENT)
             overdue.clear()
             clock = null
+            legacyWanted = false        // the range test ends, and this radio's speed is its own
+            speedBefore = null
         }
         // The K1 often loses USB while it transmits, and the result with it. If it is still busy
         // with this message, it refuses the next one for now.
@@ -301,13 +355,39 @@ class Session(private val out: Out) {
         return jump in TIME_JUMP_MS..DAY_MS - TIME_JUMP_MS
     }
 
+    private fun askSpeed(now: Long) {
+        run(AskSpeed, now)
+        out.write("!SPEED")
+    }
+
+    private fun setSpeed(speed: String, now: Long) {
+        run(SetSpeed(speed), now)
+        out.write("!SPEED $speed")
+    }
+
+    /**
+     * Brings the radio to the speed it should have; false while messages have to wait for that. A
+     * message on air is not affected: the radio fixes its speed when it accepts it.
+     */
+    private fun speedSettled(now: Long): Boolean {
+        val before = speedBefore
+        if (legacyWanted) {
+            if (legacy == Legacy.UNSURE) if (before == null) askSpeed(now) else setSpeed(LEGACY, now)
+            return legacy == Legacy.CONFIRMED
+        }
+        speedBefore = null
+        if (before == null || before == speed) return true
+        setSpeed(before, now)
+        return false
+    }
+
     private fun restart(now: Long) {
         linkDown(now)
         out.reopen()
     }
 
     private fun pump(now: Long) {
-        if (!ready || command != null || onAir != null || now < retryAt) return
+        if (!ready || command != null || !speedSettled(now) || onAir != null || now < retryAt) return
         if (queue.isEmpty()) {
             if (timeDue(now)) setTime(now)
             return
@@ -396,5 +476,6 @@ class Session(private val out: Out) {
         const val DISCONNECT_MS = 60_000L
         const val TIME_REPEAT_MS = 10 * 60_000L
         const val TIME_JUMP_MS = 1_000L
+        const val SPEED_TRIES = 2
     }
 }

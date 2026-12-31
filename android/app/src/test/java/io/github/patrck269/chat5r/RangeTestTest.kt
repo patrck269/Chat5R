@@ -21,15 +21,17 @@ class RangeTestTest {
 
     private val session = Session(object : Session.Out {
         override fun write(line: String) {
-            if (line.startsWith("!CQ") || line.startsWith("!SEND")) sent += now to line
-            if (line == "!RPT") probed = true
-            if (line == "!CLOCK") clockAsked = true
-            if (line.startsWith("!CLOCK TOD ")) {
-                timeSent = true
-                timesSet += now
+            val message = line.startsWith("!CQ") || line.startsWith("!SEND")
+            if (message) {
+                sent += now to line
+                sentIn += speed
+            } else if (line.isNotEmpty() && line != "!INFO") {
+                asked = line
             }
+            if (message || line.startsWith("!SPEED")) talk += line.split(' ').take(4).joinToString(" ")
+            if (line.startsWith("!CLOCK TOD ")) timesSet += now
         }
-        override fun reopen() = Unit
+        override fun reopen() { reopened++ }
         override fun ready(info: Line.Info) = Unit
         override fun wrongVersion(info: Line.Info) = Unit
         override fun status(row: Long, status: Status, failure: Failure?) {
@@ -40,9 +42,15 @@ class RangeTestTest {
         override fun timeOfDay() = (now + zone).mod(DAY_MS)
         override fun log(event: String) = Unit
     })
-    private var probed = false
-    private var clockAsked = false
-    private var timeSent = false
+    private var asked: String? = null                       // any other command without an answer yet
+    private var reopened = 0
+    private var speed: String? = "FAST"                     // the radio's; null: it has only one
+    private val sentIn = ArrayList<String?>()               // speed of each message in [sent]
+    private val talk = ArrayList<String>()                  // speeds and messages, without positions
+    private var speedAnswer: (String?) -> String? = { new ->
+        if (speed != null && new != null) speed = new
+        if (speed == null) "!ERR BADCMD" else "!SPEED $speed"
+    }
     private val timesSet = ArrayList<Long>()
     private var zone = 0L
     private var gps: (() -> Fix?) = { Fix(12.345671, -98.765432, 7.6f, now) }
@@ -56,22 +64,35 @@ class RangeTestTest {
     private fun radio(vararg lines: String) = lines.forEach { session.line(it, now) }
 
     private fun reply() {
-        if (clockAsked) {
-            clockAsked = false
-            radio("!CLOCK $now 0")
+        while (true) {
+            val line = asked
+            asked = null
+            if (line != null) {
+                when {
+                    line == "!CLOCK" -> radio("!CLOCK $now 0")
+                    line == "!RPT" -> radio("!RPT 0 0")
+                    line.startsWith("!SPEED") -> radio(speedAnswer(line.substringAfter(' ', "").ifEmpty { null }) ?: return)
+                    else -> radio("!OK")
+                }
+            } else if (received < sent.size) {
+                received++
+                radio(*answer(++id).toTypedArray())
+            } else {
+                return
+            }
         }
-        if (timeSent) {
-            timeSent = false
-            radio("!OK")
-        }
-        if (probed) {
-            probed = false
-            radio("!RPT 0 0")
-        }
-        while (received < sent.size) {
-            received++
-            radio(*answer(++id).toTypedArray())
-        }
+    }
+
+    private fun drop(restart: Boolean = false) {
+        session.linkDown(now)
+        pass(1_500)
+        if (restart) speed = "FAST"
+        connect()
+    }
+
+    private fun stop() {
+        test.stop(now)
+        reply()
     }
 
     private fun connect(address: String = "N0CALL-1") {
@@ -108,7 +129,7 @@ class RangeTestTest {
             session.tick(now)
             step()
         }
-        if (stopped != null) test.stop()
+        if (stopped != null) stop()
     }
 
     private fun times() = sent.map { it.first - start }
@@ -298,7 +319,7 @@ class RangeTestTest {
         session.submit(Outgoing(100, "N0CALL-6", "first"), now)
         reply()
         begin()
-        test.stop()
+        test.stop(now)
         assertEquals("FAILED WITHDRAWN", status[0])
         radio("!ACK $id")
         session.tick(now + 5_000)
@@ -309,7 +330,7 @@ class RangeTestTest {
     @Test fun stopLetsAMessageOnAirFinish() {
         answer = { listOf("!QUEUED $it") }
         begin("N0CALL-5")
-        test.stop()
+        test.stop(now)
         assertEquals("SENDING", status[0])
         radio("!ACK $id")
         assertEquals("DELIVERED", status[0])
@@ -318,11 +339,180 @@ class RangeTestTest {
     @Test fun messageRefusedAfterStopIsNotTriedAgain() {
         answer = { emptyList() }
         begin()
-        test.stop()
+        test.stop(now)
         radio("!ERR QFULL")
         assertEquals("FAILED WITHDRAWN", status[0])
         session.tick(now + 3_000)
         assertEquals(1, sent.size)
+    }
+
+    @Test fun fastRadioIsSwitchedToLegacyAndBack() {
+        begin()
+        pass(30_000)
+        assertEquals(listOf("!SPEED", "!SPEED LEGACY", "!CQ RANGE 1 12.34567,-98.76543", "!CQ RANGE 2 12.34567,-98.76543"), talk)
+        assertEquals(listOf("LEGACY", "LEGACY"), sentIn)
+        assertEquals(listOf(0L, 30_000L), times())
+        talk.clear()
+        stop()
+        session.submit(Outgoing(100, CQ, "hello"), now)
+        reply()
+        pass(20_000)
+        assertEquals(listOf("!SPEED FAST", "!CQ hello"), talk.take(2))
+        assertEquals("FAST", sentIn[2])
+    }
+
+    @Test fun legacyRadioStaysInLegacy() {
+        speed = "LEGACY"
+        begin()
+        pass(1_000)
+        drop(restart = true)
+        pass(30_000)
+        assertEquals(listOf("LEGACY", "LEGACY"), sentIn)
+        stop()
+        assertEquals("LEGACY", speed)
+        assertEquals(
+            listOf("!SPEED", "!SPEED LEGACY", "!CQ RANGE 1 12.34567,-98.76543", "!SPEED LEGACY", "!CQ RANGE 2 12.34567,-98.76543"),
+            talk,
+        )
+    }
+
+    @Test fun olderFirmwareSendsAsBefore() {
+        speed = null
+        begin()
+        pass(30_000)
+        stop()
+        assertEquals(listOf("!SPEED", "!CQ RANGE 1 12.34567,-98.76543", "!CQ RANGE 2 12.34567,-98.76543"), talk)
+        assertEquals(listOf(0L, 30_000L), times())
+    }
+
+    @Test fun legacyIsSetAgainAfterEveryDrop() {
+        begin()
+        for (restart in listOf(true, false, true)) {
+            pass(1_000)
+            drop(restart)
+            pass(27_500)
+        }
+        assertEquals(List(4) { "LEGACY" }, sentIn)
+        assertEquals((0..3).map { it * 30_000L }, times())
+        assertEquals(4, talk.count { it == "!SPEED LEGACY" })
+        stop()
+        assertEquals("the one from before the test", "FAST", speed)
+    }
+
+    @Test fun nothingIsChangedWhenTheTestEndedWhileTheRadioWasGone() {
+        begin()
+        session.linkDown(now)
+        stop()
+        talk.clear()
+        connect()
+        now += 500
+        session.tick(now)
+        reply()
+        assertEquals(emptyList<String>(), talk)
+
+        begin()
+        session.linkDown(now)
+        pass(60_000)
+        assertEquals(RangeStop.RADIO_GONE, stopped)
+        talk.clear()
+        connect()
+        assertEquals(emptyList<String>(), talk)
+    }
+
+    @Test fun anotherRadiosSpeedIsLeftAlone() {
+        begin()
+        session.linkDown(now)
+        talk.clear()
+        connect("N0CALL-2")
+        pass(1_000)
+        assertEquals(RangeStop.OTHER_RADIO, stopped)
+        assertEquals(emptyList<String>(), talk)
+    }
+
+    @Test fun nothingIsSentWithoutConfirmedLegacy() {
+        val refusals = listOf<(String?) -> String>(
+            { "!SPEED FAST" },
+            { if (it == null) "!SPEED FAST" else "!ERR BADCMD" },
+            { "!ERR QFULL" },
+        )
+        for (refusal in refusals) {
+            speedAnswer = refusal
+            begin()
+            pass(500)
+            assertEquals(RangeStop.NO_LEGACY, stopped)
+            assertEquals(0, sent.size)
+            assertEquals("FAILED WITHDRAWN", status[rows.size - 1L])
+        }
+        assertTrue("nothing to put back", talk.none { it == "!SPEED FAST" })
+        session.submit(Outgoing(100, CQ, "hello"), now)
+        assertEquals("ordinary messages go on", 1, sent.size)
+    }
+
+    @Test fun legacyNotConfirmedAfterADropEndsTheTest() {
+        begin()
+        pass(1_000)
+        speedAnswer = { "!SPEED FAST" }
+        drop(restart = true)
+        pass(60_000)
+        assertEquals(RangeStop.NO_LEGACY, stopped)
+        assertEquals(1, sent.size)
+    }
+
+    @Test fun radioThatDoesNotAnswerTheSpeedIsAskedTwice() {
+        speedAnswer = { null }
+        begin()
+        pass(5_000)
+        assertNull(stopped)
+        assertEquals(1, reopened)
+        connect()
+        pass(5_000)
+        assertEquals(RangeStop.NO_LEGACY, stopped)
+        assertEquals(0, sent.size)
+        assertEquals(listOf("!SPEED", "!SPEED"), talk)
+    }
+
+    @Test fun stopWhileTheSpeedIsBeingChanged() {
+        connect()
+        speedAnswer = { null }
+        begin()
+        test.stop(now)
+        radio("!SPEED FAST")
+        assertEquals("only asked so far", listOf("!SPEED"), talk)
+
+        talk.clear()
+        begin()
+        radio("!SPEED FAST")
+        test.stop(now)
+        assertEquals(listOf("!SPEED", "!SPEED LEGACY"), talk)
+        radio("!SPEED LEGACY")
+        assertEquals("!SPEED FAST", talk.last())
+        radio("!SPEED FAST")
+        assertEquals(3, talk.size)
+        assertEquals(0, sent.size)
+    }
+
+    @Test fun stopWithAMessageOnAirPutsTheSpeedBackAtOnce() {
+        answer = { listOf("!QUEUED $it") }
+        begin("N0CALL-5")
+        stop()
+        assertEquals("FAST", speed)
+        radio("!ACK $id")
+        assertEquals("DELIVERED", status[0])
+    }
+
+    @Test fun newTestBeforeTheSpeedIsBack() {
+        begin()
+        val answering = speedAnswer
+        speedAnswer = { null }
+        stop()
+        speedAnswer = answering
+        begin()
+        speed = "FAST"
+        radio("!SPEED FAST")            // the first test's
+        reply()
+        assertEquals(listOf("LEGACY", "LEGACY"), sentIn)
+        stop()
+        assertEquals("FAST", speed)
     }
 
     @Test fun onlyRangeMessagesAreKeptFromBeingSentAgain() {

@@ -14,11 +14,12 @@ import android.util.Log
  *   adb shell am broadcast -n io.github.patrck269.chat5r/.SimReceiver --es do plug
  *
  * do = plug | other | unplug | stock | locked | refuse | silent | busy | off | msg | cq |
- *      drops | restarts | steady | older | newer
+ *      drops | restarts | steady | older | newer | fast | legacy | stuck
  * other plugs in a second radio with another address.
  * drops: from now on every transmission interrupts USB for 1.3 s, as a K1's own signal does;
  * restarts: the radio also restarts then; steady ends both.
- * older: firmware that does not know !CLOCK TOD; newer ends that.
+ * older: firmware that does not know !CLOCK TOD and !SPEED; newer ends that.
+ * fast, legacy: the speed is chosen on the radio's keypad; stuck: it stays fast whatever the app says.
  * msg and cq make a station write: --es from N0CALL-5 --es text "hello"
  */
 class SimReceiver : BroadcastReceiver() {
@@ -66,7 +67,11 @@ class DebugApp : App() {
                 ports.restarts = action == "restarts"
             }
             "steady" -> ports.drops = false
-            "older", "newer" -> ports.radio.takesTime = action == "newer"
+            "older", "newer" -> ports.radio.older = action == "older"
+            "fast", "legacy", "stuck" -> {
+                ports.radio.speed = if (action == "legacy") LEGACY else SimRadio.FAST
+                ports.radio.speedStuck = action == "stuck"
+            }
         }
     }
 }
@@ -120,7 +125,9 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
     private var starts = 0
     private var startedAt = SystemClock.elapsedRealtime()
     private var midnightAt: Long? = null        // null: does not know the time of day
-    var takesTime = true
+    var older = false
+    var speed = FAST
+    var speedStuck = false
 
     fun connect(listener: RadioPort.Listener) {
         this.listener = listener
@@ -137,6 +144,7 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
         starts++
         startedAt = SystemClock.elapsedRealtime()
         midnightAt = null
+        speed = FAST
         busy = false
         nextId = FIRST_ID
     }
@@ -167,6 +175,7 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
             "!INFO" -> emit("!INFO Chat5R 2 K1 sim $address")
             "!RPT" -> emit("!RPT 0 0")
             "!CLOCK" -> clock(p.drop(1))
+            "!SPEED" -> speed(p.getOrNull(1))
             "!CQ" -> queue { id -> after(1500) { finish("!SENT $id") } }
             "!SEND" -> queue { id ->
                 when (p[1].substringAfterLast('-')) {
@@ -198,12 +207,21 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
         if (args.isEmpty()) {
             val minute = midnightAt?.let { " ${(now - it).mod(DAY_MS) / 60_000}" } ?: ""
             emit("!CLOCK ${now - startedAt} 0$minute")
-        } else if (takesTime && args[0] == "TOD" && time != null && time in 0 until DAY_MS) {
+        } else if (!older && args[0] == "TOD" && time != null && time in 0 until DAY_MS) {
             midnightAt = now - time
             emit("!OK")
         } else {
             emit("!ERR BADCMD")
         }
+    }
+
+    private fun speed(new: String?) {
+        if (older || new != null && new != FAST && new != LEGACY) {
+            emit("!ERR BADCMD")
+            return
+        }
+        if (new != null && !speedStuck) speed = new
+        emit("!SPEED $speed")
     }
 
     private fun queue(run: (Int) -> Unit) {
@@ -213,6 +231,7 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
         }
         busy = true
         val id = nextId++ and 0xFF
+        Log.i("Chat5R", "simulated radio: transmits $id in ${if (older) LEGACY else speed}")
         emit("!QUEUED $id")
         onTransmit()
         run(id)
@@ -239,6 +258,7 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
 
     companion object {
         private const val FIRST_ID = 200
+        const val FAST = "FAST"
         const val ADDRESS = "N0CALL-1"
         const val OTHER_ADDRESS = "N0CALL-2"
     }

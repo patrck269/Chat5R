@@ -7,12 +7,13 @@ import kotlin.math.roundToInt
 class Fix(val latitude: Double, val longitude: Double, val accuracy: Float, val at: Long)
 
 /** Why a range test ended without the user stopping it. */
-enum class RangeStop { RADIO_GONE, OTHER_RADIO, PERMISSION, LOCATION_OFF, NOT_ALLOWED, APP_CLOSED }
+enum class RangeStop { RADIO_GONE, OTHER_RADIO, NO_LEGACY, PERMISSION, LOCATION_OFF, NOT_ALLOWED, APP_CLOSED }
 
 /**
  * Sends the position to [peer] every 30 s through the radio with [address]. Decides when, with
- * which number and which text; the message itself goes the usual way through [session]. Same rules
- * as there: no threads, no clock, and [tick] comes after the session's.
+ * which number and which text; the message itself goes the usual way through [session], in legacy
+ * speed because a base station may hear no other. Same rules as there: no threads, no clock, and
+ * [tick] comes after the session's.
  */
 class RangeTest(
     val peer: String,
@@ -37,8 +38,13 @@ class RangeTest(
     private var last: Outgoing? = null
     private var dueAt = now
 
+    init {
+        session.requireLegacy()
+    }
+
     /** Returns the reason when the test has to end; [stop] is still to be called then. */
     fun tick(now: Long): RangeStop? {
+        if (session.legacyFailed) return RangeStop.NO_LEGACY
         val connected = session.radio
         if (connected == null) {
             if (now - session.lostAt >= GIVE_UP_MS) return RangeStop.RADIO_GONE
@@ -53,8 +59,9 @@ class RangeTest(
     }
 
     /** Takes back a message the radio does not have yet. One on air finishes. */
-    fun stop() {
+    fun stop(now: Long) {
         last?.let(session::withdraw)
+        session.releaseLegacy(now)
     }
 
     private fun send(now: Long) {

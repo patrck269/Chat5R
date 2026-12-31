@@ -169,7 +169,7 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
         range = null
         rangeRunning = null
         gps.stop()
-        test.stop()
+        test.stop(now())
         keepAwake()
         rememberRangeStop(reason)
         setRangeStopped(reason)

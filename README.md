@@ -146,12 +146,13 @@ RANGE 13 NOFIX                      no GPS position from the last 15 s
 ```
 
 The position goes out unencrypted with the station's address. To CQ each message is sent once; to a
-station it is repeated until confirmed, and the conversation shows which ones arrived. A gap in the
-numbers means messages that did not arrive: when one takes longer than 30 s, the next turn is left
-out without using a number. The test ends by itself when the radio is disconnected for 60 s,
-another radio is connected, or location is turned off. It needs the precise location permission,
-asked for at the first test. Android's battery saver may turn GPS off with the screen. Record the
-messages on a PC with `--range-log` (see above).
+station it is repeated until confirmed, and the conversation shows which ones arrived. A radio with
+two speeds is switched to `LEGACY` during the test, because PC base stations hear only that, and back
+afterwards. A gap in the numbers means messages that did not arrive: when one takes longer than 30 s,
+the next turn is left out without using a number. The test ends by itself when the radio does not
+switch to `LEGACY` or is disconnected for 60 s, another radio is connected, or location is turned
+off. It needs the precise location permission, asked for at the first test. Android's battery saver
+may turn GPS off with the screen. Record the messages on a PC with `--range-log` (see above).
 
 The app takes its address from the radio. Text typed on the radio's own keypad does not show up
 in the app. While connected, the app keeps the radio's time of day set to the phone's local time, if

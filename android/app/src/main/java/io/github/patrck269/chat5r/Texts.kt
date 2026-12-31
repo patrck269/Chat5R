@@ -51,6 +51,7 @@ fun RangeStop.describe(context: Context): String = context.getString(
     when (this) {
         RangeStop.RADIO_GONE -> R.string.range_radio_gone
         RangeStop.OTHER_RADIO -> R.string.range_other_radio
+        RangeStop.NO_LEGACY -> R.string.range_no_legacy
         RangeStop.PERMISSION -> R.string.range_no_permission
         RangeStop.LOCATION_OFF -> R.string.range_location_off
         RangeStop.NOT_ALLOWED -> R.string.range_not_allowed
