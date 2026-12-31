@@ -762,7 +762,7 @@ def _calibrate_k5(radio, log):
 
 def calibrate(radio, log, first=True):
     """SDR frequency error -> build/sat/sdr-cal.json. first=False: a quick repeat between
-    passes; None when it fails."""
+    passes; None when it fails. radio = None: do not transmit for it."""
     try:
         if first and not (SDR_USED.is_file() and time.time() - SDR_USED.stat().st_mtime < 600):
             log("calibrate: warming the SDR up for 2 minutes")
@@ -773,8 +773,8 @@ def calibrate(radio, log, first=True):
         cal = None
     if not cal and not first:
         return None
-    cal = cal or _calibrate_k5(radio, log) or {"ppm": 0.0, "source": "none", "station_hz": 0,
-                                               "snr_db": 0, "spread_hz": 0}
+    cal = cal or (radio and _calibrate_k5(radio, log)) or {"ppm": 0.0, "source": "none", "station_hz": 0,
+                                                           "snr_db": 0, "spread_hz": 0}
     cal["ppm"] = round(cal["ppm"], 3)
     cal["utc"] = time.time()
     (OUT / "sdr-cal.json").write_text(json.dumps(cal))
@@ -1368,7 +1368,7 @@ def cmd_run(a):
     done, segs, planned, last_end, checked = [], [], 0.0, 0.0, 0.0
     try:
         run.state("calibrate")
-        run.cal = calibrate(run.radio, run.log)
+        run.cal = calibrate(None if run.no_tx else run.radio, run.log)
         cal_try = time.time()
         if not run.no_tx and not run.stopping():
             run.state("selftest")
