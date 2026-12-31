@@ -50,7 +50,10 @@ def frames(u):
         v = best[2]
         mid = (np.percentile(v, 80) + np.percentile(v, 20)) / 2
         data = np.packbits(v > mid).tobytes()
-        r = F.parse(data) if len(data) >= 60 else None
+        try:
+            r = F.parse(data)
+        except IndexError:                                      # cut short
+            r = None
         hd = r[0] if r else None
         pre = g[i0 - len(ref) - int(60 * SPB):i0 - len(ref)]     # the alternating preamble
         one, zero = np.median(v[v > mid]), np.median(v[v <= mid])

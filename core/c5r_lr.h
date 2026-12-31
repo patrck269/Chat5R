@@ -57,6 +57,7 @@ typedef struct {
     uint16_t best, side[4];         /* best sync score; offset -1, +1, one line before, after */
     uint16_t best_rd;
     uint16_t sym, nsym, nbits, mul, at;
+    uint16_t clear;                 /* how far the strongest tone stands out, summed over CHECK symbols */
     int16_t turn;                   /* carrier offset, 1/65536 turn per sample */
     int16_t frac, rate;             /* timing: 1/64 sample; its change per symbol, 1/1024 sample */
     int8_t len_soft[3 * C5R_LR_LENSYM];

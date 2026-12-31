@@ -774,7 +774,7 @@ static uint8_t lr_air(c5r_lr_in_t *in, c5r_lr_rx_t *r, const char *tones, double
     uint8_t got = 0, k;
     long i;
     int j;
-    for (i = -9000; i < n + 9000; i += 64) {
+    for (i = -9000; i < n + 9000; i += 64) {      /* 0.44 s of noise before and after */
         for (j = 0; j < 64; j++) {
             double x = 2070;
             if (i + j >= 0 && i + j < n) {
@@ -826,6 +826,20 @@ static void test_lr_codec(void)
         CHECK(ns == strlen(v->tones) && !bad, "long-range tones %d: %d wrong", i, bad);
         CHECK(lr_air(&in, &r, v->tones, 20, i * 60 - 200, i * 800 - 3000, out) == n && !memcmp(out, m, n), "weak, message %d", i);
         CHECK(lr_air(&in, &r, v->tones, 1500, 200 - i * 60, 0, out) == n && !memcmp(out, m, n), "strong, message %d", i);
+    }
+    /* a start whose message never comes: the receiver is free again before 3 s are over */
+    {
+        char part[C5R_LR_HEAD + 1];
+        uint8_t out[C5R_LR_MAX + 2];
+        int k;
+        memcpy(part, LR_VECTORS[4].tones, C5R_LR_HEAD);         /* the longest message, 15 s */
+        part[C5R_LR_HEAD] = 0;
+        lr_air(&in, &r, part, 1500, 0, 0, out);
+        CHECK(c5r_lr_receiving(&r), "waits for the message");
+        for (k = 0; k < 7; k++)
+            lr_air(&in, &r, "", 0, 0, 0, out);                  /* 0.88 s of noise each */
+        CHECK(!c5r_lr_receiving(&r), "gives up");
+        CHECK(lr_air(&in, &r, LR_VECTORS[1].tones, 20, 100, 1000, out) == LR_VECTORS[1].len, "hears the next one");
     }
 }
 
