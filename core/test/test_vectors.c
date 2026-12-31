@@ -843,8 +843,8 @@ static void test_lr_codec(void)
     }
 }
 
-/* A strong signal is told from voice and data within 50 ms */
-static void test_lr_share(void)
+/* A strong signal is told from voice and data within 50 ms, from a steady carrier beside the channel in 90 */
+static void test_lr_hold(void)
 {
     static c5r_lr_in_t in;
     static c5r_lr_rx_t r;
@@ -865,8 +865,28 @@ static void test_lr_share(void)
             }
             c5r_lr_in(&in, b, 64);
         }
-        s = c5r_lr_share(&r, &in, 4);
+        CHECK(c5r_lr_hold(&r, &in, 5, &s) == (c < 2), "50 ms, signal %d: %u", c, s);
         CHECK(c < 2 ? s >= 75 : s <= 47, "share, signal %d: %u", c, s);
+        CHECK(c5r_lr_hold(&r, &in, 10, &s) == (c == 0), "100 ms, signal %d", c);
+        CHECK(!c5r_lr_hold(&r, &in, 40, &s), "0.4 s without a start, signal %d", c);
+    }
+    /* a steady strong carrier is not a message, and where one would hold the speaker not even its start */
+    for (c = 900; c < 2000; c += 20) {
+        double ph = 0;
+        uint16_t b[64], got = 0;
+        uint8_t o[C5R_LR_MAX + 2];
+        c5r_lr_in_init(&in);
+        c5r_lr_rx_init(&r, &in);
+        for (i = 0; i < 640; i++) {             /* 2 s */
+            for (j = 0; j < 64; j++) {
+                ph += 6.283185307179586 * c / C5R_LR_ADC_HZ;
+                b[j] = (uint16_t)(2060 + 800 * cos(ph) + rand() % 41);
+            }
+            c5r_lr_in(&in, b, 64);
+            c5r_lr_rx(&r, &in, o);
+            got |= c >= 1000 && c <= 1880 ? r.state : c5r_lr_receiving(&r);
+        }
+        CHECK(!got, "carrier %d Hz off", c);
     }
 }
 
@@ -1181,7 +1201,7 @@ int main(void)
     test_clock();
     test_repeater();
     test_lr_codec();
-    test_lr_share();
+    test_lr_hold();
     test_long_range();
     test_fast();
     test_clock_tod();
