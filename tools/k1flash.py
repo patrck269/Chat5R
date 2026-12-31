@@ -150,7 +150,9 @@ def slot_header(image, name, version):
 
 def cmd_update(a):
     image, assets = a.image.read_bytes(), a.assets.read_bytes()
-    k1 = K1(a.port or find_k1_port())
+    port = a.port or find_k1_port()
+    others = k1_ports() - {port}
+    k1 = K1(port)
     try:
         print("radio:", k1.hello())
         k1.send(0x0722, struct.pack("<BB", a.slot, 0) + TS)
@@ -172,14 +174,20 @@ def cmd_update(a):
         print("  installing; the radio reflashes from the slot and reboots")
     finally:
         k1.close()
-    wait_and_check(a)
+    a.port = port
+    wait_and_check(a, others)
 
 
-def wait_and_check(a, timeout=90):
+def wait_and_check(a, others=None, timeout=90):
+    """others: the K1s that were there before besides this one. A radio updated to a firmware with
+    another USB serial number comes back on another port; it is then the one that is new."""
     end = time.monotonic() + timeout
     time.sleep(5)
     while time.monotonic() < end:
         port = a.port or find_k1_port()
+        if others is not None and port not in (now := k1_ports()):
+            new = now - others
+            port = new.pop() if len(new) == 1 else None
         if port:
             try:
                 k1 = K1(port)
@@ -187,7 +195,7 @@ def wait_and_check(a, timeout=90):
                     ver = k1.hello()
                     k1.send(0x0750, bytes([0xFF]))
                     rep = k1.recv(0x0751)
-                    print(f"running: {ver}; assets {'loaded' if rep[3] else 'NOT loaded'} "
+                    print(f"{port} running: {ver}; assets {'loaded' if rep[3] else 'NOT loaded'} "
                           f"(zone status {MB_ERRORS[rep[1]]})")
                     return
                 finally:

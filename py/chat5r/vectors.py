@@ -1,12 +1,14 @@
-"""Generate spec/vectors.json: complete frames for cross-implementation tests.
+"""Generate spec/vectors.json (complete frames) and spec/vectors-longrange.json (section 8) for
+cross-implementation tests.
 
-Run: python -m chat5r.vectors ../spec/vectors.json
+Run: python -m chat5r.vectors ../spec/vectors.json ../spec/vectors-longrange.json
 """
 import json
 import sys
 
 from . import frame as f
 from . import huff
+from . import longrange
 
 _CASES = [
     # (type, src, src_ssid, dst, dst_ssid, id, text, forced encoding or None)
@@ -76,12 +78,40 @@ def make():
     return out
 
 
+_LR_CASES = [
+    # (type, src, src_ssid, dst, dst_ssid, id, text)
+    (f.T_TEXT, "N0CALL", 6, "CQ", 0, 1, "CQ CQ de N0CALL"),
+    (f.T_TEXT, "N0CALL", 6, "N0CALL", 0, 2, "The quick brown fox jumps over lazy dogs"),
+    (f.T_TEXT, "N0CALL-PC", 14, "W1AW", 15, 255, "~{|}^"),
+    (f.T_TEXT, "VE3/K1", 2, "N0CALL", 5, 77, "x"),
+    (f.T_TEXT, "N0CALL", 1, "N0CALL", 2, 0, "Zq9@" * 25),
+    (f.T_ACK, "N0CALL", 0, "N0CALL", 6, 2, None),
+    (f.T_PING, "N0CALL", 6, "CQ", 0, 9, None),
+    (f.T_PONG, "W1AW", 3, "N0CALL", 6, 9, None),
+]
+
+
+def make_longrange():
+    """message: the bytes before the CRC; tones: every symbol on air, sync included"""
+    out = []
+    for typ, src, ss, dst, ds, mid, text in _LR_CASES:
+        if text is None:
+            hdr, payload = f.Header(typ, 0, False, 0, mid, src, ss, dst, ds), b""
+        else:
+            hdr, payload = f.make_text(src, ss, dst, ds, mid, text)
+        m = longrange.pack(hdr, payload)
+        out.append({"type": f.TYPE_NAMES[typ], "src": src, "src_ssid": ss, "dst": dst, "dst_ssid": ds, "id": mid,
+                    "text": text, "message": m.hex().upper(), "tones": "".join(map(str, longrange.tones(m)))})
+    return out
+
+
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "spec/vectors.json"
-    with open(path, "w", newline="\n") as fh:
-        json.dump(make(), fh, indent=1)
-        fh.write("\n")
-    print(f"wrote {path}")
+    paths = sys.argv[1:] or ["spec/vectors.json", "spec/vectors-longrange.json"]
+    for path, data in zip(paths, (make(), make_longrange())):
+        with open(path, "w", newline="\n") as fh:
+            json.dump(data, fh, indent=1)
+            fh.write("\n")
+        print(f"wrote {path}")
 
 
 if __name__ == "__main__":

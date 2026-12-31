@@ -148,32 +148,53 @@ class IqSource(_RtlProcess):
             self.on_iq(None, 0.0)
 
 
-class FmChannel:
-    """One FM channel out of an I/Q stream: mix, low-pass, decimate, discriminate. The offset may
-    change on every call; oscillator, filter and discriminator state carry over without a break."""
+class Channel:
+    """One channel out of an I/Q stream: mix, low-pass, decimate. The offset may change on every
+    call; oscillator and filter state carry over without a break."""
 
-    def __init__(self, fs=IQ_FS, decim=5, cutoff_hz=8000, taps=161):
-        n = np.arange(taps) - (taps - 1) / 2
-        h = 2 * cutoff_hz / fs * np.sinc(2 * cutoff_hz / fs * n) * np.hamming(taps)
-        self.h = (h / h.sum()).astype(np.float32)
+    def __init__(self, fs=IQ_FS, decim=25, cutoff_hz=4800, taps=241):
+        self.h = self.lowpass(fs, cutoff_hz, taps)
         self.fs, self.decim = fs, decim
         self.phase = 0.0
         self.tail = np.zeros(taps - 1, np.complex64)
         self.skip = 0       # filtered samples to drop before the next decimated one
-        self.last = None    # last decimated sample of the previous call
+
+    @staticmethod
+    def lowpass(fs, cutoff_hz, taps):
+        n = np.arange(taps) - (taps - 1) / 2
+        h = 2 * cutoff_hz / fs * np.sinc(2 * cutoff_hz / fs * n) * np.hamming(taps)
+        return (h / h.sum()).astype(np.float32)
+
+    @property
+    def noise_hz(self):
+        """Noise bandwidth of the filter"""
+        return float(np.sum(self.h.astype(np.float64) ** 2) * self.fs)
 
     def process(self, x, offset_hz):
-        """-> (audio, power, mean_hz). audio: +-3 kHz deviation = +-0.5; power: mean in the
-        channel; mean_hz: mean frequency relative to offset_hz."""
+        """Samples of the channel at fs / decim"""
         w = -2 * np.pi * offset_hz / self.fs
         mixed = np.concatenate([self.tail, (x * np.exp(1j * (self.phase + w * np.arange(len(x)))))
                                 .astype(np.complex64)])
         self.phase = (self.phase + w * len(x)) % (2 * np.pi)
         self.tail = mixed[len(mixed) - len(self.tail):]
-        y = np.zeros(0, np.complex64)
-        if len(x):
-            y = np.convolve(mixed, self.h, "valid")[self.skip::self.decim]
-            self.skip = (self.skip - len(x)) % self.decim
+        if not len(x):
+            return np.zeros(0, np.complex64)
+        y = np.convolve(mixed, self.h, "valid")[self.skip::self.decim]
+        self.skip = (self.skip - len(x)) % self.decim
+        return y
+
+
+class FmChannel(Channel):
+    """One FM channel out of an I/Q stream: a Channel with a discriminator."""
+
+    def __init__(self, fs=IQ_FS, decim=5, cutoff_hz=8000, taps=161):
+        super().__init__(fs, decim, cutoff_hz, taps)
+        self.last = None    # last decimated sample of the previous call
+
+    def process(self, x, offset_hz):
+        """-> (audio, power, mean_hz). audio: +-3 kHz deviation = +-0.5; power: mean in the
+        channel; mean_hz: mean frequency relative to offset_hz."""
+        y = super().process(x, offset_hz)
         if not len(y):
             return np.zeros(0, np.float32), 0.0, 0.0
         prev = np.concatenate([[y[0] if self.last is None else self.last], y[:-1]])

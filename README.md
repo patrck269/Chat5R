@@ -65,11 +65,24 @@ last status. A message arriving while the radio is idle on the main screen opens
 | 0–9 | type, multi-tap (`2` = a b c) | the key's digit |
 | `*` | lower / upper / digits mode (on release) | ping the conversation; on CQ every station answers |
 | `F` | backspace | clear the line |
-| `MENU` | send the line (on release) | make the typed `CALL-ssid` (or `CQ`) the destination |
+| `MENU` | send the line (on release) | make the typed `CALL-ssid` (or `CQ`) the destination; with nothing typed: the next speed (below) |
 | `UP` / `DOWN` | scroll messages | |
 | `EXIT` | back to the main screen | destination back to CQ |
 
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
+
+**Speeds**: hold `MENU` with nothing typed to change between `FAST` and `LEGACY`; the speed in use
+is shown at the left of the input line, `FAST` in white on black. The radio starts in `FAST`.
+
+- `FAST` (4800 baud): messages to one station are confirmed in about a second instead of 2.6. If no
+  answer comes, the radio repeats the message in legacy by itself, so the PC and older firmware still
+  get it, about 2 s later.
+- `LEGACY` (1200 baud): understood by every Chat5R station.
+- **Messages and pings to `CQ` go out once, in the chosen speed.** Nobody confirms them, so they are not
+  repeated: a fast one reaches only radios with this firmware. Choose `LEGACY` to reach everyone.
+- Received messages do not depend on the setting. On a repeater channel the radio always uses
+  `LEGACY` and shows it.
+
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
 ### Channels and radio settings
@@ -87,9 +100,9 @@ from one indoor antenna is weak evidence, so listen before using them.
 `python tools/channels.py program K5|K1` writes them into the first free memory channels
 (K5: 45 and 46; K1: 1 and 2) and never overwrites a used one.
 
-**Dual watch and battery save are removed** from the K5 firmware: a radio that watches two
-channels or naps misses frames. On a radio that still has dual watch (stock or plain F4HWN),
-turn it off for Chat5R. The radios' FFSK receiver does not depend on the squelch
+The Chat5R firmware listens to one channel all the time: dual watch and battery save are removed
+on both radios, on the K1 also Full Watch, deep sleep, the spectrum analyzer and the RF log. Settings
+of the original firmware that turn them on are ignored. The radios' FFSK receiver does not depend on the squelch
 setting (decoding was the same at squelch 0 and 9), but simplex Chat5R uses squelch to see a
 busy channel, so leave it at a normal level (not 0). On the PC side the KT-8900D's squelch
 does matter: the PC only hears what the KT lets through (see `spec/phy-measurements.md`).
@@ -118,7 +131,7 @@ and for what is useful there.
 - **Signal bar** while receiving and **voice bar** while you talk (MicBar in the menu), in the
   empty line of the main screen. A DTMF code being typed or received has priority there.
 - **AM fix** is always on and only acts in AM.
-- **Planned:** the FM broadcast radio (F then 0). It builds and fits, but is not in yet.
+- **Planned:** the FM broadcast radio (F then 0). It builds, but is not in yet.
 - **Short menu**, same keys as before (up/down or the entry's number, MENU, EXIT): Step, Power,
   RxDCS, RxCTCS, TxDCS, TxCTCS, TxODir, TxOffs, W/N, BusyCL, Mode, TXLock, ChSave, ChDele,
   ChName, KeyLck, TxTOut, Mic, ChDisp, BLTime, BLMin, BLMax, Beep, STE, RP STE, PTT ID, RxMode
@@ -133,12 +146,16 @@ Updating without the PTT-at-power-on combination, radio on normally with its cab
 `python tools/k1flash.py update` (K1) and `python tools/k5flash.py update` (K5 V1). The K5
 needs the PTT combination once, for a build that has the bootloader reset; after that the
 tool holds PTT through the cable (on the K-plug the radio's serial input doubles as external
-PTT) while the radio restarts into its bootloader.
+PTT) while the radio restarts into its bootloader. Each K1 reports its own USB serial number (from its
+chip), so Windows gives every radio a COM port of its own; older builds all report the same one, and
+the first update from such a build moves the radio to a new port, which the tool follows. Update
+several K1s one after the other. `tools/k1screen.py` presses keys and saves the K1's screen over USB.
 
 ## Shared clock
 
 Stations keep a shared millisecond clock in step (spec section 4.1); it is not the time of day.
-`!CLOCK` (or `/clock` in the PC chat) shows it, `!CLOCK SYNC` (`/clock sync`) sends a TIME
+`!CLOCK` (or `/clock` in the PC chat) shows it, `!CLOCK TOD <ms>` sets a radio's time of day (ms since
+midnight), `!CLOCK SYNC` (`/clock sync`) sends a TIME
 frame, and every station moves to the fastest clock it hears. A station also sends one TIME
 by itself 30 s after power-on if it heard none. Every frame also carries the low 16 bits of
 its sender's clock, so stations that exchange any traffic stay in step without more TIME
@@ -184,7 +201,8 @@ asked for at the first test. Android's battery saver may turn GPS off with the s
 messages on a PC with `--range-log` (see above).
 
 The app takes its address from the radio. Text typed on the radio's own keypad does not show up
-in the app. The K5 is not supported.
+in the app. While connected, the app keeps the radio's time of day set to the phone's local time, if
+the radio's firmware knows `!CLOCK TOD`. The K5 is not supported.
 
 Building needs JDK 17 and the Android SDK (platform 35, build-tools 35.0.0). With `JAVA_HOME` and
 `ANDROID_HOME` pointing at them, in `android/`:

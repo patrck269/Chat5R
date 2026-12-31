@@ -191,6 +191,22 @@ static void dispatch(char *line)
             return;
         }
         reply_queued(c5r_link_send(C5R_CALL_CQ, 0, args));
+#ifdef C5R_FAST
+    } else if (cmd_is(line, "SPEED")) {     /* !SPEED [LEGACY|FAST] */
+        uint8_t i = 0;
+        while (*args && !cmd_is(args, C5R_SPD_NAMES[i]))
+            if (++i == C5R_SPD_N) {
+                reply_err("BADCMD");
+                return;
+            }
+        if (*args) {
+            c5r_speed = i;
+            c5r_port_config_changed();
+        }
+        c5r_o_begin("!SPEED ");
+        c5r_o_str(C5R_SPD_NAMES[c5r_speed_now()]);
+        c5r_o_end();
+#endif
     } else if (cmd_is(line, "PING")) {
         if (c5r_addr_parse(args, &call, &ssid, &used) || args[used]) {  /* CQ: everyone answers */
             reply_err("BADCALL");
@@ -214,6 +230,11 @@ static void dispatch(char *line)
             c5r_o_end();
         } else if (cmd_is(args, "SYNC") && !*v) {
             reply_queued(c5r_link_time());
+        } else if (cmd_is(args, "TOD") && num(v) < 86400000u) {
+            c5r_tod_set(num(v), c5r_clock());
+            c5r_port_config_changed();
+            c5r_o_begin("!OK");
+            c5r_o_end();
 #ifndef C5R_NO_TRACE
         } else if (cmd_is(args, "TRACE") && (*v == '0' || *v == '1') && !v[1]) {
             c5r_trace = (uint8_t)(*v - '0');

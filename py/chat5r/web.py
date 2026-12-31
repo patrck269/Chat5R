@@ -33,6 +33,8 @@ def build_app(lk_factory):
         loop = asyncio.get_running_loop()
 
         def on_event(ev):
+            if ev["type"] == "sdr":
+                print(f"long range: {ev['text']}", flush=True)
             loop.call_soon_threadsafe(lambda: asyncio.ensure_future(broadcast(ev)))
 
         state["link"] = await loop.run_in_executor(None, lk_factory, on_event)

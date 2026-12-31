@@ -464,3 +464,149 @@ where normal frames need 47); chip modem 50 baud 2/2, 300 baud 3/3 at 31, 1200 b
 
 Not measured: fading, moving stations, real distance, a K5 (BK4819) in either role, 25 baud
 through the chip's modem, 4 tones through the chip (it has two).
+
+## Fast mode between two K1 (spec section 7), 2026-12-30
+
+Two UV-K1 inches apart, 145.570 MHz, wide, power 1, test build with `ENABLE_C5R_FAST`,
+`ENABLE_C5R_PROBE` and `ENABLE_C5R_SHIFT`. Tools: `tools/fast_test.py`, `tools/listen_cost.py`.
+
+### Why strong 4800 baud frames were lost
+
+The chip sometimes raises "RX FIFO almost full" twice for the same 4 words, about 1 ms apart. The
+firmware then read 4 words that were not new: bytes repeated from earlier in the frame, and from
+there on everything 8 bytes late. Seen directly in the raw bytes (`FC1D3340..C2FF` twice in a row)
+and in the interrupt times (142, 155, 156, 168 ms after the sync at 13.3 ms per group). It happens at
+1200 baud too: the clock's vernier had already met events "a whole 160/3 ms" early.
+
+Fix: an event is ignored when that many bytes cannot have arrived since the sync. First tries with
+messages of 2 to 66 characters, both directions:
+
+| Receiver | First try |
+|---|---|
+| polled every 10 ms, repeated interrupts accepted (as in the study) | 20/30, 44/50 |
+| read in a tight loop, repeated interrupts accepted | 27/30, 49/50, 48/50, 78/80 |
+| polled every 10 ms, repeated interrupts ignored | 79/80 |
+| tight loop, repeated interrupts ignored (used) | 79/80 |
+
+In the last two rows no received frame had a wrong payload bit before error correction. The second cause was
+the legacy receiver itself: after a false sync in noise it waited for a whole header, deaf for
+about 0.3 s. Now the first 8 bytes decide, after 53 ms.
+
+### Fast against legacy
+
+| | Fast | Legacy |
+|---|---|---|
+| Strong, 50 messages each way: first try | 100/100 | 98/100 |
+| the same: delivered | 100/100 | 100/100 |
+| Send command to `!MSG` at the receiver, median | 0.63 s | 1.52 s |
+| Send command to `!ACK` at the sender, median | 0.85 s | 2.59 s |
+| Weak (receive amplifier off, `REG_13` = 005F), drive 0C88, 25 each way: first try | 50/50 | 50/50 |
+| the same, drive 0B88: first try | 25/50 | 22/50 |
+| the same: delivered in the end | 48/50 | 47/50 |
+
+So fast mode has the same range. The time includes listening before talking (0.1 to 0.45 s). A
+lead-in of 20 and of 30 ms worked too (29/30 each, 40 ms 30/30); 40 ms is used.
+
+To a K1 with the release firmware of the same day: 25/25 delivered through the repetition in legacy,
+`!MSG` after 2.67 s and `!ACK` after 3.72 s (legacy: 1.64 and 2.69 s). From it: 50/50.
+
+### What listening for fast frames costs legacy ones
+
+Legacy CQ frames from one K1; the other switched the listening on and off (`!REG 82`) from frame to
+frame. "Late": the receiver is retuned at a random moment, so it meets the carrier anywhere in the
+lead-in.
+
+| | Listening on | off |
+|---|---|---|
+| Strong | 49/50 | 50/50 |
+| Weak, drives 0A88 and 0B88 | 23/50, 24/50 | 25/50, 26/50 |
+| Late, strong | 48/50 | 45/50 |
+| Late, drive 0C88 | 30/30 | 30/30 |
+
+It started in every one of the strong and weak frames, also the weak ones, because each
+transmission begins with 25 ms at the normal power. The same receiver without the fast code, half an hour
+later: strong 46/50, drive 0B88 20/50, 0C88 49/50.
+
+### Time stamps
+
+A fast frame's sync end is known to about 1 ms from its FIFO events. Difference between the
+receiver's stamp and the sender's, both directions averaged (which cancels the clocks' offset):
+-1.0 ms, corrected by 1 ms in the firmware.
+
+### Broadcasts in fast mode, 2026-12-31
+
+Nothing repeats a CQ, so here the first try is all there is. Same bench; `tools/cq_test.py`. The test build
+now also starts a transmission at the reduced drive (before, the first 25 ms at normal power told the
+receiver to listen for a fast frame, which hid the next point).
+
+- Strong signal: 466/469 and 469/469 fast CQs of 40 characters, one every 2 s for 15 minutes.
+- A receiver has to notice the carrier before it listens for a fast frame. With a threshold of 10 dB above
+  the idle RSSI it did not at the weakest level where legacy frames still arrive: fast 0/6, legacy 6/6.
+  The threshold is now 5 dB: fast 31/40, legacy 39/40 there (signal 8 dB above idle), and 0/10 for both
+  one step below. So a fast CQ reaches a little less far, about 1 to 2 dB.
+- Cost for legacy frames at that level: 40/40 with the listening at 5 dB, 38/40 without any.
+- False starts: none in 11 minutes on 144.930 MHz with the normal receive gain (idle RSSI within
+  -1.5 and +2 dB of its median), none in 20 s on 145.570 even at 4 dB.
+- Broadcast PING in fast mode: answered 11/12. Four answers in a row, 0, 30 or 100 ms apart plus the
+  lead-in: 60/60 (at 0 and 30 ms only 21/40 before the receiver noticed gaps between carriers while listening).
+  A legacy CQ during those 8 s: 10/10.
+- Narrow channel, 10 each way: 20/20 fast (18 at the first try), 10/10 legacy. Longest message (96
+  characters): 40/40 fast at the first try, wide and narrow; `!ACK` after 0.96 to 1.00 s, legacy 3.0 to 3.1 s.
+- The message beep makes the radio deaf for 0.34 s, and a fast frame's lead-in is too short to
+  survive that. Beeping 0.4 s after a fast message cost the second of two CQs in 4 to 9 of 10 cases and
+  5 of 20 messages sent right after an ACK. Now it comes 1 s after the last fast message, later while the
+  channel is busy: 10/10 and 20/20. A fast CQ that starts 1.0 to 1.3 s after another can still be lost.
+- Two K1s restarted at the same moment, three times: each kept its COM port.
+
+Not measured: real distance, moving stations, more than two stations.
+
+## Fast mode on the UV-K5 V1 (BK4819), 2026-12-31
+
+One UV-K5 V1 and one UV-K1, inches apart, 145.570 MHz, wide, power 1. Broadcasts of 40 characters,
+settings taking turns from frame to frame.
+
+**Sending**: the K1's values work unchanged (`REG_58` = 0001, `REG_72` = C193, `REG_40` = 33C0, `REG_70`
+= 00E0, `REG_2B` = 7). A ping takes 115 ms instead of 445. The K1 received 25/25 fast and 25/25 legacy.
+
+**Receiving** needs three things of its own:
+
+1. *Bandwidth*, `REG_58<3:1>` = 100 (`00C9`), which the datasheet gives for 2400 baud. The K1's `00C1`
+   decoded none of 57 frames. Of the other codes only 101 found some syncs, and decoded none. Bits 7:6 =
+   00 and 11 work, 01 and 10 do not.
+2. *Bit clock 2 % fast*, `REG_72` = C572. At the sender's rate the received stream loses one bit in many
+   frames and is shifted from there on; it practically never gains one. The places depend on the
+   data, not on the length of a run or of the frame. Texts received (without item 3):
+
+   | Receive rate | 0 % | +0.5 % | +2 % |
+   |---|---|---|---|
+   | first run | 25/43 | 24/43 | 37/43 |
+   | second run | 27/50 | | 41/50 |
+
+3. *A fresh receive chain*: `REG_30` to 0 and back when a carrier appears. A receiver that has been on for
+   a while often finds no sync at all, although RSSI and noise look normal.
+
+   | | restarted | not |
+   |---|---|---|
+   | Fast, strong, in one run | 50/50 | 40/50 |
+   | Fast, strong, other runs | 98/100 | 85/100, 68/100 |
+   | Legacy, strong | 25/25 | 25/25 |
+   | Legacy near the noise (`REG_7E` = B2AE, `REG_13` = 0001) | 100/100, 99/100 | 34/100 |
+   | Legacy, 2.5 and 3 kHz off frequency, both sides | 24/24 | 21/24 |
+   | Squelch opens, after the carrier is seen (median) | 72 ms | 42 ms |
+
+   In the legacy rows "restarted" means listening for fast frames, which includes the restart, and "not"
+   no listening. 100/100 is with `FAST_RISE` 10, 99/100 with 20. Idle RSSI and noise stay the same through
+   a restart, also with the reduced gain. This is probably also why a K5 misses the first frame after
+   a long silence (see the shared clock's measurements).
+
+Repeated FIFO interrupts (above) happen here too: 5 were ignored in 486 frames.
+
+Without effect, 17 to 50 frames each: frequency control off, a narrower IF filter, a lead-in of 10, 20 or
+30 ms instead of 40, a squelch that stays closed, starting the modem 10 to 40 ms later. Worse, without
+the restart: a lead-in of 80 ms or more, 800 Hz off frequency.
+
+**Messages with ACK**, 15 each way, all delivered: first try 15 (K1 to K5) and 14 (K5 to K1); text after 0.71
+and 0.54 s, ACK after 0.88 and 0.86 s (medians). Legacy, 25 each way: text after 1.55, ACK after 2.6 s.
+
+Not measured: fast near the noise with the final settings, a narrow channel, real distance, two K5s,
+the K5 without the tight loop.

@@ -16,12 +16,12 @@ export PATH=/opt/toolchain/bin:$PATH
 rsync -a --delete --exclude .git --exclude 'build/' --exclude '*.o' --exclude '*.d' \
   --exclude 'esp32/.pio/' "$SRC/" "$DST/"
 
-K5_FLAGS=(ENABLE_CHAT5R=1
+K5_FLAGS=(ENABLE_CHAT5R=1 ENABLE_C5R_FAST=1
   # in, next to Chat5R: weather channels, light, wide receive, voice and signal bars, AM fix,
   # Huffman coding of sent text
   ENABLE_NOAA=1 ENABLE_FLASHLIGHT=1 ENABLE_WIDE_RX=1 ENABLE_AUDIO_BAR=1 ENABLE_RSSI_BAR=1
   ENABLE_AM_FIX=1 C5R_NO_HUFF_ENC=0
-  # planned, not in yet: the FM broadcast radio on F then 0. It builds and fits
+  # planned, not in yet: the FM broadcast radio on F then 0. It builds and fits (2.4 KB left)
   # (K5_EXTRA="ENABLE_FMRADIO=1 TARGET=f4hwn.chat5r.fm"), but nobody has checked it with Chat5R.
   ENABLE_FMRADIO=0
   # out
