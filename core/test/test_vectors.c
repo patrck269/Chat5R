@@ -6,6 +6,7 @@
 #include <math.h>
 #include "../c5r.h"
 #include "../c5r_lr.h"
+#include "../c5r_strd.h"
 #include "vectors.h"
 
 static int failures;
@@ -1159,6 +1160,72 @@ static void test_fast(void)
     c5r_speed = C5R_SPD_LEGACY;
 }
 
+/* ADC samples of a STRD message, noise as in lr_air(). The signal fades out for 12 bits around bit gap and comes
+ * back half a turn off. Returns what the receiver found. */
+static uint8_t strd_air(c5r_strd_t *r, c5r_strd_msg_t *m, const uint8_t *bits, uint16_t nbits, double amp, double hz, double ppm, int gap, uint8_t *out)
+{
+    const double bit = C5R_LR_ADC_HZ / (double)C5R_STRD_BAUD * (1 + ppm * 1e-6);
+    const long n = (long)(nbits * bit), lead = 300;
+    double ph = 1;
+    uint16_t b[32];
+    uint8_t got = 0, k;
+    long i;
+    int j;
+    for (i = -2048; i < n + 1024; i += 32) {
+        for (j = 0; j < 32; j++) {
+            double x = 2070;
+            if (i + j >= -lead && i + j < n) {
+                long at = 0;
+                int q;
+                for (q = 0; q < 16; q++) {      /* a bit is 8.53 samples: whole ones would let the phase wander */
+                    double d = 0;
+                    at = i + j < 0 ? 0 : (long)((i + j + q / 16.0) / bit);
+                    if (i + j >= 0 && at < nbits)
+                        d = bits[at >> 3] >> (7 - (at & 7)) & 1 ? 1 : -1;
+                    ph += 6.283185307179586 / 16 * (C5R_STRD_CENTER_HZ + hz + d * C5R_STRD_SPACING / 2) / C5R_LR_ADC_HZ;
+                }
+                if (!gap || labs(at - gap) > 6)
+                    x += (gap && at > gap ? -amp : amp) * sin(ph);
+            }
+            for (k = 0; k < 6; k++)
+                x += (rand() % 101 - 50) * 0.8;
+            b[j] = (uint16_t)(x < 0 ? 0 : x > 4095 ? 4095 : x);
+        }
+        c5r_strd_in(r, b, 32);
+        if ((k = c5r_strd_rx(r, m)) != 0) {
+            got = k;
+            memcpy(out, r->u.msg, k);
+        }
+    }
+    return got;
+}
+
+static void test_strd(void)
+{
+    static c5r_strd_t r;
+    static c5r_strd_msg_t m;
+    static const uint8_t LEN[4] = {C5R_STRD_MIN, 17, 52, C5R_STRD_MAX};
+    uint8_t msg[C5R_STRD_MAX + 3], bits[C5R_STRD_BUF], out[C5R_STRD_MAX + 2];
+    uint16_t n;
+    int i, k;
+    CHECK(sizeof r + sizeof m <= 4096, "STRD state: %u bytes", (unsigned)(sizeof r + sizeof m));
+    c5r_strd_init(&r);
+    for (i = 0; i < 4; i++) {
+        for (k = 0; k < LEN[i]; k++)
+            msg[k] = (uint8_t)rand();
+        n = c5r_strd_encode(msg, LEN[i], bits);
+        CHECK(n == 88 + ((LEN[i] + 2) * 8 + 6) * 2 && n <= 8 * C5R_STRD_BUF, "STRD bits %d: %u", i, n);
+        CHECK(strd_air(&r, &m, bits, n, 70, i * 150 - 250, i * 2000 - 3000, 0, out) == LEN[i] && !memcmp(out, msg, LEN[i]), "STRD weak, message %d", i);
+        CHECK(strd_air(&r, &m, bits, n, 1500, 250 - i * 150, 0, 0, out) == LEN[i] && !memcmp(out, msg, LEN[i]), "STRD strong, message %d", i);
+    }
+    CHECK(strd_air(&r, &m, bits, n, 400, 50, 0, 700, out) == C5R_STRD_MAX && !memcmp(out, msg, C5R_STRD_MAX), "STRD, signal gone for 5 ms");
+    /* only the start of the longest message: free again when it should have ended */
+    CHECK(!strd_air(&r, &m, bits, 200, 400, 0, 0, 0, out) && c5r_strd_receiving(&r), "STRD waits for the message");
+    for (k = 0; k < 8; k++)
+        CHECK(!strd_air(&r, &m, bits, 0, 0, 0, 0, 0, out), "STRD, no message");
+    CHECK(!c5r_strd_receiving(&r), "STRD gives up");
+}
+
 int main(void)
 {
     int vok = test_vectors();
@@ -1175,6 +1242,7 @@ int main(void)
     test_repeater();
     test_lr_codec();
     test_lr_share();
+    test_strd();
     test_long_range();
     test_fast();
     test_clock_tod();

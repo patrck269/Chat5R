@@ -85,7 +85,7 @@ static uint16_t coded_bits(uint8_t n)
 
 /* Interleaver: channel bit p carries coded bit p * mul mod nbits. mul is near nbits * 0.382,
  * so that neighbours on the air are far apart in the code and the other way round. */
-static uint16_t interleaver(uint16_t nbits)
+uint16_t c5r_interleaver(uint16_t nbits)
 {
     uint16_t m = (uint16_t)((uint32_t)nbits * 25033u >> 16);
     for (;; m++) {
@@ -117,7 +117,7 @@ uint16_t c5r_lr_prepare(uint8_t *data, uint8_t n)
 }
 
 /* K = 7, polynomials 171 and 133 octal; coded bit c of the message */
-static uint8_t conv_bit(const uint8_t *data, uint8_t n, uint16_t c)
+uint8_t c5r_conv_bit(const uint8_t *data, uint8_t n, uint16_t c)
 {
     const uint16_t last = (uint16_t)((n + 2u) * 8u + 6u);
     uint16_t t = c >> 1;
@@ -147,10 +147,10 @@ uint8_t c5r_lr_tone(const uint8_t *data, uint8_t n, uint16_t i)
         const uint32_t p = (i - (uint32_t)C5R_LR_LENSYM) * 3u;
         if (nbits != coded_bits(n)) {
             nbits = coded_bits(n);
-            mul = interleaver(nbits);
+            mul = c5r_interleaver(nbits);
         }
         for (k = 0; k < 3; k++)
-            v = (uint8_t)(v << 1 | conv_bit(data, n, (uint16_t)((p + k) * mul % nbits)));
+            v = (uint8_t)(v << 1 | c5r_conv_bit(data, n, (uint16_t)((p + k) * mul % nbits)));
     }
     return (uint8_t)(v ^ v >> 1);       /* Gray: neighbouring tones differ in one bit */
 }
@@ -471,70 +471,77 @@ static uint8_t find_len(const int8_t *soft)
     return best * 20 > all * 13 ? len : 0;      /* measured: a real start at the limit has 0.71, noise 0.64 at most */
 }
 
-/* Viterbi over the soft bits in place, 48 bits out at a time. Returns 1 if the CRC fits. */
-static uint8_t decode(c5r_lr_rx_t *r, uint8_t *out)
+/* Viterbi over the soft bits, 48 bits out at a time. Returns 1 if the CRC fits. */
+uint8_t c5r_viterbi(const int8_t *soft, c5r_vit_t *v, uint8_t n, uint8_t *out)
 {
-    const uint16_t steps = (uint16_t)((r->len + 2u) * 8u + 6u), bytes = (uint16_t)(r->len + 2u);
+    /* new state = bit << 5 | old >> 1. From the old states 2s and 2s + 1 to s and s + 32; both polynomials take the
+     * newest and the oldest bit, so changing either one inverts both coded bits. The s with the coded bits 00, 01,
+     * 10, 11 on the way from 2s to s: */
+    static const uint8_t FLY[4][8] = {
+        {0, 2, 12, 14, 21, 23, 25, 27}, {1, 3, 13, 15, 20, 22, 24, 26},
+        {5, 7, 9, 11, 16, 18, 28, 30}, {4, 6, 8, 10, 17, 19, 29, 31},
+    };
+    const uint16_t steps = (uint16_t)((n + 2u) * 8u + 6u), bytes = (uint16_t)(n + 2u);
     uint16_t t, done = 0, i;
     uint8_t cur = 0, s;
-    static const uint8_t G2[2] = {0171, 0133};
-    uint32_t sg[2] = {0, 0};                    /* expected bits of the 32 butterflies, from state s << 1 */
 
-    for (s = 0; s < 32; s++)
-        for (i = 0; i < 2; i++)
-            sg[i] |= (uint32_t)parity((uint32_t)(s << 1) & G2[i]) << s;
     memset(out, 0, bytes);
     for (s = 0; s < 64; s++)
-        r->u.v.pm[0][s] = s ? 20000 : 0;        /* costs: smaller is better */
+        v->pm[0][s] = s ? 20000 : 0;        /* costs: smaller is better */
     for (t = 0; t < steps; t++) {
-        const int16_t l0 = r->u.v.soft[2u * t], l1 = r->u.v.soft[2u * t + 1u];
-        const uint16_t *const p = r->u.v.pm[cur];
-        uint16_t *const q = r->u.v.pm[cur ^ 1u], low = 65535;
+        const int32_t l0 = *soft++, l1 = *soft++;
+        const uint16_t *const p = v->pm[cur];
+        uint16_t *const q = v->pm[cur ^ 1u];
         uint32_t d0 = 0, d1 = 0;
-        /* new state = bit << 5 | old >> 1; both polynomials take the newest and the oldest bit, so
-         * changing either one inverts both coded bits */
-        for (s = 0; s < 32; s++) {
-            const int16_t m = (int16_t)(400 - ((sg[0] >> s & 1u) ? l0 : -l0) - ((sg[1] >> s & 1u) ? l1 : -l1));
-            const int16_t w = (int16_t)(800 - m);
-            const uint16_t a = p[2u * s], b = p[2u * s + 1u];
-            uint16_t x = (uint16_t)(a + m), y = (uint16_t)(b + w);
-            if (y < x) {
-                x = y;
-                d0 |= 1ul << s;
+        uint8_t g, k;
+        for (g = 0; g < 4; g++) {
+            const uint32_t m = (uint32_t)(200 + (g & 2u ? -l0 : l0) + (g & 1u ? -l1 : l1)), w = 400u - m;
+            const uint8_t *f = FLY[g];
+            for (k = 8; k; k--) {
+                const uint32_t a = p[2u * *f], b = p[2u * *f + 1u];
+                uint32_t x = a + m, y = b + w;
+                s = *f++;
+                if (y < x) {
+                    x = y;
+                    d0 |= 1ul << s;
+                }
+                q[s] = (uint16_t)x;
+                x = a + w;
+                y = b + m;
+                if (y < x) {
+                    x = y;
+                    d1 |= 1ul << s;
+                }
+                q[s + 32u] = (uint16_t)x;
             }
-            q[s] = x;
-            if (x < low)
-                low = x;
-            x = (uint16_t)(a + w);
-            y = (uint16_t)(b + m);
-            if (y < x) {
-                x = y;
-                d1 |= 1ul << s;
-            }
-            q[s + 32u] = x;
-            if (x < low)
-                low = x;
         }
-        for (s = 0; s < 64; s++)
-            q[s] = (uint16_t)(q[s] - low);
         cur ^= 1u;
-        r->u.v.dec[t % C5R_LR_TB][0] = d0;
-        r->u.v.dec[t % C5R_LR_TB][1] = d1;
-        if ((t + 1u) - done == C5R_LR_TB || t + 1u == steps) {
+        v->dec[t % C5R_VIT_TB][0] = d0;
+        v->dec[t % C5R_VIT_TB][1] = d1;
+        if (!(~t & 15u)) {                      /* costs grow by 400 per step at most */
+            uint16_t low = 65535;
+            for (s = 0; s < 64; s++)
+                if (q[s] < low)
+                    low = q[s];
+            for (s = 0; s < 64; s++)
+                q[s] = (uint16_t)(q[s] - low);
+        }
+        if ((t + 1u) - done == C5R_VIT_TB || t + 1u == steps) {
             uint8_t st = 0;
-            const uint16_t keep = t + 1u == steps ? steps : (uint16_t)(done + C5R_LR_TB / 2u);
+            const uint16_t keep = t + 1u == steps ? steps : (uint16_t)(done + C5R_VIT_TB / 2u);
             if (t + 1u != steps)
-                while (r->u.v.pm[cur][st])      /* the best state has cost 0 */
-                    st++;
+                for (s = 1; s < 64; s++)
+                    if (q[s] < q[st])
+                        st = s;
             for (i = (uint16_t)(t + 1u); i-- > done;) {
                 if (i < keep && (i >> 3) < bytes && st >> 5)
                     out[i >> 3] |= (uint8_t)(0x80u >> (i & 7u));
-                st = (uint8_t)((st << 1 & 63u) | (r->u.v.dec[i % C5R_LR_TB][st >> 5] >> (st & 31u) & 1u));
+                st = (uint8_t)((st << 1 & 63u) | (v->dec[i % C5R_VIT_TB][st >> 5] >> (st & 31u) & 1u));
             }
             done = keep;
         }
     }
-    return c5r_crc16(out, r->len, 0xFFFF) == (uint16_t)(out[r->len] << 8 | out[r->len + 1]);
+    return c5r_crc16(out, n, 0xFFFF) == (uint16_t)(out[n] << 8 | out[n + 1]);
 }
 
 uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
@@ -576,7 +583,7 @@ uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
                 continue;
             }
             r->nbits = coded_bits(r->len);
-            r->mul = interleaver(r->nbits);
+            r->mul = c5r_interleaver(r->nbits);
             r->nsym = r->nbits / 3u;
             r->sym = r->at = 0;
             r->clear = 0;
@@ -599,7 +606,7 @@ uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
             r->clear = 0;
         }
         if (r->sym == r->nsym) {
-            const uint8_t n = decode(r, out) ? r->len : 0;
+            const uint8_t n = c5r_viterbi(r->u.v.soft, &r->u.v.vit, r->len, out) ? r->len : 0;
             search(r);
             r->srd = r->rd;
             if (n)

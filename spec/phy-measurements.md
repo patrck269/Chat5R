@@ -720,6 +720,25 @@ A false start is recognized by the length field (best match over the sum of the 
 for real starts at 23 dB-Hz, at most 0.64 in 121 false ones; limit 0.65) or by 2 s of symbols in which the
 strongest tone does not stand out (1.84 times the mean in noise, at least 2.08 at 23 dB-Hz; limit 1.9).
 
+### STRD, 2400 baud decoded by the processor: simulation, 2026-12-31
+
+`core/c5r_strd.c` on simulated ADC samples (`tools/strd_sim.py`), with the pulse shape measured on the chip's modem. Not
+tried on the air. 2-FSK of the carrier, tone spacing 1200 Hz (a quarter turn per bit), 3200 Hz above the channel's
+centre; K = 7 rate 1/2 code of long range. C/N0 of the real signal on PA4; on that scale LEGACY gets 95 % at about 47
+(45 to 49, between two K1s on the air).
+
+| C/N0, dB-Hz: messages received, % | 33 | 34 | 35 | 36 | 37 | 38 | 40 | 44 | 48 |
+|---|---|---|---|---|---|---|---|---|---|
+| 40 characters (52 bytes) | 41 | 84 | 96 | 100 | 100 | 100 | 100 | 100 | 100 |
+| Carrier 300 Hz off, clock 0.45 % off | 7 | 44 | 81 | 94 | 97 | 99 | 100 | 100 | 100 |
+| Fading 0.7 Hz (walking) | 30 | 37 | 43 | 51 | 58 | 64 | 74 | 89 | 95 |
+| Fading 6.5 Hz (driving) | 4 | 9 | 16 | 26 | 36 | 47 | 66 | 87 | 94 |
+| ACK (17 bytes) | 61 | 88 | 97 | 100 | 100 | 100 | 100 | 100 | 100 |
+
+Choice of the signal, floating point, sync known: 90 % at about 33.5 (spacing 1200 Hz, phase followed), 39.5 (2640 Hz, tones
+compared by strength); the Golay frame of section 2 with soft decisions 1 to 1.5 dB worse in both. The phase has to be
+steady for that: carriers between two K1s on PA4 scatter by 4 to 6 degrees, the same over 20 and 100 ms.
+
 ### Strong long-range signal or voice?
 
 A strong signal opens the squelch before the start of a long-range message is recognized (0.35 s). Share
