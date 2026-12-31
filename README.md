@@ -72,8 +72,10 @@ last status. A message arriving while the radio is idle on the main screen opens
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 
 **Speeds**: hold `MENU` with nothing typed to change between `FAST` and `LEGACY`; the speed in use
-is shown at the left of the input line, `FAST` in white on black. The UV-K1 starts in `FAST`, the
-UV-K5 in `LEGACY`: it hears only about half of the fast frames of some UV-K1s, for a reason not found yet.
+is shown at the left of the input line, `FAST` in white on black. The UV-K1 starts in `FAST`.
+
+**The UV-K5 V1 is deprecated and has `LEGACY` only.** It neither sends nor hears `FAST`, shows no speed, and has no
+speed key. Set a UV-K1 to `LEGACY` to reach it.
 
 - `FAST` (4800 baud): messages to one station are confirmed in about a second instead of 2.6. If no
   answer comes, the radio repeats the message in legacy by itself, so the PC and older firmware still
@@ -85,6 +87,9 @@ UV-K5 in `LEGACY`: it hears only about half of the fast frames of some UV-K1s, f
   `LEGACY` and shows it.
 
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
+
+**Beep (K1)**: a message beeps three times, and the radio goes on receiving meanwhile. `BEEP` off in the
+radio's menu silences messages too.
 
 ### Channels and radio settings
 

@@ -336,6 +336,40 @@ static void test_clock(void)
         diff = (int32_t)(c5r_clock_at(local_ms + 60000 + 900000) - c5r_clock_at(local_ms + 60000 + 300000) - before);
         CHECK(diff >= -1 && diff <= 1, "rate: changed by a sender behind, %d ms", diff);
     }
+    /* rates up to 8000 ppm are learned as they are, more is cut there; after 5 minutes the rate can
+     * be kept, and a station that starts with it is right from the first time on */
+    {
+        static const int32_t PPM[4] = {466, 4400, 7500, 8200};
+        int k;
+        for (k = 0; k < 4; k++) {
+            const int32_t want = PPM[k] > 8000 ? 8000 : PPM[k];
+            uint32_t t = 1000000u, s = 0;
+            int32_t r, err;
+            c5r_link_init(me, 5);
+            c5r_clock_ofs = 0;
+            for (s = 0; s <= 330000u; s += 30000u) {
+                if (s == 300000u)
+                    CHECK(!c5r_rate_get(), "rate offered too early");
+                c5r_rx_ref_ms = t + s;
+                n = time_frame(peer, 1, 5000000u + s + (uint32_t)((int64_t)s * PPM[k] / 1000000), f);
+                c5r_link_on_frame(f, n);
+            }
+            r = c5r_rate_get();
+            err = (int32_t)((int64_t)r * 1000000 / 1048576) - want;
+            CHECK(err >= -40 && err <= 40, "rate %d ppm: learned %d ppm off", (int)PPM[k], (int)err);
+            c5r_link_init(me, 5);
+            c5r_rate_set((int16_t)r);
+            CHECK(!c5r_rate_get(), "a rate from before is not a new one");
+            c5r_rx_ref_ms = t;
+            n = time_frame(peer, 1, 9000000u, f);
+            c5r_link_on_frame(f, n);
+            err = (int32_t)(c5r_clock_at(t + 100000u) - (9000000u + 100000u + (uint32_t)(want / 10)));
+            CHECK(err >= -5 && err <= 5, "kept rate: %d ms off after 100 s", (int)err);
+        }
+        c5r_link_init(me, 5);
+        c5r_rate_set(9000);
+        CHECK(c5r_clock_at(200000u) - c5r_clock_at(100000u) == 100000u, "impossible rate refused");
+    }
     /* a clock 466 ppm slow, TIMEs 35 s apart stamped 3 ms early or late: measured from the
      * first sync the rate settles (from the previous TIME it stayed ~170 ppm off) */
     c5r_link_init(me, 5);
@@ -371,16 +405,16 @@ static void test_clock(void)
     CHECK(c5r_clock_at(local_ms + 1000) == 500000 + 1000 + 40, "header time ahead: %u",
           c5r_clock_at(local_ms + 1000));
     c5r_rx_ref_ms = local_ms + 2000;
-    n = text_frame(peer, 1, 1, (uint16_t)(500000 + 2000 + 40 - 8), f); /* 8 ms behind: in tolerance */
+    n = text_frame(peer, 1, 1, (uint16_t)(500000 + 2000 + 40 - 45), f); /* 45 ms behind: in tolerance */
     c5r_link_on_frame(f, n);
     ticks(8000);
     CHECK(tx_count == 0 && c5r_clock_at(local_ms - 8000 + 2000) == 500000 + 2040,
-          "header time 8 ms behind: %d tx", tx_count);
+          "header time 45 ms behind: %d tx", tx_count);
     c5r_rx_ref_ms = local_ms;
-    n = text_frame(peer, 1, 1, (uint16_t)(c5r_clock_at(local_ms) - 30), f);  /* 30 ms behind */
+    n = text_frame(peer, 1, 1, (uint16_t)(c5r_clock_at(local_ms) - 60), f);  /* 60 ms behind */
     c5r_link_on_frame(f, n);
     ticks(7500);
-    CHECK(tx_count == 1 && sent_time() != ~0u, "header time 30 ms behind: %d tx, no TIME", tx_count);
+    CHECK(tx_count == 1 && sent_time() != ~0u, "header time 60 ms behind: %d tx, no TIME", tx_count);
     /* beyond +-2 s (16 bits wrap at 65.536 s) or from a sender not synchronized: ignored */
     tx_count = 0;
     {
@@ -740,7 +774,7 @@ static uint8_t lr_air(c5r_lr_in_t *in, c5r_lr_rx_t *r, const char *tones, double
     uint8_t got = 0, k;
     long i;
     int j;
-    for (i = -9000; i < n + 9000; i += 64) {
+    for (i = -9000; i < n + 9000; i += 64) {      /* 0.44 s of noise before and after */
         for (j = 0; j < 64; j++) {
             double x = 2070;
             if (i + j >= 0 && i + j < n) {
@@ -793,6 +827,47 @@ static void test_lr_codec(void)
         CHECK(lr_air(&in, &r, v->tones, 20, i * 60 - 200, i * 800 - 3000, out) == n && !memcmp(out, m, n), "weak, message %d", i);
         CHECK(lr_air(&in, &r, v->tones, 1500, 200 - i * 60, 0, out) == n && !memcmp(out, m, n), "strong, message %d", i);
     }
+    /* a start whose message never comes: the receiver is free again before 3 s are over */
+    {
+        char part[C5R_LR_HEAD + 1];
+        uint8_t out[C5R_LR_MAX + 2];
+        int k;
+        memcpy(part, LR_VECTORS[4].tones, C5R_LR_HEAD);         /* the longest message, 15 s */
+        part[C5R_LR_HEAD] = 0;
+        lr_air(&in, &r, part, 1500, 0, 0, out);
+        CHECK(c5r_lr_receiving(&r), "waits for the message");
+        for (k = 0; k < 7; k++)
+            lr_air(&in, &r, "", 0, 0, 0, out);                  /* 0.88 s of noise each */
+        CHECK(!c5r_lr_receiving(&r), "gives up");
+        CHECK(lr_air(&in, &r, LR_VECTORS[1].tones, 20, 100, 1000, out) == LR_VECTORS[1].len, "hears the next one");
+    }
+}
+
+/* A strong signal is told from voice and data within 50 ms */
+static void test_lr_share(void)
+{
+    static c5r_lr_in_t in;
+    static c5r_lr_rx_t r;
+    int c, i, j;
+    for (c = 0; c < 6; c++) {
+        double ph = 0;
+        uint16_t b[64];
+        uint8_t s;
+        c5r_lr_in_init(&in);
+        c5r_lr_rx_init(&r, &in);
+        for (i = 0; i < 40; i++) {              /* 125 ms */
+            for (j = 0; j < 64; j++) {
+                const double t = (i * 64 + j) / (double)C5R_LR_ADC_HZ;
+                const double hz = c == 0 ? 1440 - 140 + 40 * ((int)(t * 40) * 3 % 8) : c == 1 ? 1440 + 140 + 250 : c == 2 ? 0 : c == 3 ? 300 :
+                    c == 4 ? 800 * sin(6.2832 * 100 * t) : 3000 * sin(6.2832 * 700 * t);
+                ph += 6.283185307179586 * hz / C5R_LR_ADC_HZ;
+                b[j] = (uint16_t)(2060 + 800 * cos(ph) + rand() % 41);
+            }
+            c5r_lr_in(&in, b, 64);
+        }
+        s = c5r_lr_share(&r, &in, 4);
+        CHECK(c < 2 ? s >= 75 : s <= 47, "share, signal %d: %u", c, s);
+    }
 }
 
 static void lr_reply(uint8_t type, c5r_call_t from, uint8_t id, c5r_call_t to, uint8_t ssid)
@@ -808,7 +883,7 @@ static void test_long_range(void)
 {
     c5r_call_t me, peer;
     c5r_hdr_t h;
-    uint8_t m[C5R_LR_MAX + 3], pl[C5R_MAX_PAYLOAD];
+    uint8_t m[C5R_LR_MAX + 3], pl[C5R_MAX_PAYLOAD], hb[C5R_HDR_BYTES];
     int id, k, slots = 0;
 
     c5r_call_enc("N0CALL", &me);
@@ -827,9 +902,22 @@ static void test_long_range(void)
     ticks(4000);
     lr_reply(C5R_ACK, peer, (uint8_t)id, me, 1);
     CHECK(status_count == 1 && last_status == C5R_ST_ACK, "LR ACK");
-    c5r_link_send(peer, 5, "nobody there");
-    ticks(20000);
-    CHECK(tx_count == 3 && last_speed == C5R_SPD_LR && last_status == C5R_ST_FAIL_NOACK, "one repeat, never legacy: %d", tx_count);
+    /* no answer: in legacy, then once more in long range, always the same message */
+    id = c5r_link_send(peer, 5, "nobody there");
+    ticks(1000);
+    CHECK(tx_count == 2 && last_speed == C5R_SPD_LR, "LR again");
+    ticks(6500);
+    CHECK(tx_count == 3 && last_speed == C5R_SPD_LEGACY && !c5r_parse_header(last_tx, &h, hb) && h.id == (uint8_t)id && h.ack_req,
+          "legacy repeat: %d", tx_count);
+    ticks(3000);
+    CHECK(tx_count == 4 && last_speed == C5R_SPD_LR, "long-range repeat: %d", tx_count);
+    ticks(10000);
+    CHECK(tx_count == 4 && last_status == C5R_ST_FAIL_NOACK, "then it gives up: %d", tx_count);
+    c5r_link_init(me, 1);
+    c5r_link_ping(peer, 5);
+    ticks(15000);
+    CHECK(tx_count == 6 && last_speed == C5R_SPD_LEGACY && last_status == C5R_ST_FAIL_NOACK, "LR PING, once in legacy: %d", tx_count);
+    tx_count = 3;
     c5r_link_send(C5R_CALL_CQ, 0, "far away");
     ticks(1000);
     CHECK(tx_count == 4 && last_speed == C5R_SPD_LR && last_status == C5R_ST_SENT, "LR CQ");
@@ -1086,6 +1174,7 @@ int main(void)
     test_clock();
     test_repeater();
     test_lr_codec();
+    test_lr_share();
     test_long_range();
     test_fast();
     test_clock_tod();

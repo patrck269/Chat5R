@@ -14,7 +14,6 @@
 #endif
 #ifdef C5R_LR
 #define LR_ACK_WAIT_MS 6000         /* long range (spec 8): an ACK is 3.4 s on air */
-#define LR_RETRIES 1
 #define LR_SLOTS 8                  /* answers to a broadcast PING: slots of 4 s, none hears the others */
 #define LR_SLOT_MS 4000
 #endif
@@ -30,13 +29,14 @@
 #define BCAST_ANSWER_MS 7000
 #define BCAST_WAIT_MS 8000
 #define TIME_TOL_MS 5               /* spec 4.1: adopt or answer beyond +-5 ms */
-#define HDR_TOL_MS 10               /* header time: answer a sender behind by more than this */
+#define HDR_TOL_MS 50               /* header time: answer a sender behind by more than this */
 #define HDR_WIN_MS 2000             /* header time: used within +-2 s (16 bits wrap at 65.536 s) */
 #define TIME_BOOT_MS 30000UL        /* send one TIME if none heard this long after power-on */
 #define RATE_MIN_MS 20000           /* learn the clock rate over at least this span */
 #define RATE_SPAN_MAX (1UL << 25)   /* 9.3 h: measure from a new base beyond (32-bit math) */
-#define RATE_MAX 5243               /* +-5000 ppm, in units of 2^-20 */
-#define RATE_Q_MAX 409600           /* 256 ms steps: rate x q stays within 32 bits (29 h) */
+#define RATE_MAX 8389               /* +-8000 ppm, in units of 2^-20 */
+#define RATE_Q_MAX 255900           /* 256 ms steps: rate x q stays within 32 bits (18 h) */
+#define RATE_KEEP_MS 300000UL       /* a rate learned over this span is worth keeping */
 #define RPT_ANSWER_MS 30000UL       /* repeater mode: drop an ACK/PONG busy this long */
 #define ECHO_MS 2000                /* repeater mode: own frame heard back within this = echo */
 #define TOD_DAY_MS 86400000UL
@@ -92,6 +92,9 @@ static struct {
     uint8_t state, tries;
 #ifdef C5R_FAST
     uint8_t speed;
+#endif
+#ifdef C5R_LR
+    uint8_t lr;                 /* sent in long range first */
 #endif
     lbt_t lbt;
     uint32_t t, access_start, wait_start;
@@ -229,6 +232,7 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
 #ifdef C5R_LR
     if (out.speed == C5R_SPD_LR && h->type == C5R_TIME)
         out.speed = C5R_SPD_LEGACY;     /* no use for a time at 40 symbols a second */
+    out.lr = out.speed == C5R_SPD_LR;
 #endif
 #endif
     start_access();
@@ -246,13 +250,12 @@ static void fill_src(c5r_hdr_t *h, c5r_call_t dst, uint8_t dst_ssid)
 int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
 {
     c5r_hdr_t h;
-    uint8_t payload[C5R_MAX_PAYLOAD];
     if (!dst.hi || dst_ssid > 15)
         return C5R_ERR_BADCALL;
     if (out.state != O_IDLE)
         return C5R_ERR_QFULL;
     memset(&h, 0, sizeof h);
-    h.len = c5r_text_encode(text, payload, &h.enc);
+    h.len = c5r_text_encode(text, out.payload, &h.enc); /* the slot is free */
     if (!h.len)
         return C5R_ERR_TOOLONG;
     h.type = C5R_TEXT;
@@ -260,7 +263,7 @@ int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
         dst_ssid = 0;
     h.ack_req = !is_cq(dst);
     fill_src(&h, dst, dst_ssid);
-    return queue(&h, payload);
+    return queue(&h, 0);
 }
 
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid)
@@ -284,6 +287,17 @@ uint32_t c5r_clock_at(uint32_t local)
     if (q < -RATE_Q_MAX)
         q = -RATE_Q_MAX;
     return local + c5r_clock_ofs + (uint32_t)((q * rate) >> 12);
+}
+
+int16_t c5r_rate_get(void)
+{
+    return c5r_clock_synced && anchor - base_local >= RATE_KEEP_MS ? (int16_t)rate : 0;
+}
+
+void c5r_rate_set(int16_t r)
+{
+    if (r >= -RATE_MAX && r <= RATE_MAX)
+        rate = r;
 }
 
 uint32_t c5r_clock(void)
@@ -463,6 +477,19 @@ void c5r_link_tick(uint16_t ms)
         if (c5r_rpt && c5r_port_channel_busy() && (uint32_t)(now - out.wait_start) < busylim_ms())
             out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
         if (due(out.t)) {
+#ifdef C5R_LR
+            /* no answer to long range: once in legacy, for a station without it, then, a TEXT, once
+             * more in long range (spec 8) */
+            if (out.lr && !is_cq(out.h.dst)) {
+                if (out.tries == 0 || (out.tries == 1 && out.h.type == C5R_TEXT)) {
+                    out.speed = out.tries++ ? C5R_SPD_LR : C5R_SPD_LEGACY;
+                    start_access();
+                } else {
+                    finish(C5R_ST_FAIL_NOACK, out.h.dst, out.h.dst_ssid);
+                }
+                break;
+            }
+#endif
 #ifdef C5R_FAST
             if (out.speed == C5R_SPD_FAST && !is_cq(out.h.dst)) {   /* no answer: again in legacy (spec 7) */
                 out.speed = C5R_SPD_LEGACY;
@@ -470,13 +497,7 @@ void c5r_link_tick(uint16_t ms)
                 break;
             }
 #endif
-            if (out.h.type == C5R_TEXT && out.tries <
-#ifdef C5R_LR
-                (out.speed == C5R_SPD_LR ? LR_RETRIES : MAX_RETRIES)
-#else
-                MAX_RETRIES
-#endif
-                ) {
+            if (out.h.type == C5R_TEXT && out.tries < MAX_RETRIES) {
                 out.tries++;
                 out.state = O_BACKOFF;
                 out.t = now + 500 + c5r_port_rand() % 1001;
@@ -554,8 +575,8 @@ static void clock_rx(uint32_t t, const c5r_hdr_t *h, uint8_t tol)
     const int32_t d = (int32_t)(t - c5r_clock_at(ref));
     uint8_t rebase;
     /* measure from a new base at the first sync, after a step no drift explains (above
-     * 3900 ppm since the last TIME, + 20 ms), or past the 32-bit span */
-    rebase = !c5r_clock_synced || span > RATE_SPAN_MAX || (d > 0 && (uint32_t)d > (since >> 8) + 20);
+     * 7800 ppm since the last TIME, + 20 ms), or past the 32-bit span */
+    rebase = !c5r_clock_synced || span > RATE_SPAN_MAX || (d > 0 && (uint32_t)d > (since >> 7) + 20);
     /* re-anchor at this reference instant (spec 4.1) */
     c5r_clock_ofs = c5r_clock_at(ref) - ref;
     anchor = ref;
@@ -566,7 +587,7 @@ static void clock_rx(uint32_t t, const c5r_hdr_t *h, uint8_t tol)
         const int32_t err = (int32_t)(t - base_shared) - (int32_t)span;
         const uint32_t e = (uint32_t)(err < 0 ? -err : err);
         /* e / span in units of 2^-20; unsigned division only (Cortex-M0 size) */
-        rate = e > (span >> 8) ? RATE_MAX : (int32_t)((e << 14) / (span >> 6));
+        rate = e > (span >> 7) ? RATE_MAX : (int32_t)((e << 13) / (span >> 7));
         if (rate > RATE_MAX)
             rate = RATE_MAX;
         if (err < 0)

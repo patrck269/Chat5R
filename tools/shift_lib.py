@@ -23,9 +23,43 @@ PORTS = json.loads(_ports.read_text()) if _ports.is_file() else {}
 P.FREQ = FREQ
 
 
+_mine = 0.0
+
+
+def take_turn(minutes=4):
+    """Take turns on the air with other test programs: build/channel.txt gets a line "busy until HH:MM
+    (name)" for every run. Waits while someone else's time is not over, then takes the next minutes."""
+    global _mine
+    f = OUT.parent / "channel.txt"
+    if time.time() < _mine - 20:
+        return
+    told = None
+    while True:
+        t = time.localtime()
+        busy = None
+        for ln in (f.read_text().splitlines() if f.is_file() else []):
+            w = ln.split()
+            if ln.startswith("busy until ") and len(w) >= 3 and "(k1)" not in ln:
+                left = (int(w[2][:2]) * 60 + int(w[2][3:5]) - t.tm_hour * 60 - t.tm_min) % 1440
+                if 0 < left < 60:           # else over
+                    busy = ln
+        if not busy:
+            break
+        if told != busy:
+            print(f"  waiting for the channel: {busy}", flush=True)
+            told = busy
+        time.sleep(5)
+    if not _mine or told:
+        time.sleep(5)                       # listen first; the radios also check the channel themselves
+    _mine = time.time() + minutes * 60
+    with f.open("a", newline="\n") as h:
+        h.write(time.strftime("busy until %H:%M (k1)\n", time.localtime(_mine)))
+
+
 def quiet():
-    """Wait while the satellite tracker follows a high pass: its SDR runs at full gain and hears the
+    """Wait for our turn on the channel, and while the satellite tracker follows a high pass: its SDR runs at full gain and hears the
     radios on any frequency. C5R_TRACKER = the checkout it runs in."""
+    take_turn()
     root = os.environ.get("C5R_TRACKER")
     told = False
     while root:

@@ -231,13 +231,18 @@ class Receiver:
         if n == LEN_SYMBOLS and self.state == "length":
             s = np.array(self.soft).T.reshape(-1)
             fit = _LENGTHS @ s
-            if fit.max() * 2 < np.abs(s).sum():
+            if fit.max() < 0.65 * np.abs(s).sum():             # a real start at the limit: 0.71, noise: up to 0.64
                 self.state, self.best = "search", None
                 return None
             self.len = MIN_BYTES + int(np.argmax(fit))
             self.state = "data"
         elif self.state == "data" and n == LEN_SYMBOLS + coded_bits(self.len) // 3:
             return self._decode()
+        elif self.state == "data" and (n - LEN_SYMBOLS) % 80 == 0:
+            q = np.array(self.amps[-80:])
+            if np.mean(q.max(1) / q.mean(1)) < 1.9:             # 2 s of noise: a false start
+                self.state, self.best, self.filled = "search", None, 0
+                self.srd = int(self.at)
         return None
 
     def _decode(self):

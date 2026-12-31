@@ -288,6 +288,10 @@ static uint16_t amp(int16_t x[128][2], int8_t bin)
 enum { SEARCH, LENGTH, DATA };
 #define STEP (C5R_LR_N / 4)
 #define SCORE_MIN 380u              /* noise: 12 x 16, sigma about 30 */
+/* Give up when 2 s of a message look like noise, or a false start would make the receiver deaf for up to
+ * 15 s. The strongest of 8 amplitudes is 1.84 times the mean in noise, at least 2.08 at the limit. */
+#define CHECK 80u
+#define CLEAR_MIN (CHECK * 61u)     /* 1.9 x 32 */
 #define TONE_BIN(t) ((int8_t)(2 * (t) - 7))
 
 static void search(c5r_lr_rx_t *r)
@@ -307,6 +311,28 @@ void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in)
 uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r)
 {
     return r->state == DATA;
+}
+
+uint8_t c5r_lr_share(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n)
+{
+    uint8_t low = 100;
+    uint16_t at = (uint16_t)(in->wr - n * (C5R_LR_N / 2u));
+    while (--n) {
+        uint32_t all = 0, mid = 0;
+        int8_t b;
+        spectrum(r->x, in, at, 0);
+        for (b = -64; b < 63; b++) {
+            const uint32_t a = amp(r->x, b);        /* 13 bits at most: the sum of 127 squares fits */
+            all += a * a >> 2;
+            if (b >= -22 && b <= 22)
+                mid += a * a >> 2;
+        }
+        mid = mid / (all / 100u + 1u);
+        if (mid < low)
+            low = (uint8_t)mid;
+        at = (uint16_t)(at + C5R_LR_N / 2u);
+    }
+    return low;
 }
 
 /* offset of the peak between its neighbours a and c, in 1/64 of their distance */
@@ -395,6 +421,7 @@ static void symbol(c5r_lr_rx_t *r, const c5r_lr_in_t *in, int8_t s[3])
             top = t;
         }
     }
+    r->clear = (uint16_t)(r->clear + (uint32_t)best * 256u / (sum + 1u));
     for (k = 0; k < 3; k++) {
         uint16_t m[2] = {0, 0};
         int32_t v;
@@ -441,7 +468,7 @@ static uint8_t find_len(const int8_t *soft)
             len = n;
         }
     }
-    return best * 2 > all ? len : 0;
+    return best * 20 > all * 13 ? len : 0;      /* measured: a real start at the limit has 0.71, noise 0.64 at most */
 }
 
 /* Viterbi over the soft bits in place, 48 bits out at a time. Returns 1 if the CRC fits. */
@@ -552,6 +579,7 @@ uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
             r->mul = interleaver(r->nbits);
             r->nsym = r->nbits / 3u;
             r->sym = r->at = 0;
+            r->clear = 0;
             r->state = DATA;
             continue;
         }
@@ -561,7 +589,16 @@ uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
             if (r->at >= r->nbits)
                 r->at = (uint16_t)(r->at - r->nbits);
         }
-        if (++r->sym == r->nsym) {
+        if (++r->sym % CHECK == 0) {
+            if (r->clear < CLEAR_MIN) {
+                search(r);
+                r->srd = r->rd;
+                continue;
+            }
+            r->last_clear = r->clear;
+            r->clear = 0;
+        }
+        if (r->sym == r->nsym) {
             const uint8_t n = decode(r, out) ? r->len : 0;
             search(r);
             r->srd = r->rd;

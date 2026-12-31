@@ -143,6 +143,10 @@ extern uint8_t c5r_trace;            /* print !SYNCT for every received header *
 uint32_t c5r_clock(void);
 /* Shared time at local ms `local` (offset plus the learned rate correction). */
 uint32_t c5r_clock_at(uint32_t local);
+/* The learned rate correction, units of 2^-20, for ports that keep it while switched off: 0 until it
+ * was measured over 5 minutes; set it after c5r_link_init. */
+int16_t c5r_rate_get(void);
+void c5r_rate_set(int16_t rate);
 /* Time of day (spec 4.1), learned from TIME frames: minute of the day 0-1439, or C5R_TOD_NONE */
 #define C5R_TOD_NONE 0xFFFFu
 extern uint8_t c5r_tod_valid;

@@ -57,6 +57,8 @@ typedef struct {
     uint16_t best, side[4];         /* best sync score; offset -1, +1, one line before, after */
     uint16_t best_rd;
     uint16_t sym, nsym, nbits, mul, at;
+    uint16_t clear;                 /* how far the strongest tone stands out, summed over CHECK symbols */
+    uint16_t last_clear;            /* the last whole sum, a measure of the signal-to-noise ratio */
     int16_t turn;                   /* carrier offset, 1/65536 turn per sample */
     int16_t frac, rate;             /* timing: 1/64 sample; its change per symbol, 1/1024 sample */
     int8_t len_soft[3 * C5R_LR_LENSYM];
@@ -78,5 +80,9 @@ void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in);
  * checked, or 0. out needs C5R_LR_MAX + 2 bytes. */
 uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out);
 uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r);
+/* The last n x 12.5 ms: how much of the power lay between 1000 and 1880 Hz above the channel's centre,
+ * 0-100, in the weakest of the n - 1 windows of 25 ms. A strong long-range signal has nearly all of it
+ * there; carriers with voice or data, centred on the channel, do not. n = 2 to 7. */
+uint8_t c5r_lr_share(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n);
 
 #endif

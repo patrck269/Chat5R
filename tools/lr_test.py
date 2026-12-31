@@ -1,11 +1,10 @@
 """Long range between two K1s (spec 8): what the software receiver costs the other speeds, and how
 far it reaches.
 
-  python tools/lr_test.py COUNT DRIVE[,DRIVE..] [--knobs 0,F] [--modes LEGACY,FAST,LR] [--gain 005F]
+  python tools/lr_test.py COUNT DRIVE[,DRIVE..] [--knobs 0,1] [--modes LEGACY,FAST,LR] [--gain 005F]
 
 DRIVE: REG_36 of the sender and its PA supply, such as 0C88:1; n = normal power. KNOBS: "!REG 85" of the
-receiver, taking turns: 1 = audio output carries carrier minus tuned frequency, 2 = AFC off, 4 = audio
-filters off, 8 = the decoder runs; LR messages need F. CQ texts of 40 characters. Needs ENABLE_C5R_LR,
+receiver, taking turns: 0 = the long-range receiver listens as usual, 1 = it is off. CQ texts of 40 characters. Needs ENABLE_C5R_LR,
 ENABLE_C5R_PROBE and ENABLE_C5R_SHIFT on both. 145.570 MHz, power 1.
 """
 import argparse
@@ -22,7 +21,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("count", type=int)
     ap.add_argument("drives")
-    ap.add_argument("--knobs", default="0,F")
+    ap.add_argument("--knobs", default="0,1")
     ap.add_argument("--modes", default="LEGACY,FAST")
     ap.add_argument("--gain")
     ap.add_argument("--from", dest="src", default="7", choices="67")
@@ -40,11 +39,9 @@ def main():
             for i in range(a.count):
                 for k in a.knobs.split(","):
                     rx.cmd(f"!REG 85 {int(k, 16):04X}", ("!REG",))
-                    if not int(k, 16) & 2:                  # what the firmware sets itself
-                        rx.cmd(f"!RADIO {S.FREQ} W 1 3", ("!RADIO",))
                     time.sleep(0.6)
                     for m in a.modes.split(","):
-                        if m == "LR" and not int(k, 16) & 8:
+                        if m == "LR" and int(k, 16) & 1:
                             continue
                         tx.power(None if v is None else int(v, 16), int(pa))
                         tx.cmd(f"!SPEED {m}", ("!SPEED",))
