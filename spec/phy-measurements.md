@@ -464,3 +464,73 @@ where normal frames need 47); chip modem 50 baud 2/2, 300 baud 3/3 at 31, 1200 b
 
 Not measured: fading, moving stations, real distance, a K5 (BK4819) in either role, 25 baud
 through the chip's modem, 4 tones through the chip (it has two).
+
+## Fast mode between two K1 (spec section 7), 2026-12-30
+
+Two UV-K1 inches apart, 145.570 MHz, wide, power 1, test build with `ENABLE_C5R_FAST`,
+`ENABLE_C5R_PROBE` and `ENABLE_C5R_SHIFT`. Tools: `tools/fast_test.py`, `tools/listen_cost.py`.
+
+### Why strong 4800 baud frames were lost
+
+The chip sometimes raises "RX FIFO almost full" twice for the same 4 words, about 1 ms apart. The
+firmware then read 4 words that were not new: bytes repeated from earlier in the frame, and from
+there on everything 8 bytes late. Seen directly in the raw bytes (`FC1D3340..C2FF` twice in a row)
+and in the interrupt times (142, 155, 156, 168 ms after the sync at 13.3 ms per group). It happens at
+1200 baud too: the clock's vernier had already met events "a whole 160/3 ms" early.
+
+Fix: an event is ignored when that many bytes cannot have arrived since the sync. First tries with
+messages of 2 to 66 characters, both directions:
+
+| Receiver | First try |
+|---|---|
+| polled every 10 ms, repeated interrupts accepted (as in the study) | 20/30, 44/50 |
+| read in a tight loop, repeated interrupts accepted | 27/30, 49/50, 48/50, 78/80 |
+| polled every 10 ms, repeated interrupts ignored | 79/80 |
+| tight loop, repeated interrupts ignored (used) | 79/80 |
+
+In the last two rows no received frame had a wrong payload bit before error correction. The second cause was
+the normal receiver itself: after a false sync in noise it waited for a whole header, deaf for
+about 0.3 s. Now the first 8 bytes decide, after 53 ms.
+
+### Fast against normal
+
+| | Fast | Normal |
+|---|---|---|
+| Strong, 50 messages each way: first try | 100/100 | 98/100 |
+| the same: delivered | 100/100 | 100/100 |
+| Send command to `!MSG` at the receiver, median | 0.63 s | 1.52 s |
+| Send command to `!ACK` at the sender, median | 0.85 s | 2.59 s |
+| Weak (receive amplifier off, `REG_13` = 005F), drive 0C88, 25 each way: first try | 50/50 | 50/50 |
+| the same, drive 0B88: first try | 25/50 | 22/50 |
+| the same: delivered in the end | 48/50 | 47/50 |
+
+So fast mode has the same range. The time includes listening before talking (0.1 to 0.45 s). A
+lead-in of 20 and of 30 ms worked too (29/30 each, 40 ms 30/30); 40 ms is used.
+
+To a K1 with the release firmware of the same day: 25/25 delivered through the repetition at normal speed,
+`!MSG` after 2.67 s and `!ACK` after 3.72 s (normal mode: 1.64 and 2.69 s). From it: 50/50.
+
+### What listening for fast frames costs normal ones
+
+Normal CQ frames from one K1; the other switched the listening on and off (`!REG 82`) from frame to
+frame. "Late": the receiver is retuned at a random moment, so it meets the carrier anywhere in the
+lead-in.
+
+| | Listening on | off |
+|---|---|---|
+| Strong | 49/50 | 50/50 |
+| Weak, drives 0A88 and 0B88 | 23/50, 24/50 | 25/50, 26/50 |
+| Late, strong | 48/50 | 45/50 |
+| Late, drive 0C88 | 30/30 | 30/30 |
+
+It started in every one of the strong and weak frames, also the weak ones, because each
+transmission begins with 25 ms at the normal power. The same receiver without the fast code, half an hour
+later: strong 46/50, drive 0B88 20/50, 0C88 49/50.
+
+### Time stamps
+
+A fast frame's sync end is known to about 1 ms from its FIFO events. Difference between the
+receiver's stamp and the sender's, both directions averaged (which cancels the clocks' offset):
+-1.0 ms, corrected by 1 ms in the firmware.
+
+Not measured: a narrow channel, real distance, moving stations, more than two stations.

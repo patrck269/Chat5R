@@ -109,7 +109,7 @@ def main():
         for i in range(a.rounds):
             for m in a.modes.split(","):
                 for s, d in (names, names[::-1]):
-                    p.r[s].cmd(f"!SPEED {m}", ("!SPEED",))
+                    p.r[s].cmd(f"!SPEED {m}", ("!SPEED", "!ERR"))    # a release build: always normal
                     p.n += 1
                     if a.gain:
                         for r in p.r.values():
@@ -127,7 +127,7 @@ def main():
                   f"first try {sum(x[1] == 1 and x[3] is not None for x in v)}, to !MSG {med(2):.2f} s, to !ACK {med(3):.2f} s", flush=True)
     finally:
         for n in names:
-            p.r[n].cmd("!SPEED NORMAL", ("!SPEED",))
+            p.r[n].cmd("!SPEED NORMAL", ("!SPEED", "!ERR"))
             if a.gain:
                 p.r[n].cs("!CSLNA 3")
                 p.reg(n, 0x7E, 0x303E)

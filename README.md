@@ -109,12 +109,16 @@ Updating without the PTT-at-power-on combination, radio on normally with its cab
 `python tools/k1flash.py update` (K1) and `python tools/k5flash.py update` (K5 V1). The K5
 needs the PTT combination once, for a build that has the bootloader reset; after that the
 tool holds PTT through the cable (on the K-plug the radio's serial input doubles as external
-PTT) while the radio restarts into its bootloader.
+PTT) while the radio restarts into its bootloader. Each K1 reports its own USB serial number (from its
+chip), so Windows gives every radio a COM port of its own; older builds all report the same one, and
+the first update from such a build moves the radio to a new port, which the tool follows. Update
+several K1s one after the other. `tools/k1screen.py` presses keys and saves the K1's screen over USB.
 
 ## Shared clock
 
 Stations keep a shared millisecond clock in step (spec section 4.1); it is not the time of day.
-`!CLOCK` (or `/clock` in the PC chat) shows it, `!CLOCK SYNC` (`/clock sync`) sends a TIME
+`!CLOCK` (or `/clock` in the PC chat) shows it, `!CLOCK TOD <ms>` sets a radio's time of day (ms since
+midnight), `!CLOCK SYNC` (`/clock sync`) sends a TIME
 frame, and every station moves to the fastest clock it hears. A station also sends one TIME
 by itself 30 s after power-on if it heard none. Every frame also carries the low 16 bits of
 its sender's clock, so stations that exchange any traffic stay in step without more TIME
