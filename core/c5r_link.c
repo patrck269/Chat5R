@@ -250,13 +250,12 @@ static void fill_src(c5r_hdr_t *h, c5r_call_t dst, uint8_t dst_ssid)
 int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
 {
     c5r_hdr_t h;
-    uint8_t payload[C5R_MAX_PAYLOAD];
     if (!dst.hi || dst_ssid > 15)
         return C5R_ERR_BADCALL;
     if (out.state != O_IDLE)
         return C5R_ERR_QFULL;
     memset(&h, 0, sizeof h);
-    h.len = c5r_text_encode(text, payload, &h.enc);
+    h.len = c5r_text_encode(text, out.payload, &h.enc); /* the slot is free */
     if (!h.len)
         return C5R_ERR_TOOLONG;
     h.type = C5R_TEXT;
@@ -264,7 +263,7 @@ int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
         dst_ssid = 0;
     h.ack_req = !is_cq(dst);
     fill_src(&h, dst, dst_ssid);
-    return queue(&h, payload);
+    return queue(&h, 0);
 }
 
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid)
