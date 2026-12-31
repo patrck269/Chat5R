@@ -559,3 +559,69 @@ receiver to listen for a fast frame, which hid the next point).
 - Two K1s restarted at the same moment, three times: each kept its COM port.
 
 Not measured: real distance, moving stations, more than two stations.
+
+### The message beep, 2026-12-31
+
+A beep of the radio chip makes the radio deaf for 0.34 s, then up to 0.1 s until the modem is switched on
+again, and 0.08 s of quiet are needed before a fast frame is noticed. In a run with a frame every 0.9 to 1.6 s
+that is about 20 % of the frames (calculated from recorded times). The K1 now beeps with the processor's DAC
+instead (`chat5r_beep.c`), beside the receiver.
+
+### Two units compared
+
+Fast frames of two other K1s, recorded with the RTL-SDR: tone spacing 4078 and 4076 Hz, carriers 27 Hz
+apart, bit edges 11 us rms on both, no wrong bit in 45,312 and 34,320 (`tools/fast_look.py`).
+
+## Long range with 8 tones between two K1 (spec section 8), 2026-12-31
+
+Two UV-K1 inches apart, 145.570 MHz, wide, power 1, test builds with `ENABLE_C5R_LR`. The receiver samples
+PA4 at 20.5 kHz (AF mode 4, frequency control and audio filters off) and decodes in the main loop
+(`core/c5r_lr.c`). Tools: `tools/lr_test.py`, `tools/lr_air.py`.
+
+### All three speeds at once
+
+CQ texts of 40 characters, the receiver with and without the long-range decoder running, taking turns:
+
+| | LEGACY without, with | FAST without, with | LR |
+|---|---|---|---|
+| Strong | 20/20, 19/20 | 20/20, 20/20 | 2/2 |
+| Weakest level at which LEGACY still works (receive amplifier off, `REG_13` = 001F, drive 0C80) | 39/40, 38/40 | 26/40, 24/40 | 5/5 |
+
+So nothing has to give way. The decoder takes about 30 % of the processor.
+
+### Sensitivity in simulation
+
+The integer decoder on simulated ADC samples; 52 bytes are 40 characters to a station without compression, 8.0 s on air.
+C/N0 of the real signal on PA4, where both sides of the channel fold together (on that scale LEGACY needs about 38 dB-Hz):
+
+| C/N0, dB-Hz | 22 | 23 | 24 | 25 and up |
+|---|---|---|---|---|
+| Steady | 4/60 | 52/60 | 60/60 | 60/60 up to 70 |
+| Carrier up to 200 Hz off, symbol clock 0.34 % off | | 46/60 | 60/60 | 60/60 |
+
+Fading of 1 Hz: 33/60 at 26, 43/60 at 28, 55/60 at 30, 58/60 at 32, 60/60 at 34. ACK (17 bytes): 54/60 at 23, 60/60 at 24. The longest
+message (105 bytes, 15.1 s): 58/60 at 24. Not measured yet: the same on the air.
+
+A false start is recognized by the length field (best match over the sum of the soft bits: at least 0.71
+for real starts at 23 dB-Hz, at most 0.64 in 121 false ones; limit 0.65) or by 2 s of symbols in which the
+strongest tone does not stand out (1.84 times the mean in noise, at least 2.08 at 23 dB-Hz; limit 1.9).
+
+### Strong long-range signal or voice?
+
+A strong signal opens the squelch before the start of a long-range message is recognized (0.35 s). Share
+of the power between 1000 and 1880 Hz above the channel's centre in the last 50 ms (`c5r_lr_share`), smallest and
+largest value:
+
+| Signal | Share, % |
+|---|---|
+| LR, carrier up to 300 Hz off, S/N 10 to 40 dB | 75 to 98 |
+| Carrier without modulation, up to 500 Hz off | 0 |
+| CTCSS 67 to 254 Hz, 0.4 to 1 kHz deviation | 0 to 33 |
+| DCS | 0 to 47 |
+| Synthetic speech, 2.5 and 4.5 kHz deviation, starting anywhere in a word | 0 to 46 |
+| Recorded fast frames of two K1 and a K5 | 0 |
+| Recorded legacy frames | 0 to 44 |
+| Carrier 1.2 to 1.8 kHz off, either side | 97 to 99: taken for LR |
+
+The limit is 60. Offline only; not yet tried on a radio.
+
