@@ -1,4 +1,4 @@
-"""python -m chat5r {chat,web,wav-encode,wav-decode,probe} ..."""
+"""python -m chat5r {chat,web,wav-encode,wav-decode,lr-decode,probe} ..."""
 import argparse
 import sys
 import threading
@@ -39,7 +39,8 @@ def wav_read(path):
 
 # ---- links ----
 def add_link_args(p):
-    p.add_argument("--link", default="soundcard", help="soundcard | serial:COMx")
+    p.add_argument("--link", default="soundcard", help="soundcard | serial:COMx | sdr (receives long-range "
+                   "messages, needs --lr, no transmitter)")
     p.add_argument("--audio", default="USB Audio Device", help="soundcard name (substring)")
     p.add_argument("--ptt", default="COM9", help="serial port whose RTS keys the radio")
     p.add_argument("--call", default=None, help="own CALL-ssid (default <callsign>-0 for soundcard, "
@@ -54,12 +55,18 @@ def add_link_args(p):
     p.add_argument("--repeater-delay", type=int, default=0, help="repeater delay D in ms (spec 4.1)")
     p.add_argument("--tx-level", type=float, default=0.5)
     p.add_argument("--busy-level", type=float, default=0.02)
+    p.add_argument("--lr", type=float, metavar="MHZ",
+                   help="also receive long-range messages (spec 7) with the RTL-SDR on this frequency; "
+                        "with a soundcard link they are acknowledged through its radio")
+    p.add_argument("--lr-gain", type=float, default=40.2, help="SDR gain in dB for --lr")
     p.add_argument("--range-log", metavar="FILE",
                    help="append the positions of received range test messages to this CSV file")
 
 
 def make_link(a, on_event):
-    from .links import SerialLink, SoundcardLink
+    from .links import SdrLink, SerialLink, SoundcardLink
+    if a.lr and a.link not in ("soundcard", "sdr") or a.link == "sdr" and not a.lr:
+        raise SystemExit("--lr MHZ goes with --link soundcard or --link sdr")
     if a.range_log:
         from .range_log import RangeLog
         on_event = RangeLog(a.range_log, on_event)
@@ -67,18 +74,26 @@ def make_link(a, on_event):
         port = a.link.split(":", 1)[1]
         baud = a.baud or (38400 if port.upper() == "COM8" else 115200)
         return SerialLink(port, baud, on_event, a.call)
-    if a.link != "soundcard":
+    if a.link not in ("soundcard", "sdr"):
         raise SystemExit(f"unknown link {a.link!r}")
     call, ssid = F.parse_addr(a.call or callsign() + "-0")
-    return SoundcardLink(a.audio, a.ptt, call, ssid, on_event, a.txd, a.tx_level, a.busy_level,
-                         repeater=a.repeater, busy_limit_s=a.busy_limit,
-                         repeater_delay_ms=a.repeater_delay)
+    if a.link == "sdr":
+        return SdrLink(call, ssid, on_event, round(a.lr * 1e6), a.lr_gain)
+    lk = SoundcardLink(a.audio, a.ptt, call, ssid, on_event, a.txd, a.tx_level, a.busy_level,
+                       repeater=a.repeater, busy_limit_s=a.busy_limit,
+                       repeater_delay_ms=a.repeater_delay)
+    if a.lr:
+        lk.listen_long_range(round(a.lr * 1e6), a.lr_gain)
+    return lk
 
 
 def fmt_event(e):
     t = e["type"]
     if t == "msg":
-        return f"<{e['from']} -> {e['to']} #{e['id']}> {e['text']}"
+        lr = f" [{e['baud']} baud, SNR {e['snr']:.0f} dB]" if "baud" in e else ""
+        return f"<{e['from']} -> {e['to']} #{e['id']}>{lr} {e['text']}"
+    if t == "sdr":
+        return f"  long range: {e['text']}"
     if t == "queued":
         return f"  queued #{e['id']} to {e['to']}"
     if t in ("ack", "sent"):
@@ -185,6 +200,31 @@ def cmd_wav_decode(a):
     print(f"{n} frame(s)")
 
 
+def cmd_lr_decode(a):
+    from . import longrange as LR
+    from .sdr import IQ_FS
+    if a.file.endswith(".npy"):
+        raw = np.load(a.file, mmap_mode="r")
+    else:
+        raw = np.memmap(a.file, np.uint8, "r")
+    step = 2 * IQ_FS
+
+    def blocks():
+        for i in range(0, len(raw) // 2 * 2, step):
+            u = np.asarray(raw[i:i + step])
+            yield ((u[: len(u) // 2 * 2].astype(np.float32) - 127.5) / 127.5).view(np.complex64)
+
+    n = 0
+    for fr in LR.decode_iq(blocks(), a.offset):
+        n += 1
+        h = fr.header
+        text = LR.text_of(fr)
+        print(f"{fr.end / LR.FS:8.2f} s  {fr.baud} baud  SNR {fr.snr_db:5.1f} dB  {fr.offset_hz:+6.0f} Hz  "
+              f"<{F.fmt_addr(h.src, h.src_ssid)} -> {F.fmt_addr(h.dst, h.dst_ssid)} #{h.msg_id}> "
+              f"{text if text is not None else '(not readable)'}")
+    print(f"{n} long-range frame(s) in {len(raw) / 2 / IQ_FS:.1f} s")
+
+
 PROBE_MAPPINGS = [
     ("1=1200 MSB", M.PhyConfig(1200.0, 1800.0, True)),
     ("1=1800 MSB", M.PhyConfig(1800.0, 1200.0, True)),
@@ -281,6 +321,12 @@ def main(argv=None):
     p = sub.add_parser("wav-decode", help="decode frames from a WAV file")
     p.add_argument("wav")
     p.set_defaults(fn=cmd_wav_decode)
+
+    p = sub.add_parser("lr-decode", help="decode long-range messages (spec 7) from an SDR recording: "
+                       "rtl_sdr -s 240000 (8-bit I/Q), raw or .npy")
+    p.add_argument("file")
+    p.add_argument("--offset", type=float, default=60000, help="Hz from the recording's centre to the channel")
+    p.set_defaults(fn=cmd_lr_decode)
 
     p = sub.add_parser("probe", help="raw PHY characterisation (spec step 4)")
     p.add_argument("--record", type=float, help="record N seconds and decode raw")

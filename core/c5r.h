@@ -89,7 +89,7 @@ int c5r_text_decode(uint8_t enc, const uint8_t *p, uint8_t n, char *out);
 enum {
     C5R_ST_ACK = 1, C5R_ST_SENT, C5R_ST_PONG, C5R_ST_FAIL_NOACK, C5R_ST_FAIL_BUSY
 };
-enum { C5R_ERR_BADCALL = -1, C5R_ERR_TOOLONG = -2, C5R_ERR_QFULL = -3 };
+enum { C5R_ERR_BADCALL = -1, C5R_ERR_TOOLONG = -2, C5R_ERR_QFULL = -3, C5R_ERR_RPT = -4 };
 
 extern c5r_call_t c5r_my_call;
 extern uint8_t c5r_my_ssid;
@@ -104,6 +104,14 @@ void c5r_link_tx_done(void);
 /* Queue TEXT (dst_call == C5R_CALL_CQ -> broadcast). Returns id (0-255) or C5R_ERR_*. */
 int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text);
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
+#ifdef C5R_LR
+/* Long range (spec section 7): direct FSK of the carrier, sent once. */
+enum { C5R_LR_OFF, C5R_LR_1200, C5R_LR_300, C5R_LR_N };
+/* Queue TEXT as c5r_link_send. C5R_ST_SENT follows the transmission; to a station, C5R_ST_ACK
+ * follows if its ACK arrives before the next message is queued. C5R_ERR_RPT in repeater mode. */
+int c5r_link_send_lr(c5r_call_t dst, uint8_t dst_ssid, const char *text, uint8_t speed);
+extern uint8_t c5r_tx_lr;            /* speed of the transmission handed to c5r_port_tx */
+#endif
 uint8_t c5r_link_busy(void);         /* outgoing message in progress */
 
 /* ---- shared clock (spec section 4.1) ---- */

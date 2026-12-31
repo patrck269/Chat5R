@@ -65,6 +65,12 @@ static void reply_queued(int r)
         c5r_o_num((uint16_t)r);
         c5r_o_end();
     } else {
+#ifdef C5R_LR
+        if (r == C5R_ERR_RPT) {
+            reply_err("RPT");
+            return;
+        }
+#endif
         reply_err(r == C5R_ERR_BADCALL ? "BADCALL" : r == C5R_ERR_TOOLONG ? "TOOLONG" : "QFULL");
     }
 }
@@ -107,6 +113,9 @@ static void dispatch(char *line)
     char *args = line;
     c5r_call_t call;
     uint8_t ssid, used;
+#ifdef C5R_LR
+    uint32_t v;
+#endif
 
     while (*args && *args != ' ')
         args++;
@@ -191,6 +200,21 @@ static void dispatch(char *line)
             return;
         }
         reply_queued(c5r_link_send(C5R_CALL_CQ, 0, args));
+#ifdef C5R_LR
+    } else if (cmd_is(line, "LR")) {        /* !LR <1200|300> <CALL-ssid|CQ> <text> */
+        const char *a = c5r_parse_u32(args, &v);
+        if (!a || *a++ != ' ' || (v != 1200 && v != 300)) {
+            reply_err("BADCMD");
+            return;
+        }
+        if (c5r_addr_parse(a, &call, &ssid, &used) || a[used] != ' ') {
+            reply_err("BADCALL");
+            return;
+        }
+        a += used + 1;
+        reply_queued(strlen(a) > C5R_MAX_TEXT ? C5R_ERR_TOOLONG :
+                     c5r_link_send_lr(call, ssid, a, v == 300 ? C5R_LR_300 : C5R_LR_1200));
+#endif
     } else if (cmd_is(line, "PING")) {
         if (c5r_addr_parse(args, &call, &ssid, &used) || args[used]) {  /* CQ: everyone answers */
             reply_err("BADCALL");

@@ -1,12 +1,14 @@
-"""Generate spec/vectors.json: complete frames for cross-implementation tests.
+"""Generate spec/vectors.json (complete frames) and spec/vectors-longrange.json (section 7) for
+cross-implementation tests.
 
-Run: python -m chat5r.vectors ../spec/vectors.json
+Run: python -m chat5r.vectors ../spec/vectors.json ../spec/vectors-longrange.json
 """
 import json
 import sys
 
 from . import frame as f
 from . import huff
+from . import longrange
 
 _CASES = [
     # (type, src, src_ssid, dst, dst_ssid, id, text, forced encoding or None)
@@ -76,12 +78,35 @@ def make():
     return out
 
 
+_LR_CASES = [
+    # (baud, src, src_ssid, dst, dst_ssid, id, text)
+    (1200, "N0CALL", 6, "CQ", 0, 1, "CQ CQ de N0CALL"),
+    (1200, "N0CALL", 6, "N0CALL", 0, 2, "The quick brown fox jumps over lazy dogs"),
+    (1200, "N0CALL-PC", 14, "W1AW", 15, 255, "~{|}^"),
+    (300, "N0CALL", 6, "N0CALL", 0, 3, "The quick brown fox jumps over lazy dogs"),
+    (300, "N0CALL", 1, "CQ", 0, 0, "0123456789" * 10),
+    (300, "VE3/K1", 2, "N0CALL", 5, 77, "x"),
+]
+
+
+def make_longrange():
+    """air: every byte the transmitter's modem sends, preamble and sync included"""
+    out = []
+    for baud, src, ss, dst, ds, mid, text in _LR_CASES:
+        hdr, payload = f.make_text(src, ss, dst, ds, mid, text)
+        tx = f.pad_tx(f.build(hdr, payload))
+        out.append({"baud": baud, "src": src, "src_ssid": ss, "dst": dst, "dst_ssid": ds, "id": mid,
+                    "text": text, "air": (longrange.PREAMBLE + f.SYNC + tx).hex().upper()})
+    return out
+
+
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "spec/vectors.json"
-    with open(path, "w", newline="\n") as fh:
-        json.dump(make(), fh, indent=1)
-        fh.write("\n")
-    print(f"wrote {path}")
+    paths = sys.argv[1:] or ["spec/vectors.json", "spec/vectors-longrange.json"]
+    for path, data in zip(paths, (make(), make_longrange())):
+        with open(path, "w", newline="\n") as fh:
+            json.dump(data, fh, indent=1)
+            fh.write("\n")
+        print(f"wrote {path}")
 
 
 if __name__ == "__main__":

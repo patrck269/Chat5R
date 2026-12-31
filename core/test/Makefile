@@ -1,10 +1,10 @@
 CC ?= gcc
-CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Werror -g
+CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Werror -g -DC5R_LR
 CORE = ../c5r_golay.c ../c5r_frame.c ../c5r_huff.c ../c5r_link.c ../c5r_line.c
 
 all: test_vectors test_vectors_combine test_vectors_nohuff
 
-vectors.h: gen_vectors.py ../../spec/vectors.json
+vectors.h: gen_vectors.py ../../spec/vectors.json ../../spec/vectors-longrange.json
 	python3 gen_vectors.py vectors.h
 
 test_vectors: test_vectors.c $(CORE) ../c5r.h ../c5r_port.h vectors.h

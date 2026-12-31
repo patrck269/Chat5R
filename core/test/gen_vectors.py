@@ -1,4 +1,4 @@
-"""spec/vectors.json -> vectors.h for the C core tests."""
+"""spec/vectors.json and vectors-longrange.json -> vectors.h for the C core tests."""
 import json
 import pathlib
 import sys
@@ -45,5 +45,15 @@ for v in vectors:
                  f" {t}, {tlen}}},")
 lines.append("};")
 lines.append(f"#define NVECTORS {len(vectors)}")
+lines += ["typedef struct { const char *src, *dst, *text; uint8_t src_ssid, dst_ssid, id, speed;"
+          " uint8_t tx[252]; uint16_t txlen; } lr_vec_t;",
+          "static const lr_vec_t LR_VECTORS[] = {"]
+lr = json.loads((src.parent / "vectors-longrange.json").read_text())
+for v in lr:
+    t, tlen = carr(v["air"][40:])       # after preamble and sync, which the chip adds
+    lines.append(f"  {{{cstr(v['src'])}, {cstr(v['dst'])}, {cstr(v['text'])}, {v['src_ssid']}, {v['dst_ssid']},"
+                 f" {v['id']}, {1 if v['baud'] == 1200 else 2}, {t}, {tlen}}},")
+lines.append("};")
+lines.append(f"#define NLRVECTORS {len(lr)}")
 dst.write_text("\n".join(lines) + "\n")
 print(f"wrote {dst}")

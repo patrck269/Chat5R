@@ -10,7 +10,8 @@ static int failures;
 #define CHECK(c, ...) do { if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 /* ---- port stubs: record what the core does ---- */
-static uint8_t last_tx[C5R_MAX_FRAME];
+static uint8_t last_tx[C5R_MAX_FRAME + 6];
+static uint8_t last_lr;                 /* c5r_tx_lr during the last transmission */
 static uint16_t last_tx_len;
 static int tx_count, msg_count, status_count, last_status, busy;
 static char last_text[128];
@@ -24,6 +25,7 @@ void c5r_port_tx(const uint8_t *f, uint16_t n)
     tx_local = local_ms;
     if (stamp_ref)
         c5r_link_tx_stamp(stamp_ref);   /* rebuilds the frame f points to */
+    last_lr = c5r_tx_lr;
     memcpy(last_tx, f, n); last_tx_len = n; tx_count++; c5r_link_tx_done();
 }
 uint8_t c5r_port_channel_busy(void) { return (uint8_t)busy; }
@@ -707,6 +709,81 @@ static void test_combine(void)
 }
 #endif
 
+/* Long range (spec 7): the frames equal Python's; sent once; SENT, then ACK when it comes. */
+static void test_long_range(void)
+{
+    static const char HELLO[] = "LR 300 N0CALL-5 far away";
+    c5r_call_t me, dst;
+    c5r_hdr_t h;
+    uint8_t ack[C5R_MAX_FRAME];
+    const char *p;
+    int i, id, k;
+    uint16_t n;
+
+    c5r_link_set_rpt(0);
+    busy = 0;
+    for (i = 0; i < NLRVECTORS; i++) {
+        const lr_vec_t *v = &LR_VECTORS[i];
+        c5r_call_enc(v->src, &me);
+        c5r_call_enc(v->dst, &dst);
+        c5r_link_init(me, v->src_ssid);
+        c5r_clock_synced = 1;               /* the time stays out of the frame anyway */
+        for (k = 0; k < 256; k++) {
+            host_out[0] = 0;
+            id = c5r_link_send_lr(dst, v->dst_ssid, v->text, v->speed);
+            ticks(700);
+            if (id == v->id)
+                break;
+        }
+        CHECK(id == v->id && last_lr == v->speed && last_tx_len == v->txlen && !memcmp(last_tx, v->tx, v->txlen),
+              "long-range vector %d", i);
+        CHECK(c5r_tx_lr == C5R_LR_OFF && !c5r_link_busy(), "long-range state %d", i);
+    }
+
+    c5r_call_enc("N0CALL", &me);
+    c5r_link_init(me, 1);
+    host_out[0] = 0;
+    tx_count = status_count = 0;
+    for (p = "!"; *p; p++) c5r_line_rx((uint8_t)*p);
+    for (p = HELLO; *p; p++) c5r_line_rx((uint8_t)*p);
+    c5r_line_rx('\n');
+    CHECK(!strncmp(host_out, "!QUEUED ", 8), "!LR reply %s", host_out);
+    id = atoi(host_out + 8);
+    ticks(10000);
+    CHECK(tx_count == 1 && last_lr == C5R_LR_300, "sent once: %d", tx_count);
+    CHECK(status_count == 1 && last_status == C5R_ST_SENT, "sent status");
+    memset(&h, 0, sizeof h);
+    h.type = C5R_ACK; h.src = h.dst = me; h.src_ssid = 5; h.dst_ssid = 1;
+    h.id = (uint8_t)(id + 1);
+    n = c5r_build(&h, 0, ack);
+    c5r_link_on_frame(ack, n);
+    CHECK(status_count == 1, "ACK of another message");
+    h.id = (uint8_t)id;
+    for (k = 0; k < 2; k++) {               /* the second copy changes nothing */
+        n = c5r_build(&h, 0, ack);
+        c5r_link_on_frame(ack, n);
+        CHECK(status_count == 2 && last_status == C5R_ST_ACK, "late ACK, copy %d", k);
+    }
+    /* a normal message is again sent as before: no SENT, retries */
+    c5r_link_send(me, 5, "near");
+    ticks(1000);
+    CHECK(last_lr == C5R_LR_OFF && c5r_link_busy() && status_count == 2, "normal message after long range");
+    ticks(17500);         /* all before the power-on TIME at 30 s */
+    CHECK(tx_count == 5 && last_status == C5R_ST_FAIL_NOACK, "normal retries: %d", tx_count);
+    /* refused: repeater channel, busy channel, bad lines */
+    c5r_link_set_rpt(1);
+    CHECK(c5r_link_send_lr(me, 5, "x", C5R_LR_1200) == C5R_ERR_RPT, "repeater mode");
+    c5r_link_set_rpt(0);
+    busy = 1;
+    CHECK(c5r_link_send_lr(me, 5, "x", C5R_LR_1200) >= 0, "queued on a busy channel");
+    ticks(10100);
+    CHECK(tx_count == 5 && last_status == C5R_ST_FAIL_BUSY, "busy channel");
+    busy = 0;
+    host_out[0] = 0;
+    for (p = "!LR 600 CQ x\n!LR 300\n!LR 300 CQ\n!LR 1200 ??? x\n"; *p; p++) c5r_line_rx((uint8_t)*p);
+    CHECK(!strcmp(host_out, "!ERR BADCMD\r\n!ERR BADCMD\r\n!ERR BADCALL\r\n!ERR BADCALL\r\n"), "errors %s", host_out);
+}
+
 int main(void)
 {
     int vok = test_vectors();
@@ -719,6 +796,7 @@ int main(void)
 #endif
     test_clock();
     test_repeater();
+    test_long_range();
     if (!vok || failures) {
         printf("%d check(s) failed\n", failures + !vok);
         return 1;
