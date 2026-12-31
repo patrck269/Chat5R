@@ -72,7 +72,8 @@ last status. A message arriving while the radio is idle on the main screen opens
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 
 **Speeds**: hold `MENU` with nothing typed to change between `FAST` and `LEGACY`; the speed in use
-is shown at the left of the input line, `FAST` in white on black. The radio starts in `FAST`.
+is shown at the left of the input line, `FAST` in white on black. The UV-K1 starts in `FAST`, the
+UV-K5 in `LEGACY`: it hears only about half of the fast frames of some UV-K1s, for a reason not found yet.
 
 - `FAST` (4800 baud): messages to one station are confirmed in about a second instead of 2.6. If no
   answer comes, the radio repeats the message in legacy by itself, so the PC and older firmware still

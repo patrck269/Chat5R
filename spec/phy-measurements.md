@@ -610,3 +610,35 @@ and 0.54 s, ACK after 0.88 and 0.86 s (medians). Legacy, 25 each way: text after
 
 Not measured: fast near the noise with the final settings, a narrow channel, real distance, two K5s,
 the K5 without the tight loop.
+
+**It depends on the UV-K1.** All numbers above are with one UV-K1 (B). A second one (A), on another place of the
+bench, loses about half of its fast frames at this K5, and only there. With the same release firmware on both the
+K5 received 34/60 from A and 59/60 from B. Then, with a test build on B and the K5 (no message beep), each radio
+sent 50 fast broadcasts, taking turns, 2 s of silence before each:
+
+| Sender | at A | at B | at the K5 |
+|---|---|---|---|
+| UV-K1 A | | 48/50 | **27/50** |
+| UV-K1 B | 50/50 | | 49/50 |
+| UV-K5 | 49/50 | 49/50 | |
+
+In other runs of the same day the K5 received 40 to 88 % of A's fast frames, B's 93 to 100 %. Legacy frames
+of both arrive (79/80, lead-in 200 and 300 ms). About half of the lost frames have no sync, in the other half one
+bit is missing soon after it. Release firmware on both ends, messages with ACK, 3 s apart: fast at the
+first try 18/25 (A to K5) and 11/25 (K5 to A), all delivered.
+
+What it is not:
+
+- *The bits.* B sent the exact bytes of A's frames: 92/94 received, among them 13 of 13 that the K5 had just
+  lost from A (36/50 in that run).
+- *The signal, as far as an RTL-SDR shows.* Tones, clock, edges, level and start of lost and received
+  frames are the same; no wrong bit in 44 frames.
+- *Level.* B at three power steps 84/84, as strong as A. With the K5's gain reduced until A was at 92 instead of 315
+  (`REG_67`): A 28/40, B 39/40.
+- *The moment of the receive chain's restart.* In one run B 21/30 without, 30/30 and 29/30 with it 10 and 20 ms
+  later; A 15/30 without, 17/30 and 18/30 with it.
+- *The K5's settings*: tuning -1200 to +1200 Hz, receive rate +2 to +4 %, frequency control, audio filters, IF
+  filter, AGC, a listening time of 100 to 180 ms. None got A above its usual spread.
+- *The lead-in.* B with 40 and 20 ms 28/30 each, 10 ms 25/30, 0 ms 23/30, 0 ms and 40 more preamble bytes 24/30.
+
+Not tested: the places of the two UV-K1s exchanged, a third UV-K1, another K5, A with other firmware.
