@@ -567,6 +567,19 @@ again, and 0.08 s of quiet are needed before a fast frame is noticed. In a run w
 that is about 20 % of the frames (calculated from recorded times). The K1 now beeps with the processor's DAC
 instead (`chat5r_beep.c`), beside the receiver.
 
+### How long to listen after a carrier appears, 2026-12-31
+
+40-character CQs of a UV-K5, 1.2 s apart, to a K1 (power 1, inches apart), 100 and 140 ms taking turns:
+
+| | 100 ms | 140 ms |
+|---|---|---|
+| Fast | 90/100 | 98/100 |
+| Legacy (3.6 s apart) | 40/40 | 79/80 |
+
+Every fast frame lost at 100 ms had been noticed 5 to 7 dB above the noise, at the very start of the sender's
+power ramp, so the time ran out before the sync. With the message beep switched on 95/100, off 93/100.
+A release image with 140 ms and the beep of the DAC: 48/50.
+
 ### Two units compared
 
 Fast frames of two other K1s, recorded with the RTL-SDR: tone spacing 4078 and 4076 Hz, carriers 27 Hz

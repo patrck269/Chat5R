@@ -397,10 +397,10 @@ fast mode. A station without fast mode needs nothing of this section.
   without fast mode do not get a fast one.
 - **Broadcast PING**: answers are spread out as in section 4, and the sender listens for 8 s.
 - **Receiving both**: a chip modem hears one modulation at a time. Receivers listen for legacy frames
-  and for fast ones only in the first 120 ms after a carrier appears on a channel that was quiet for
-  80 ms. A legacy frame's lead-in is long enough for that; a station whose `!TXD` is below 200 ms may be
+  and for fast ones only in the first 150 ms after a carrier appears on a channel that was quiet for
+  80 ms. A legacy frame's lead-in is long enough for that; a station whose `!TXD` is below 250 ms may be
   missed by them. While a station waits for fast answers (400 ms, or 8 s after a broadcast PING) it
-  listens for fast frames all the time, and for legacy ones when a carrier has lasted 100 ms without a
+  listens for fast frames all the time, and for legacy ones when a carrier has lasted 140 ms without a
   fast frame.
 
 ## 8. Long range (experimental)
