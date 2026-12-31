@@ -14,7 +14,6 @@
 #endif
 #ifdef C5R_LR
 #define LR_ACK_WAIT_MS 6000         /* long range (spec 8): an ACK is 3.4 s on air */
-#define LR_RETRIES 1
 #define LR_SLOTS 8                  /* answers to a broadcast PING: slots of 4 s, none hears the others */
 #define LR_SLOT_MS 4000
 #endif
@@ -93,6 +92,9 @@ static struct {
     uint8_t state, tries;
 #ifdef C5R_FAST
     uint8_t speed;
+#endif
+#ifdef C5R_LR
+    uint8_t lr;                 /* sent in long range first */
 #endif
     lbt_t lbt;
     uint32_t t, access_start, wait_start;
@@ -230,6 +232,7 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
 #ifdef C5R_LR
     if (out.speed == C5R_SPD_LR && h->type == C5R_TIME)
         out.speed = C5R_SPD_LEGACY;     /* no use for a time at 40 symbols a second */
+    out.lr = out.speed == C5R_SPD_LR;
 #endif
 #endif
     start_access();
@@ -475,6 +478,19 @@ void c5r_link_tick(uint16_t ms)
         if (c5r_rpt && c5r_port_channel_busy() && (uint32_t)(now - out.wait_start) < busylim_ms())
             out.t = now + (is_cq(out.h.dst) ? BCAST_WAIT_MS : ACK_WAIT_MS);
         if (due(out.t)) {
+#ifdef C5R_LR
+            /* no answer to long range: once in legacy, for a station without it, then, a TEXT, once
+             * more in long range (spec 8) */
+            if (out.lr && !is_cq(out.h.dst)) {
+                if (out.tries == 0 || (out.tries == 1 && out.h.type == C5R_TEXT)) {
+                    out.speed = out.tries++ ? C5R_SPD_LR : C5R_SPD_LEGACY;
+                    start_access();
+                } else {
+                    finish(C5R_ST_FAIL_NOACK, out.h.dst, out.h.dst_ssid);
+                }
+                break;
+            }
+#endif
 #ifdef C5R_FAST
             if (out.speed == C5R_SPD_FAST && !is_cq(out.h.dst)) {   /* no answer: again in legacy (spec 7) */
                 out.speed = C5R_SPD_LEGACY;
@@ -482,13 +498,7 @@ void c5r_link_tick(uint16_t ms)
                 break;
             }
 #endif
-            if (out.h.type == C5R_TEXT && out.tries <
-#ifdef C5R_LR
-                (out.speed == C5R_SPD_LR ? LR_RETRIES : MAX_RETRIES)
-#else
-                MAX_RETRIES
-#endif
-                ) {
+            if (out.h.type == C5R_TEXT && out.tries < MAX_RETRIES) {
                 out.tries++;
                 out.state = O_BACKOFF;
                 out.t = now + 500 + c5r_port_rand() % 1001;

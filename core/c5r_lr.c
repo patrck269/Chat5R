@@ -309,6 +309,28 @@ uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r)
     return r->state == DATA;
 }
 
+uint8_t c5r_lr_share(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n)
+{
+    uint8_t low = 100;
+    uint16_t at = (uint16_t)(in->wr - n * (C5R_LR_N / 2u));
+    while (--n) {
+        uint32_t all = 0, mid = 0;
+        int8_t b;
+        spectrum(r->x, in, at, 0);
+        for (b = -64; b < 63; b++) {
+            const uint32_t a = amp(r->x, b);        /* 13 bits at most: the sum of 127 squares fits */
+            all += a * a >> 2;
+            if (b >= -22 && b <= 22)
+                mid += a * a >> 2;
+        }
+        mid = mid / (all / 100u + 1u);
+        if (mid < low)
+            low = (uint8_t)mid;
+        at = (uint16_t)(at + C5R_LR_N / 2u);
+    }
+    return low;
+}
+
 /* offset of the peak between its neighbours a and c, in 1/64 of their distance */
 static int8_t peak(uint16_t a, uint16_t b, uint16_t c)
 {

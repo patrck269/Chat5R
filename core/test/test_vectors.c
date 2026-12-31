@@ -829,6 +829,33 @@ static void test_lr_codec(void)
     }
 }
 
+/* A strong signal is told from voice and data within 50 ms */
+static void test_lr_share(void)
+{
+    static c5r_lr_in_t in;
+    static c5r_lr_rx_t r;
+    int c, i, j;
+    for (c = 0; c < 6; c++) {
+        double ph = 0;
+        uint16_t b[64];
+        uint8_t s;
+        c5r_lr_in_init(&in);
+        c5r_lr_rx_init(&r, &in);
+        for (i = 0; i < 40; i++) {              /* 125 ms */
+            for (j = 0; j < 64; j++) {
+                const double t = (i * 64 + j) / (double)C5R_LR_ADC_HZ;
+                const double hz = c == 0 ? 1440 - 140 + 40 * ((int)(t * 40) * 3 % 8) : c == 1 ? 1440 + 140 + 250 : c == 2 ? 0 : c == 3 ? 300 :
+                    c == 4 ? 800 * sin(6.2832 * 100 * t) : 3000 * sin(6.2832 * 700 * t);
+                ph += 6.283185307179586 * hz / C5R_LR_ADC_HZ;
+                b[j] = (uint16_t)(2060 + 800 * cos(ph) + rand() % 41);
+            }
+            c5r_lr_in(&in, b, 64);
+        }
+        s = c5r_lr_share(&r, &in, 4);
+        CHECK(c < 2 ? s >= 75 : s <= 47, "share, signal %d: %u", c, s);
+    }
+}
+
 static void lr_reply(uint8_t type, c5r_call_t from, uint8_t id, c5r_call_t to, uint8_t ssid)
 {
     c5r_hdr_t h;
@@ -842,7 +869,7 @@ static void test_long_range(void)
 {
     c5r_call_t me, peer;
     c5r_hdr_t h;
-    uint8_t m[C5R_LR_MAX + 3], pl[C5R_MAX_PAYLOAD];
+    uint8_t m[C5R_LR_MAX + 3], pl[C5R_MAX_PAYLOAD], hb[C5R_HDR_BYTES];
     int id, k, slots = 0;
 
     c5r_call_enc("N0CALL", &me);
@@ -861,9 +888,22 @@ static void test_long_range(void)
     ticks(4000);
     lr_reply(C5R_ACK, peer, (uint8_t)id, me, 1);
     CHECK(status_count == 1 && last_status == C5R_ST_ACK, "LR ACK");
-    c5r_link_send(peer, 5, "nobody there");
-    ticks(20000);
-    CHECK(tx_count == 3 && last_speed == C5R_SPD_LR && last_status == C5R_ST_FAIL_NOACK, "one repeat, never legacy: %d", tx_count);
+    /* no answer: in legacy, then once more in long range, always the same message */
+    id = c5r_link_send(peer, 5, "nobody there");
+    ticks(1000);
+    CHECK(tx_count == 2 && last_speed == C5R_SPD_LR, "LR again");
+    ticks(6500);
+    CHECK(tx_count == 3 && last_speed == C5R_SPD_LEGACY && !c5r_parse_header(last_tx, &h, hb) && h.id == (uint8_t)id && h.ack_req,
+          "legacy repeat: %d", tx_count);
+    ticks(3000);
+    CHECK(tx_count == 4 && last_speed == C5R_SPD_LR, "long-range repeat: %d", tx_count);
+    ticks(10000);
+    CHECK(tx_count == 4 && last_status == C5R_ST_FAIL_NOACK, "then it gives up: %d", tx_count);
+    c5r_link_init(me, 1);
+    c5r_link_ping(peer, 5);
+    ticks(15000);
+    CHECK(tx_count == 6 && last_speed == C5R_SPD_LEGACY && last_status == C5R_ST_FAIL_NOACK, "LR PING, once in legacy: %d", tx_count);
+    tx_count = 3;
     c5r_link_send(C5R_CALL_CQ, 0, "far away");
     ticks(1000);
     CHECK(tx_count == 4 && last_speed == C5R_SPD_LR && last_status == C5R_ST_SENT, "LR CQ");
@@ -1120,6 +1160,7 @@ int main(void)
     test_clock();
     test_repeater();
     test_lr_codec();
+    test_lr_share();
     test_long_range();
     test_fast();
     test_clock_tod();

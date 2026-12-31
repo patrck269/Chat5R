@@ -446,7 +446,8 @@ for an ACK.
 
 **Link rules.** Channel access as in section 4, by carrier only: long-range signals are usually too weak
 to be noticed. An ACK or PONG goes out 250 ms after the message, in long range. The sender waits 6 s after its
-transmission and repeats a TEXT once, in long range; it never falls back to another speed. Every station
+transmission. With no answer it sends the same message once in legacy (section 4, wait 2.5 s), which also reaches
+stations without long range, and a TEXT then once more in long range before it reports failure. Every station
 that hears a PING to `CQ` answers in one of 8 slots, 250 ms + k x 4 s after it (k random), and the
 sender listens for 36 s.
 

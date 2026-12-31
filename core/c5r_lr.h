@@ -78,5 +78,9 @@ void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in);
  * checked, or 0. out needs C5R_LR_MAX + 2 bytes. */
 uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out);
 uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r);
+/* The last n x 12.5 ms: how much of the power lay between 1000 and 1880 Hz above the channel's centre,
+ * 0-100, in the weakest of the n - 1 windows of 25 ms. A strong long-range signal has nearly all of it
+ * there; carriers with voice or data, centred on the channel, do not. n = 2 to 7. */
+uint8_t c5r_lr_share(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n);
 
 #endif
