@@ -84,6 +84,9 @@ is shown at the left of the input line, `FAST` in white on black. The radio star
 
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
+**Beep (K1)**: a message beeps three times, and the radio goes on receiving meanwhile. `BEEP` off in the
+radio's menu silences messages too.
+
 ### Channels and radio settings
 
 Two memory channels, simplex, FM wide, high power, no tones:

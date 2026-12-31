@@ -396,6 +396,8 @@ fast mode. A station without fast mode needs nothing of this section.
 - **No fallback for `CQ`**: nobody confirms a broadcast, so it is sent once, in the chosen speed. Stations
   without fast mode do not get a fast one.
 - **Broadcast PING**: answers are spread out as in section 4, and the sender listens for 8 s.
+- **Beeps**: a radio whose chip makes the beep is deaf meanwhile. The K1 beeps with its processor instead; the
+  K5 waits 1 s after a fast message. `BEEP` off in the K1's menu also silences messages.
 - **Receiving both**: a chip modem hears one modulation at a time. Receivers listen for legacy frames
   and for fast ones only in the first 150 ms after a carrier appears on a channel that was quiet for
   80 ms. A legacy frame's lead-in is long enough for that; a station whose `!TXD` is below 250 ms may be
