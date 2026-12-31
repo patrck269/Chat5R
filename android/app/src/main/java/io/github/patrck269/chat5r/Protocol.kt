@@ -1,12 +1,14 @@
 package io.github.patrck269.chat5r
 
 import java.text.Normalizer
+import java.util.TimeZone
 
 // Host line protocol, spec/PROTOCOL.md section 5, and the address and text rules it needs.
 
 const val PROTOCOL_VERSION = 2
 const val MAX_TEXT = 100
 const val CQ = "CQ"
+const val DAY_MS = 86_400_000L
 
 private const val MAX_LINE = 160
 private const val USB_PACKET = 64
@@ -57,6 +59,7 @@ sealed interface Line {
     data class Msg(val from: String, val to: String, val id: Int, val text: String) : Line
     data class Repeater(val on: Boolean) : Line
     data class Clock(val ms: Long, val synced: Boolean) : Line
+    data object Ok : Line
     data class Other(val text: String) : Line
 
     companion object {
@@ -73,6 +76,7 @@ sealed interface Line {
                 "!PONG" -> if (id != null && p.size >= 3) Pong(id, p[2]) else null
                 "!FAIL" -> if (id != null && p.size >= 3) Fail(id, p[2]) else null
                 "!ERR" -> Err(p.getOrElse(1) { "" })
+                "!OK" -> Ok
                 "!MSG" -> p.getOrNull(3)?.toIntOrNull()?.let { Msg(p[1], p[2], it, p.getOrElse(4) { "" }) }
                 "!RPT" -> id?.let { Repeater(it != 0) }
                 "!CLOCK" -> p.getOrNull(1)?.toLongOrNull()?.let { Clock(it, p.getOrNull(2) == "1") }
@@ -90,6 +94,9 @@ fun encodeLine(line: String): ByteArray {
     val end = if ((line.length + 1) % USB_PACKET == 0) "\n\n" else "\n"
     return (line + end).toByteArray(Charsets.US_ASCII)
 }
+
+/** What a clock on the wall shows at [utc], in ms since midnight. */
+fun timeOfDay(utc: Long, zone: TimeZone): Long = (utc + zone.getOffset(utc)).mod(DAY_MS)
 
 /** `NAME-ssid` as radios show it (section 2.1.1), `CQ`, or null when it is not a station address. */
 fun normalizeAddress(input: String): String? {

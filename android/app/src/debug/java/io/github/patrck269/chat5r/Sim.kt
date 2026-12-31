@@ -14,10 +14,11 @@ import android.util.Log
  *   adb shell am broadcast -n io.github.patrck269.chat5r/.SimReceiver --es do plug
  *
  * do = plug | other | unplug | stock | locked | refuse | silent | busy | off | msg | cq |
- *      drops | restarts | steady
+ *      drops | restarts | steady | older | newer
  * other plugs in a second radio with another address.
  * drops: from now on every transmission interrupts USB for 1.3 s, as a K1's own signal does;
  * restarts: the radio also restarts then; steady ends both.
+ * older: firmware that does not know !CLOCK TOD; newer ends that.
  * msg and cq make a station write: --es from N0CALL-5 --es text "hello"
  */
 class SimReceiver : BroadcastReceiver() {
@@ -65,6 +66,7 @@ class DebugApp : App() {
                 ports.restarts = action == "restarts"
             }
             "steady" -> ports.drops = false
+            "older", "newer" -> ports.radio.takesTime = action == "newer"
         }
     }
 }
@@ -117,6 +119,8 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
     private var nextReceived = 0
     private var starts = 0
     private var startedAt = SystemClock.elapsedRealtime()
+    private var midnightAt: Long? = null        // null: does not know the time of day
+    var takesTime = true
 
     fun connect(listener: RadioPort.Listener) {
         this.listener = listener
@@ -132,6 +136,7 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
     fun restart() {
         starts++
         startedAt = SystemClock.elapsedRealtime()
+        midnightAt = null
         busy = false
         nextId = FIRST_ID
     }
@@ -161,7 +166,7 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
         when (p[0]) {
             "!INFO" -> emit("!INFO Chat5R 2 K1 sim $address")
             "!RPT" -> emit("!RPT 0 0")
-            "!CLOCK" -> emit("!CLOCK ${SystemClock.elapsedRealtime() - startedAt} 0")
+            "!CLOCK" -> clock(p.drop(1))
             "!CQ" -> queue { id -> after(1500) { finish("!SENT $id") } }
             "!SEND" -> queue { id ->
                 when (p[1].substringAfterLast('-')) {
@@ -184,6 +189,20 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
                 }
             }
             else -> emit("!ERR BADCMD")
+        }
+    }
+
+    private fun clock(args: List<String>) {
+        val now = SystemClock.elapsedRealtime()
+        val time = args.getOrNull(1)?.toLongOrNull()
+        if (args.isEmpty()) {
+            val minute = midnightAt?.let { " ${(now - it).mod(DAY_MS) / 60_000}" } ?: ""
+            emit("!CLOCK ${now - startedAt} 0$minute")
+        } else if (takesTime && args[0] == "TOD" && time != null && time in 0 until DAY_MS) {
+            midnightAt = now - time
+            emit("!OK")
+        } else {
+            emit("!ERR BADCMD")
         }
     }
 

@@ -24,6 +24,10 @@ class RangeTestTest {
             if (line.startsWith("!CQ") || line.startsWith("!SEND")) sent += now to line
             if (line == "!RPT") probed = true
             if (line == "!CLOCK") clockAsked = true
+            if (line.startsWith("!CLOCK TOD ")) {
+                timeSent = true
+                timesSet += now
+            }
         }
         override fun reopen() = Unit
         override fun ready(info: Line.Info) = Unit
@@ -33,10 +37,14 @@ class RangeTestTest {
         }
         override fun pong(row: Long, from: String) = Unit
         override fun received(msg: Line.Msg) = Unit
+        override fun timeOfDay() = (now + zone).mod(DAY_MS)
         override fun log(event: String) = Unit
     })
     private var probed = false
     private var clockAsked = false
+    private var timeSent = false
+    private val timesSet = ArrayList<Long>()
+    private var zone = 0L
     private var gps: (() -> Fix?) = { Fix(12.345671, -98.765432, 7.6f, now) }
     private var stopped: RangeStop? = null
     private lateinit var test: RangeTest
@@ -51,6 +59,10 @@ class RangeTestTest {
         if (clockAsked) {
             clockAsked = false
             radio("!CLOCK $now 0")
+        }
+        if (timeSent) {
+            timeSent = false
+            radio("!OK")
         }
         if (probed) {
             probed = false
@@ -108,6 +120,19 @@ class RangeTestTest {
         assertEquals((1..4).map { "!CQ RANGE $it 12.34567,-98.76543 8m" }, sent.map { it.second })
         assertEquals(sent.map { it.second.removePrefix("!CQ ") }, rows)
         assertEquals(setOf("SENT"), status.values.toSet())
+    }
+
+    @Test fun settingTheTimeOfDayDoesNotChangeTheRhythm() {
+        answer = { listOf("!QUEUED $it") }      // on air until the next tick
+        begin("N0CALL-5")
+        repeat(2 * 1300) {
+            if (it == 119) zone += 3_600_000    // half a second before a turn
+            radio("!ACK $id")
+            pass(500)
+        }
+        assertEquals((0..43).map { it * 30_000L }, times())
+        assertEquals((1..44).map { "RANGE $it 12.34567,-98.76543 8m" }, rows)
+        assertEquals("at the start, after the jump, and twice as a repeat", 4, timesSet.size)
     }
 
     @Test fun lateTicksDoNotShiftOrPileUpTheTurns() {

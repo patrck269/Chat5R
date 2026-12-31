@@ -58,6 +58,7 @@ class ProtocolTest {
         assertEquals(Line.Repeater(true), Line.parse("!RPT 1 250"))
         assertEquals(Line.Clock(4_294_967_295, true), Line.parse("!CLOCK 4294967295 1 1439"))
         assertEquals(Line.Clock(12, false), Line.parse("!CLOCK 12 0"))
+        assertEquals(Line.Ok, Line.parse("!OK"))
         assertEquals(
             Line.Msg("N0CALL-5", "N0CALL-1", 9, " two  spaces !"),
             Line.parse("!MSG N0CALL-5 N0CALL-1 9  two  spaces !"),
