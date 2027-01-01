@@ -1,12 +1,14 @@
 """Device links for the Windows program. Both emit the same events through on_event(dict):
 
   {"type": "msg", "from": "N0CALL-5", "to": "N0CALL-0" | "CQ", "id": 7, "text": "..."}
+      long-range messages (spec 8) also have "snr": dB in 2.5 kHz, "offset": Hz
   {"type": "queued", "id": 7, "to": "...", "text": "..."}     (text absent for ping)
   {"type": "ack" | "sent", "id": 7}
   {"type": "pong", "id": 7, "from": "N0CALL-5"}
   {"type": "fail", "id": 7, "reason": "NOACK" | "BUSY"}
   {"type": "synct", "ms": 123456, "from": "N0CALL-5", "id": 7}  (trace: shared ms at a frame's end of sync)
   {"type": "txref", "ms": 123456}       (soundcard: shared ms at the end of sync of our transmission)
+  {"type": "sdr", "ok": true, "text": "..."}   (long-range receiver: receiving or not, and why)
   {"type": "log", "text": "..."}
 """
 import collections
@@ -19,6 +21,7 @@ import serial
 
 from . import frame as F
 from . import link as L
+from . import longrange as LR
 from . import modem as M
 
 
@@ -56,7 +59,87 @@ def find_audio_device(name, kind):
     return best[1]
 
 
-class SoundcardLink:
+class _LinkEvents:
+    """What the links with a Python link layer (self.link) share: its results as events, and the
+    long-range receiver, whose frames go through the same link layer: address check, duplicate
+    filter, ACK."""
+
+    lr = None
+    _lr_frame = None        # the long-range frame the link layer is handling
+
+    @property
+    def me(self):
+        return _addr(self.link.call, self.link.ssid)
+
+    def listen_long_range(self, freq_hz, gain):
+        self.lr = LR.LongRange(freq_hz, self._on_long_range,
+                               lambda ok, text: self.on_event({"type": "sdr", "ok": ok, "text": text}), gain)
+
+    def _on_long_range(self, fr):
+        with self.link.lock:
+            self._lr_frame = fr
+            self.link.on_frame(fr.data)
+            self._lr_frame = None
+
+    def _msg(self, h, text):
+        ev = {"type": "msg", "from": _addr(h.src, h.src_ssid), "to": _target(h), "id": h.msg_id, "text": text}
+        fr = self._lr_frame
+        if fr:
+            ev.update(snr=round(fr.snr_db, 1), offset=round(fr.offset_hz))
+        self.on_event(ev)
+
+    def _synct(self, ms, h):
+        self.on_event({"type": "synct", "ms": ms, "from": _addr(h.src, h.src_ssid), "id": h.msg_id})
+
+    def _status(self, st, mid, call, ssid):
+        if st == L.ST_ACK:
+            self.on_event({"type": "ack", "id": mid})
+        elif st == L.ST_SENT:
+            self.on_event({"type": "sent", "id": mid})
+        elif st == L.ST_PONG:
+            self.on_event({"type": "pong", "id": mid, "from": _addr(call, ssid)})
+        else:
+            self.on_event({"type": "fail", "id": mid, "reason": L.STATUS_NAMES[st]})
+
+    def _tick_loop(self):
+        last = time.monotonic()
+        while self.running:
+            time.sleep(0.01)
+            t = time.monotonic()
+            ms = int((t - last) * 1000)
+            if ms:
+                last += ms / 1000
+                self.link.tick(ms)
+
+    def clock(self):
+        """(shared ms, synced)"""
+        return self.link.clock(), self.link.clock_synced
+
+
+class SdrLink(_LinkEvents):
+    """Receive only: long-range messages from the RTL-SDR, no transmitter."""
+
+    def __init__(self, call, ssid, on_event, freq_hz, gain):
+        self.on_event = on_event
+        # answers the link layer wants to send go nowhere
+        self.link = L.Link(call, ssid, lambda data: self.link.tx_done(), lambda: False, self._msg,
+                           self._status, on_synct=self._synct)
+        self.link.time_done = True
+        self.running = True
+        threading.Thread(target=self._tick_loop, daemon=True).start()
+        self.listen_long_range(freq_hz, gain)
+
+    def _refuse(self, *args):
+        raise L.LinkError("this station only receives")
+
+    send = ping = clock_sync = _refuse
+
+    def close(self):
+        self.running = False
+        self.lr.close()
+
+
+class SoundcardLink(_LinkEvents):
     """Digirig (or any soundcard + RTS PTT) running the Python modem and link layer.
 
     Shared clock (spec 4.1): the local clock is time.perf_counter in ms. PortAudio reports the
@@ -116,10 +199,6 @@ class SoundcardLink:
         threading.Thread(target=self._rx_loop, daemon=True).start()
         threading.Thread(target=self._tick_loop, daemon=True).start()
 
-    @property
-    def me(self):
-        return _addr(self.link.call, self.link.ssid)
-
     def _stream_ms(self, st):
         """PortAudio stream time (s) -> local ms."""
         return (st + self._st_ofs) * 1000.0
@@ -170,16 +249,6 @@ class SoundcardLink:
                 b0, ms0 = next((b for b in reversed(blocks) if b[0] <= end), blocks[0])
                 self.link.on_frame(data, ms0 + (end - b0) * 1000.0 / M.FS - self.rx_delay_ms)
 
-    def _tick_loop(self):
-        last = time.monotonic()
-        while self.running:
-            time.sleep(0.01)
-            t = time.monotonic()
-            ms = int((t - last) * 1000)
-            if ms:
-                last += ms / 1000
-                self.link.tick(ms)
-
     def _tx(self, data):
         threading.Thread(target=self._tx_thread, args=(data,), daemon=True).start()
 
@@ -214,31 +283,10 @@ class SoundcardLink:
             self.transmitting = False
             self.link.tx_done()
 
-    def _synct(self, ms, h):
-        self.on_event({"type": "synct", "ms": ms, "from": _addr(h.src, h.src_ssid), "id": h.msg_id})
-
-    def clock(self):
-        """(shared ms, synced)"""
-        return self.link.clock(), self.link.clock_synced
-
     def clock_sync(self):
         mid = self.link.time()
         self.on_event({"type": "queued", "id": mid, "to": "CQ"})
         return mid
-
-    def _msg(self, h, text):
-        self.on_event({"type": "msg", "from": _addr(h.src, h.src_ssid), "to": _target(h),
-                       "id": h.msg_id, "text": text})
-
-    def _status(self, st, mid, call, ssid):
-        if st == L.ST_ACK:
-            self.on_event({"type": "ack", "id": mid})
-        elif st == L.ST_SENT:
-            self.on_event({"type": "sent", "id": mid})
-        elif st == L.ST_PONG:
-            self.on_event({"type": "pong", "id": mid, "from": _addr(call, ssid)})
-        else:
-            self.on_event({"type": "fail", "id": mid, "reason": L.STATUS_NAMES[st]})
 
     def send(self, to, text):
         if to.upper() == "CQ":
@@ -257,6 +305,8 @@ class SoundcardLink:
 
     def close(self):
         self.running = False
+        if self.lr:
+            self.lr.close()
         self.stream.stop()
         self.stream.close()
         self.out.stop()

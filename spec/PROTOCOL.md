@@ -218,7 +218,9 @@ day and starts from no particular epoch; it gives every station the same time ba
   frame they send. A station without one learns it from the last 8-byte TIME frame received:
   time of day = (received time of day + (shared time now − received shared time)) mod
   86,400,000, the difference taken as an unsigned 32-bit number (good for 48 days), and puts
-  it into its own TIME frames from then on. A station that knows the time of day answers a
+  it into its own TIME frames from then on. A host can also set it with `!CLOCK TOD` (section 5);
+  that changes neither the shared clock nor whether the station is synchronized, and a later
+  8-byte TIME frame replaces it. A station that knows the time of day answers a
   4-byte TIME frame with its TIME, timed like a broadcast PING answer, as it does for a
   sender behind (below), so a station switched on later learns it within seconds. Displays
   show it as hours and minutes; nothing else depends on it.
@@ -240,7 +242,7 @@ day and starts from no particular epoch; it gives every station the same time ba
   stations): the station takes `d16` = (header time − low 16 bits of its own shared time at
   the reference instant), as a signed 16-bit number. If |`d16`| ≤ 2000 ms it handles
   `T` = its own shared time at the reference instant + `d16` exactly like a TIME frame,
-  except that it answers a sender behind only beyond 10 ms (`d < −10 ms`); an ACK or PONG it
+  except that it answers a sender behind only beyond 50 ms (`d < −50 ms`); an ACK or PONG it
   sends for the same frame takes the place of that answer, as it carries the station's own
   time. Beyond ±2000 ms the header time is ignored: 16 bits cannot tell clocks whole periods
   of 65.536 s apart; TIME frames (power-on, `!CLOCK SYNC`) bring such clocks together.
@@ -251,7 +253,7 @@ day and starts from no particular epoch; it gives every station the same time ba
   The rate is measured from a **base**: the local time and the shared time (after applying
   `d`) at the first time received, or at its own first TIME frame. With span = local time
   at this reference instant − base local time, if the span is at least 20 s the station sets
-  rate = ((T − base shared time) − span) / span, limited to ±5000 ppm. Measured over the whole
+  rate = ((T − base shared time) − span) / span, limited to ±8000 ppm. Measured over the whole
   span, the error from a few milliseconds of stamping jitter shrinks as TIME frames keep
   coming; a correction from the previous TIME alone stayed up to about 170 ppm off
   (spec/phy-measurements.md). Exceptions:
@@ -259,7 +261,7 @@ day and starts from no particular epoch; it gives every station the same time ba
     (d < −(5 ms + 244 ppm × time since the previous TIME)) leaves the rate alone: it may
     have restarted with a clock that jumped, and the station answers it anyway, so the
     sender follows.
-  - A sender ahead by more than any drift explains (d > 20 ms + 3900 ppm × time since the
+  - A sender ahead by more than any drift explains (d > 20 ms + 7800 ppm × time since the
     previous TIME), a span over 2²⁵ ms (9.3 hours), or the first time received by a station
     not yet synchronized: the station keeps its rate and makes this reference instant the
     new base.
@@ -267,8 +269,10 @@ day and starts from no particular epoch; it gives every station the same time ba
   A station whose rate overshoots runs ahead and the others follow it, so the network's
   shared time may run slightly fast; it still agrees, which is what it is for. The reference
   implementations keep the rate in units of 2⁻²⁰ (about 1 ppm), compute it as
-  (|error| × 2¹⁴) / (span / 64) in unsigned 32-bit arithmetic, and compute the correction as
-  (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 29 hours.
+  (|error| × 2¹³) / (span / 128) in unsigned 32-bit arithmetic, and compute the correction as
+  (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 18 hours.
+  A station may keep the rate while it is switched off, once it was measured over 5 minutes, and start
+  with it: it then needs no correction in the first minutes (the UV-K1 does).
 
   So every station converges on the fastest clock it hears, with no master, and shared time
   never steps backwards. Cheap radios' processor clocks are off by up to about 0.1 %
@@ -338,8 +342,10 @@ section 2.1.1 (a name of up to 10 characters).
 | `!CQ <text>` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!PING <CALL-ssid>` | `!QUEUED <id>` | `!PONG <id> <CALL-ssid>` or `!FAIL <id> NOACK\|BUSY` |
 | `!PING CQ` | `!QUEUED <id>` | one `!PONG <id> <CALL-ssid>` per station that answers, then `!SENT <id>` (or `!FAIL <id> BUSY`) |
+| `!SPEED [LEGACY\|FAST]` | `!SPEED <speed>`: the speed in use, after choosing one if given (until power-off, section 7). `LEGACY` in repeater mode whatever was chosen. Radios with one speed answer `!SPEED LEGACY` and refuse to choose another (`!ERR BADCMD`) | |
 | `!CLOCK` | `!CLOCK <shared ms> <synced 0\|1> [<minute of day, 0–1439>]` (the last field when the time of day is known, section 4.1) | |
 | `!CLOCK SYNC` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
+| `!CLOCK TOD <ms>` | `!OK`; `!ERR BADCMD` if missing, malformed or above 86399999. Sets the time of day, ms since local midnight, as of now; transmits nothing | |
 | `!CLOCK TRACE <0\|1>` | `!OK` | |
 | `!RPT` | `!RPT <0\|1> <D ms>` (repeater mode, delay) | |
 | `!RPT <0\|1>` | `!OK`; on radios the channel decides, so `!ERR BADCMD` | |
@@ -364,3 +370,87 @@ Chat5R does not carry a separate station identification. The source name is sent
 clear in every frame header and is decodable with this document. On bands that require
 identification, such as amateur bands, the source name must carry the station's callsign
 (for example `N0CALL` or `N0CALL-PC`); usernames are for bands that need no callsign.
+
+## 7. Speeds: legacy and fast
+
+A station sends in one of two speeds, chosen by its user. **Legacy** is the physical layer of section 1
+and is understood by every station. **Fast** carries the frames of section 2, unchanged, at 4800 baud,
+between stations that have it (the UV-K1) and are close enough to each other; those start up in
+fast mode. A station without fast mode needs nothing of this section.
+
+- **Physical layer**: binary FSK of the carrier itself, not of an audio tone: 4800 baud, bit 1 = the
+  higher frequency, tone spacing 4.7 kHz (±0.5 kHz) centred on the channel, 8 kHz wide. Preamble,
+  sync, frame and fill are those of section 1 and take 1/4 of the time (preamble and sync 33.3 ms).
+  Lead-in: 40 ms of unmodulated carrier.
+- **What is sent fast**: everything a station starts itself in fast mode: TEXT and PING to a station or
+  to `CQ`, and TIME. Answers (ACK, PONG, a TIME that answers) go back in the speed of the frame they
+  answer, whatever the answering station's own choice.
+- **Repeater mode** (section 4.2) is always legacy, because repeaters pass audio. The user's choice
+  applies again on the next simplex channel.
+- **Answer to one station**: 30 ms after the frame ends, without listening first.
+- **Fallback**: the sender of a TEXT or PING to one station waits 400 ms after its transmission. With no
+  answer it sends the same frame (same id) again in legacy, with the channel access of section 4 and
+  without a back-off first, and from there on the rules of section 4 apply: 3 retries for a TEXT, none
+  for a PING. So a station without fast mode, or too far away for it, gets the message about 2 s later.
+  A receiver that had the fast frame but whose ACK was lost sees a duplicate and acknowledges it again.
+- **No fallback for `CQ`**: nobody confirms a broadcast, so it is sent once, in the chosen speed. Stations
+  without fast mode do not get a fast one.
+- **Broadcast PING**: answers are spread out as in section 4, and the sender listens for 8 s.
+- **Beeps**: a radio whose chip makes the beep is deaf meanwhile. The K1 beeps with its processor instead; the
+  K5 waits 1 s after a fast message. `BEEP` off in the K1's menu also silences messages.
+- **Receiving both**: a chip modem hears one modulation at a time. Receivers listen for legacy frames
+  and for fast ones only in the first 150 ms after a carrier appears on a channel that was quiet for
+  80 ms. A legacy frame's lead-in is long enough for that; a station whose `!TXD` is below 250 ms may be
+  missed by them. While a station waits for fast answers (400 ms, or 8 s after a broadcast PING) it
+  listens for fast frames all the time, and for legacy ones when a carrier has lasted 140 ms without a
+  fast frame.
+
+## 8. Long range (experimental)
+
+For stations too far apart for legacy frames: the same messages, sent slowly with 8 tones and a stronger
+code, received in software. No released firmware sends or receives it yet.
+
+**Signal.** FSK of the carrier with 8 tones, 40 symbols per second (25 ms each), 40 Hz between tones,
+the phase need not be continuous. Tone t (0-7) lies at 1440 + (t - 3.5) x 40 Hz above the channel's
+centre, that is 1300 to 1580 Hz: a receiver whose output is the distance from the tuned frequency
+then hears audio tones and cannot confuse them with their mirror images. No lead-in. Receivers accept a carrier error of
+300 Hz and a symbol clock error of 0.35 %.
+
+**Message bytes** (n = 10 to 105):
+
+| Byte | Content |
+|---|---|
+| 0 | bits 7-5 type, 4-3 encoding, 2 ack requested, 1 "to CQ", 0 zero |
+| 1 | message id |
+| 2 | source SSID (high half), destination SSID |
+| 3-9 | source name, the 54 bits of section 2.1, then 2 zero bits |
+| 10-16 | destination name likewise; left out when "to CQ" is set |
+| then | the payload of section 3 (its length follows from n) |
+
+Types and encodings are those of section 2. There is no header time, and TIME frames are not sent
+in long range.
+
+**Symbols on air**, in this order:
+
+1. Sync: tones 0 7 3 5 1 6 2 4 7 0 5 3.
+2. Length, 16 symbols: 48 bits, the Golay codeword (section 2.3) of (29 n) mod 4096, then the
+   inverted codeword of ((37 n) xor 5A5h) mod 4096, most significant bit first. Symbol i (0-15) takes
+   bits i, i + 16 and i + 32.
+3. Message: the n bytes, their CRC-16 (as in section 2, start value FFFFh, high byte first) and 6 zero
+   bits, coded at rate 1/2 with constraint length 7, polynomials 171 and 133 (octal, the newest bit on
+   top, 171 first), then zeros up to a multiple of 3. With N the number of these bits, symbol j takes
+   coded bits (3j + k) x m mod N, k = 0, 1, 2, where m is the smallest number from
+   floor(25033 N / 65536) up that has no common factor with N.
+
+Three bits b2 b1 b0 (b2 taken first) are sent as tone v xor (v >> 1), v = 4 b2 + 2 b1 + b0. A message
+lasts (28 + N/3) x 25 ms: 7 to 8 s for 40 characters to a station, 15.1 s for the longest, 3.35 s
+for an ACK.
+
+**Link rules.** Channel access as in section 4, by carrier only: long-range signals are usually too weak
+to be noticed. An ACK or PONG goes out 250 ms after the message, in long range. The sender waits 6 s after its
+transmission. With no answer it sends the same message once in legacy (section 4, wait 2.5 s), which also reaches
+stations without long range, and a TEXT then once more in long range before it reports failure. Every station
+that hears a PING to `CQ` answers in one of 8 slots, 250 ms + k x 4 s after it (k random), and the
+sender listens for 36 s.
+
+Test vectors: `spec/vectors-longrange.json` (message bytes and every tone).

@@ -65,12 +65,31 @@ last status. A message arriving while the radio is idle on the main screen opens
 | 0–9 | type, multi-tap (`2` = a b c) | the key's digit |
 | `*` | lower / upper / digits mode (on release) | ping the conversation; on CQ every station answers |
 | `F` | backspace | clear the line |
-| `MENU` | send the line (on release) | make the typed `CALL-ssid` (or `CQ`) the destination |
+| `MENU` | send the line (on release) | make the typed `CALL-ssid` (or `CQ`) the destination; with nothing typed: the next speed (below) |
 | `UP` / `DOWN` | scroll messages | |
 | `EXIT` | back to the main screen | destination back to CQ |
 
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
+
+**Speeds**: hold `MENU` with nothing typed to change between `FAST` and `LEGACY`; the speed in use
+is shown at the left of the input line, `FAST` in white on black. The UV-K1 starts in `FAST`.
+
+**The UV-K5 V1 is deprecated and has `LEGACY` only.** It neither sends nor hears `FAST`, shows no speed, and has no
+speed key. Set a UV-K1 to `LEGACY` to reach it.
+
+- `FAST` (4800 baud): messages to one station are confirmed in about a second instead of 2.6. If no
+  answer comes, the radio repeats the message in legacy by itself, so the PC and older firmware still
+  get it, about 2 s later.
+- `LEGACY` (1200 baud): understood by every Chat5R station.
+- **Messages and pings to `CQ` go out once, in the chosen speed.** Nobody confirms them, so they are not
+  repeated: a fast one reaches only radios with this firmware. Choose `LEGACY` to reach everyone.
+- Received messages do not depend on the setting. On a repeater channel the radio always uses
+  `LEGACY` and shows it.
+
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
+
+**Beep (K1)**: a message beeps three times, and the radio goes on receiving meanwhile. `BEEP` off in the
+radio's menu silences messages too.
 
 ### Channels and radio settings
 
@@ -87,8 +106,9 @@ from one indoor antenna is weak evidence, so listen before using them.
 `python tools/channels.py program K5|K1` writes them into the first free memory channels
 (K5: 45 and 46; K1: 1 and 2) and never overwrites a used one.
 
-For Chat5R, turn **dual watch off**: a radio watching two channels misses frames sent while
-it listens to the other one. The radios' FFSK receiver does not depend on the squelch
+The Chat5R firmware listens to one channel all the time: dual watch and battery save are removed
+on both radios, on the K1 also Full Watch, deep sleep, the spectrum analyzer and the RF log. Settings
+of the original firmware that turn them on are ignored. The radios' FFSK receiver does not depend on the squelch
 setting (decoding was the same at squelch 0 and 9), but simplex Chat5R uses squelch to see a
 busy channel, so leave it at a normal level (not 0). On the PC side the KT-8900D's squelch
 does matter: the PC only hears what the KT lets through (see `spec/phy-measurements.md`).
@@ -97,23 +117,58 @@ Both forks also transmit with the battery above 8.9 V, where F4HWN refuses with 
 a connected charger can read that high. Nothing stops a transmission at a much higher voltage
 either, so check the reading on your charger first. The low-battery lock is unchanged.
 
+### The K5 without the PC
+
+The K5 firmware leaves out what the radio does not need in the field, to make room for Chat5R
+and for what is useful there.
+
+- **No scanner:** no channel, frequency or tone scan. Holding `*` and F then `*` do nothing, and
+  a side button set to scan is ignored. `*` still starts typing a DTMF code.
+- **Weather (NOAA):** F then 5, or hold 5, switches to the weather channels and back to where you
+  were. Up/down or two digits (01 to 10) choose the channel: 162.550, .400, .475, .425, .450,
+  .500, .525, 161.525, 161.775, 163.275 MHz. With NOAA-S on in the menu the radio steps through
+  all ten and stops on one it hears. **There is no chat on a weather channel** (the screen says
+  so), and the radio does not transmit on it. Opening the chat (F then MENU), A/B (F then 2)
+  and switching the radio off also go back.
+- **Flashlight:** F then 4, or hold 4.
+- **Wide receive:** 18 to 630 and 840 to 1300 MHz, by typing the frequency or band by band with
+  F then 1. Transmitting is not wider: F Lock as before, and even with TXLock off only 50 to 76
+  and 108 to 600 MHz.
+- **Signal bar** while receiving and **voice bar** while you talk (MicBar in the menu), in the
+  empty line of the main screen. A DTMF code being typed or received has priority there.
+- **AM fix** is always on and only acts in AM.
+- **Planned:** the FM broadcast radio (F then 0). It builds, but is not in yet.
+- **Short menu**, same keys as before (up/down or the entry's number, MENU, EXIT): Step, Power,
+  RxDCS, RxCTCS, TxDCS, TxCTCS, TxODir, TxOffs, W/N, BusyCL, Mode, TXLock, ChSave, ChDele,
+  ChName, KeyLck, TxTOut, Mic, ChDisp, BLTime, BLMin, BLMax, Beep, STE, RP STE, PTT ID, RxMode
+  (main only or cross band), Sql, MicBar, NOAA-S. Holding PTT and the upper side button while
+  switching on adds F Lock, BatCal, BatTyp and Reset.
+- **Every other setting** (side buttons, DTMF codes and timing, roger beep, power-on message and
+  so on) keeps its stored value and still works; change it from the PC with CHIRP.
+- **Stored dual watch and battery save** are read as off and written back as off. A radio set to
+  "main TX, dual RX" comes up on main only.
+
 Updating without the PTT-at-power-on combination, radio on normally with its cable in:
 `python tools/k1flash.py update` (K1) and `python tools/k5flash.py update` (K5 V1). The K5
 needs the PTT combination once, for a build that has the bootloader reset; after that the
 tool holds PTT through the cable (on the K-plug the radio's serial input doubles as external
-PTT) while the radio restarts into its bootloader.
+PTT) while the radio restarts into its bootloader. Each K1 reports its own USB serial number (from its
+chip), so Windows gives every radio a COM port of its own; older builds all report the same one, and
+the first update from such a build moves the radio to a new port, which the tool follows. Update
+several K1s one after the other. `tools/k1screen.py` presses keys and saves the K1's screen over USB.
 
 ## Shared clock
 
 Stations keep a shared millisecond clock in step (spec section 4.1); it is not the time of day.
-`!CLOCK` (or `/clock` in the PC chat) shows it, `!CLOCK SYNC` (`/clock sync`) sends a TIME
+`!CLOCK` (or `/clock` in the PC chat) shows it, `!CLOCK TOD <ms>` sets a radio's time of day (ms since
+midnight), `!CLOCK SYNC` (`/clock sync`) sends a TIME
 frame, and every station moves to the fastest clock it hears. A station also sends one TIME
 by itself 30 s after power-on if it heard none. Every frame also carries the low 16 bits of
 its sender's clock, so stations that exchange any traffic stay in step without more TIME
 frames. Cheap radios' clocks run up to about 0.1 % off and wander; after times at least
 20 s apart they correct their rate too. `!CLOCK TRACE 1` (`/trace on`) prints
-`!SYNCT <shared ms> <from> <id>` for every frame received (not on the UV-K5 V1 release
-build, which is short of flash: use a test build there).
+`!SYNCT <shared ms> <from> <id>` for every frame received (the UV-K5 V1 release build leaves
+this out: use a test build there).
 
 **Time of day.** The PC program puts its local time into every TIME frame it sends; radios
 learn it, keep it running with the shared clock and pass it on in their own TIME frames, so
@@ -121,10 +176,8 @@ a radio switched on later gets it within seconds (it sends a TIME 30 s after pow
 any station that knows the time answers). The chat screen then shows `HH:MM` in the header
 and before every message; until then it shows neither. `!CLOCK` adds the minute of the day.
 The time is lost at power-off and comes back with the next TIME from the PC. To make room
-on the UV-K5 V1 its release build leaves out wide-band receive, F4HWN's more sensitive
-squelch table, the inverted display option and the Huffman encoder (the K5 sends packed
-7-bit text, a 44-character message 18–24 bytes, 0.12–0.16 s, longer on air; it still reads
-Huffman).
+on the UV-K5 V1 its release build leaves out F4HWN's more sensitive squelch table and the
+inverted display option.
 
 ## Android app
 

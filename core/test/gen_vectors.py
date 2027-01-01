@@ -1,4 +1,4 @@
-"""spec/vectors.json -> vectors.h for the C core tests."""
+"""spec/vectors.json and vectors-longrange.json -> vectors.h for the C core tests."""
 import json
 import pathlib
 import sys
@@ -45,5 +45,16 @@ for v in vectors:
                  f" {t}, {tlen}}},")
 lines.append("};")
 lines.append(f"#define NVECTORS {len(vectors)}")
+lines += ["typedef struct { uint8_t type, src_ssid, dst_ssid, id; const char *src, *dst, *text, *tones;"
+          " uint8_t msg[108]; uint16_t len; } lr_vec_t;",
+          "static const lr_vec_t LR_VECTORS[] = {"]
+lr = json.loads((src.parent / "vectors-longrange.json").read_text())
+for v in lr:
+    t, tlen = carr(v["message"])
+    text = "0" if v["text"] is None else cstr(v["text"])
+    lines.append(f"  {{C5R_{v['type']}, {v['src_ssid']}, {v['dst_ssid']}, {v['id']}, {cstr(v['src'])},"
+                 f" {cstr(v['dst'])}, {text}, \"{v['tones']}\", {t}, {tlen}}},")
+lines.append("};")
+lines.append(f"#define NLRVECTORS {len(lr)}")
 dst.write_text("\n".join(lines) + "\n")
 print(f"wrote {dst}")

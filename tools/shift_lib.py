@@ -1,5 +1,7 @@
 """Shared parts of the carrier-shift experiment (spec/phy-measurements.md): the radios with the
 ENABLE_C5R_SHIFT build, and I/Q recording with the RTL-SDR."""
+import json
+import os
 import pathlib
 import struct
 import subprocess
@@ -16,8 +18,63 @@ FREQ = 145_570_000          # C5R SEC, simplex
 SDR_OFS = 60_000            # the SDR is tuned this far below, away from its DC spike
 FS = 240_000
 OUT = pathlib.Path(__file__).resolve().parents[1] / "build" / "shift"
-PORTS = {"7": "COM7", "6": "COM12"}
+_ports = OUT.parent / "ports.json"      # the test radios' ports, {"7": "COM21", "6": "COM22"}
+PORTS = json.loads(_ports.read_text()) if _ports.is_file() else {}
 P.FREQ = FREQ
+
+
+_mine = 0.0
+
+
+def take_turn(minutes=4):
+    """Take turns on the air with other test programs: build/channel.txt gets a line "busy until HH:MM
+    (name)" for every run. Waits while someone else's time is not over, then takes the next minutes."""
+    global _mine
+    f = OUT.parent / "channel.txt"
+    if time.time() < _mine - 20:
+        return
+    told = None
+    while True:
+        t = time.localtime()
+        busy = None
+        for ln in (f.read_text().splitlines() if f.is_file() else []):
+            w = ln.split()
+            if ln.startswith("busy until ") and len(w) >= 3 and "(k1)" not in ln:
+                left = (int(w[2][:2]) * 60 + int(w[2][3:5]) - t.tm_hour * 60 - t.tm_min) % 1440
+                if 0 < left < 60:           # else over
+                    busy = ln
+        if not busy:
+            break
+        if told != busy:
+            print(f"  waiting for the channel: {busy}", flush=True)
+            told = busy
+        time.sleep(5)
+    if not _mine or told:
+        time.sleep(5)                       # listen first; the radios also check the channel themselves
+    _mine = time.time() + minutes * 60
+    with f.open("a", newline="\n") as h:
+        h.write(time.strftime("busy until %H:%M (k1)\n", time.localtime(_mine)))
+
+
+def quiet():
+    """Wait for our turn on the channel, and while the satellite tracker follows a high pass: its SDR runs at full gain and hears the
+    radios on any frequency. C5R_TRACKER = the checkout it runs in."""
+    take_turn()
+    root = os.environ.get("C5R_TRACKER")
+    told = False
+    while root:
+        try:
+            cur = json.loads((pathlib.Path(root) / "build/sat/current.json").read_text())
+            s = json.loads((pathlib.Path(cur["run_dir"]) / "state.json").read_text())
+            running = s["start"] - 30 < time.time() < s["end"] + 5
+        except (OSError, ValueError, KeyError):
+            return
+        if not running or s["max_el"] < 45:
+            return
+        if not told:
+            print(f"  waiting: {s['sat']} pass, {s['max_el']} deg", flush=True)
+            told = True
+        time.sleep(5)
 
 
 class Radio(P.Radio):
@@ -27,6 +84,7 @@ class Radio(P.Radio):
         P.RADIOS[name] = (PORTS.get(name, name), 115200)
         self.raw = None
         super().__init__(name)
+        self.cmd("!SPEED LEGACY", ("!SPEED", "!ERR"))   # tests choose fast mode themselves
 
     def _reader(self):
         buf = b""
@@ -41,6 +99,11 @@ class Radio(P.Radio):
                 i = raw.find(b"!")
                 if i >= 0:
                     self.lines.put(raw[i:].rstrip(b"\r").decode("ascii", "replace"))
+
+    def cmd(self, line, *a, **kw):
+        if line.startswith(("!SEND", "!CQ", "!PING", "!PTX", "!CSTX", "!CLOCK S")):
+            quiet()
+        return super().cmd(line, *a, **kw)
 
     def cs(self, line, timeout=40):
         r = self.cmd(line, ("!OK CS", "!ERR"), timeout)

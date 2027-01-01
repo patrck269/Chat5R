@@ -99,15 +99,41 @@ void c5r_link_init(c5r_call_t call, uint8_t ssid);
 void c5r_link_tick(uint16_t ms);
 /* A complete frame (bytes after sync, whitened; buffer may be modified). */
 void c5r_link_on_frame(uint8_t *frame, uint16_t len);
+#ifdef C5R_LR
+/* A long-range message (bytes from c5r_lr_rx). Sets c5r_rx_speed. */
+void c5r_link_on_lr(const uint8_t *msg, uint8_t n);
+#endif
 /* Port calls this when the transmission handed to c5r_port_tx has ended. */
 void c5r_link_tx_done(void);
 /* Queue TEXT (dst_call == C5R_CALL_CQ -> broadcast). Returns id (0-255) or C5R_ERR_*. */
 int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text);
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
+#ifdef C5R_FAST
+/* How a station sends (spec sections 7 and 8) */
+enum {
+    C5R_SPD_LEGACY,                  /* FFSK 1200/1800, every station */
+    C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on */
+#ifdef C5R_LR
+    C5R_SPD_LR,                      /* 8-tone FSK, 40 symbols per second (c5r_lr.h); TIME goes in
+                                      * legacy. c5r_port_tx gets the bytes of
+                                      * c5r_lr_pack() then, in a buffer it may change. */
+#endif
+    C5R_SPD_N
+};
+extern const char *const C5R_SPD_NAMES[C5R_SPD_N];
+extern uint8_t c5r_speed;            /* the user's choice; what is received does not depend on it */
+uint8_t c5r_speed_now(void);         /* the speed in use: always legacy in repeater mode */
+/* A fast answer may arrive: ACK, PONG, or the PONGs to a broadcast PING for 8 s. The port listens
+ * for fast frames all that time. */
+uint8_t c5r_link_fast_wait(void);
+extern uint8_t c5r_tx_speed;         /* speed of the transmission handed to c5r_port_tx */
+extern uint8_t c5r_rx_speed;         /* set by the port before c5r_link_on_frame */
+#endif
 uint8_t c5r_link_busy(void);         /* outgoing message in progress */
 
 /* ---- shared clock (spec section 4.1) ---- */
 #define C5R_PRE_SYNC_MS 133          /* preamble + sync: 20 bytes at 1200 baud (133.3 ms) */
+#define C5R_PRE_SYNC_FAST_MS 33      /* the same at 4800 baud */
 extern uint32_t c5r_clock_ofs;       /* shared time = c5r_port_ms() + c5r_clock_ofs */
 extern uint8_t c5r_clock_synced;
 /* Set by the port before c5r_link_on_frame: local ms at the frame's reference instant
@@ -117,10 +143,16 @@ extern uint8_t c5r_trace;            /* print !SYNCT for every received header *
 uint32_t c5r_clock(void);
 /* Shared time at local ms `local` (offset plus the learned rate correction). */
 uint32_t c5r_clock_at(uint32_t local);
+/* The learned rate correction, units of 2^-20, for ports that keep it while switched off: 0 until it
+ * was measured over 5 minutes; set it after c5r_link_init. */
+int16_t c5r_rate_get(void);
+void c5r_rate_set(int16_t rate);
 /* Time of day (spec 4.1), learned from TIME frames: minute of the day 0-1439, or C5R_TOD_NONE */
 #define C5R_TOD_NONE 0xFFFFu
 extern uint8_t c5r_tod_valid;
 uint16_t c5r_tod_min(void);
+/* The time of day is tod ms since midnight at shared time `shared`. */
+void c5r_tod_set(uint32_t tod, uint32_t shared);
 /* Queue a TIME frame to CQ. Returns id or C5R_ERR_QFULL. */
 int c5r_link_time(void);
 /* Ports call this during c5r_port_tx, as late as possible before the first bit leaves: the

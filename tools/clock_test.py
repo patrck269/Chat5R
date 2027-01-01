@@ -84,6 +84,7 @@ def radio_station(name):
     port, baud = PORTS[name]
     st = Station(name, lambda on: SerialLink(port, baud, on))
     st.link.command(f"!RADIO {FREQ} W 1 3", ("!RADIO", "!ERR"))  # simplex, low power, in RAM
+    st.link.command("!SPEED LEGACY", ("!SPEED", "!ERR"))         # the PC does not hear fast frames
     st.link.trace(True)
     return st
 

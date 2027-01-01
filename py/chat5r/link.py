@@ -23,13 +23,13 @@ BCAST_STEPS = 112
 BCAST_ANSWER_MS = 7000
 BCAST_WAIT_MS = 8000
 TIME_TOL_MS = 5         # spec 4.1: adopt or answer beyond +-5 ms
-HDR_TOL_MS = 10         # header time: answer a sender behind by more than this
+HDR_TOL_MS = 50         # header time: answer a sender behind by more than this
 HDR_WINDOW_MS = 2000    # header time: used within +-2 s (16 bits wrap at 65.536 s)
 TIME_BOOT_MS = 30000    # send one TIME if none heard this long after start
 RATE_MIN_MS = 20000     # learn the clock rate over at least this span
 RATE_SPAN_MAX = 1 << 25  # 9.3 h: measure from a new base beyond (as the C core's 32-bit math)
-RATE_MAX = 5243         # +-5000 ppm, in units of 2^-20 (as the C core)
-RATE_Q_MAX = 409600     # 256 ms steps: the C product stays within 32 bits (29 h)
+RATE_MAX = 8389         # +-8000 ppm, in units of 2^-20 (as the C core)
+RATE_Q_MAX = 255900     # 256 ms steps: the C product stays within 32 bits (18 h)
 RPT_ANSWER_MS = 30000   # repeater mode: drop an ACK/PONG whose channel stays busy this long
 ECHO_MS = 2000          # repeater mode: own frame heard back within this = echo (spec 4.2)
 DAY_MS = 86400000
@@ -350,7 +350,7 @@ class Link:
         span = (ref - self.base_local) & 0xFFFFFFFF
         # measure from a new base at the first sync, after a step no drift explains (above
         # 3900 ppm since the last TIME, + 20 ms), or past the 32-bit span
-        rebase = not self.clock_synced or span > RATE_SPAN_MAX or d > (since >> 8) + 20
+        rebase = not self.clock_synced or span > RATE_SPAN_MAX or d > (since >> 7) + 20
         # re-anchor at this reference instant (spec 4.1)
         self.clock_ofs = (self.clock(ref) - ref) & 0xFFFFFFFF
         self.anchor = ref & 0xFFFFFFFF
@@ -360,7 +360,7 @@ class Link:
         if not rebase and span >= RATE_MIN_MS and d >= -(TIME_TOL_MS + (since >> 12)):
             err = ((t - self.base_shared + (1 << 31)) % (1 << 32) - (1 << 31)) - span
             e = abs(err)
-            r = RATE_MAX if e > span >> 8 else min(RATE_MAX, (e << 14) // (span >> 6))
+            r = RATE_MAX if e > span >> 7 else min(RATE_MAX, (e << 13) // (span >> 7))
             self.rate = -r if err < 0 else r  # in units of 2^-20, as the C core
         if d > TIME_TOL_MS:  # sender is ahead: adopt
             self.clock_ofs = (self.clock_ofs + d) & 0xFFFFFFFF
