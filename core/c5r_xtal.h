@@ -15,7 +15,7 @@
 uint8_t c5r_xtal_phase(const uint16_t *ring, uint8_t newest, uint16_t *ph);
 
 typedef struct {
-    uint32_t raw;                   /* processor microseconds, wrapping, at this moment: */
+    uint32_t tick, raw;             /* processor time, 10 ms and microseconds, wrapping, at this moment: */
     uint32_t us, ms;                /* crystal microseconds, wrapping; the same in milliseconds */
     uint16_t frac;                  /* and what is left, microseconds */
     int16_t rate;                   /* crystal against processor, units of 2^-20 */
@@ -31,10 +31,10 @@ extern c5r_xtal_t c5r_xtal;
 
 /* The tone may have been interrupted: take its phase anew. */
 void c5r_xtal_lost(void);
-/* A look at processor time raw. */
-void c5r_xtal_look(uint32_t raw, uint16_t ph);
-/* Milliseconds at processor time raw; to be called at least every 30 s. Never goes back. */
-uint32_t c5r_xtal_ms(uint32_t raw);
+/* A look at processor time raw (microseconds) = tick (10 ms, which takes days to wrap). */
+void c5r_xtal_look(uint32_t raw, uint32_t tick, uint16_t ph);
+/* Milliseconds at that time. Never goes back. */
+uint32_t c5r_xtal_ms(uint32_t raw, uint32_t tick);
 /* 10 ms ticks to the next look */
 uint8_t c5r_xtal_next(void);
 

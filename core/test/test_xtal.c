@@ -47,10 +47,10 @@ static int look(double amp, double noise)
     }
     if (!c5r_xtal_phase(ring, newest, &ph))
         return 0;
-    c5r_xtal_look((uint32_t)fmod(raw_us, 4294967296.0), ph);
+    c5r_xtal_look((uint32_t)fmod(raw_us, 4294967296.0), (uint32_t)(raw_us / 10000), ph);
     return 1;
 }
-static uint32_t ms(void) { return c5r_xtal_ms((uint32_t)fmod(raw_us, 4294967296.0)); }
+static uint32_t ms(void) { return c5r_xtal_ms((uint32_t)fmod(raw_us, 4294967296.0), (uint32_t)(raw_us / 10000)); }
 
 /* gap: an interruption of that many s about every 2 minutes, the tone restarted by it if `re`; returns the largest error */
 static double hours(double h, double mean, double gap, int re, int fake, int start_rate)
@@ -61,7 +61,10 @@ static double hours(double h, double mean, double gap, int re, int fake, int sta
     c5r_xtal = (c5r_xtal_t){.rate = (int16_t)start_rate};
     real_us = raw_us = 0;
     for (i = 0; i < 12; i++) flick[i] = 28e-6 * gauss();
+    if (fake == 2)          /* a busy channel delays every other look at the start */
+        for (i = 0; i < 40; i++) { run(c5r_xtal_next() * 10000.0 + (i & 1) * 3e6 * rnd(), mean); look(67, 1.2); }
     for (i = 0; i < 30; i++) { run(c5r_xtal_next() * 10000.0, mean); look(67, 1.2); }
+    CHECK(fabs(c5r_xtal.rate / 1048576.0 - mean) < 7e-4, "rate %.0f ppm, learned %.0f", mean * 1e6, c5r_xtal.rate / 1.048576);
     CHECK(c5r_xtal.good >= 20, "rate %.0f ppm: not settled, good %d", mean * 1e6, c5r_xtal.good);
     t0 = real_us; m0 = ms(); prev = ms();
     while (real_us - t0 < h * 3.6e9) {
@@ -72,7 +75,7 @@ static double hours(double h, double mean, double gap, int re, int fake, int sta
             run(gap * 1e6 * (0.5 + rnd()), mean);
             if (re) { phase0 = rnd(); c5r_xtal_lost(); }
         }
-        if (fake && rnd() < 0.05) CHECK(!look(0, 120) || rnd() < 0.5, "noise taken for the tone");
+        if (fake == 1 && rnd() < 0.05) CHECK(!look(0, 120) || rnd() < 0.5, "noise taken for the tone");
         else look(67, 1.2);
         n = ms();
         CHECK((int32_t)(n - prev) >= 0, "went back");
@@ -90,6 +93,7 @@ int main(void)
         {3, 0.0011, 0, 0, 1, 0, 3, "1100 ppm slow, 5 % of the looks without tone"},
         {3, -0.008, 0, 0, 0, 0, 3, "8000 ppm fast"},
         {3, 0.0038, 0, 0, 0, 8000, 3, "a wrong rate at the start"},
+        {3, 0.0038, 0, 0, 2, 0, 3, "a busy channel at the start"},
         {3, 0.0038, 10, 1, 0, 0, 60, "every 2 minutes 10 s without, tone restarted"},
         {3, 0.0038, 60, 1, 0, 0, 250, "every 2 minutes 60 s without, tone restarted"},
     };
@@ -103,6 +107,18 @@ int main(void)
         }
         printf("%-50s at most %.1f ms off in %.0f h\n", T[i].what, w, T[i].h);
         CHECK(w <= T[i].most, "%s: %.1f ms", T[i].what, w);
+    }
+    {   /* an app runs for 1 to 200 minutes: nobody asks for the time, the last rate holds (200 ppm is 12 ms a minute) */
+        static const int MIN[5] = {1, 30, 71, 72, 200};
+        for (k = 0; k < 5; k++) {
+            double e;
+            hours(0.05, 0.0038, 0, 0, 0, 0);
+            e = ms() - real_us / 1000;
+            run(MIN[k] * 60e6, 0.0038);
+            e = ms() - real_us / 1000 - e;
+            printf("%d minutes unasked: %+.0f ms\n", MIN[k], e);
+            CHECK(fabs(e) < 30 + 15 * MIN[k], "%d minutes unasked: %.0f ms", MIN[k], e);
+        }
     }
     printf(fails ? "xtal: %d FAILED\n" : "xtal: all checks passed\n", fails);
     return fails != 0;
