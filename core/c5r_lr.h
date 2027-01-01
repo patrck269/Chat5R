@@ -65,7 +65,7 @@ typedef struct {
 typedef struct {
     uint8_t state, len;
     uint8_t jumped;                 /* c5r_lr_hold: when the tone last moved like a message's, 10 ms */
-    uint8_t slot, filled;           /* sync search: newest line of hist, lines filled */
+    uint8_t slot;                   /* sync search: newest line of hist */
     uint8_t best_age, best_off;
     uint16_t rd, srd;               /* first sample of the next symbol, of the next search window */
     uint16_t best, side[4];         /* best sync score; offset -1, +1, one line before, after */

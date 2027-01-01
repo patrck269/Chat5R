@@ -169,7 +169,7 @@ void c5r_strd_init(c5r_strd_t *r)
 {
     memset(r, 0, sizeof *r);
     r->dc = 2048 * 1024;
-    r->shift = 8;
+    r->shift = 4;                           /* for weak signals: a strong one corrects it within 1 ms, the other way it takes 25 ms a step */
     r->wr = r->rd = RING;                   /* so that earlier samples have a number too */
 }
 

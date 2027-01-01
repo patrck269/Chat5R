@@ -984,3 +984,29 @@ no longer wins, because a computer's setting expires after 10.5 minutes.
 | An hour at power 7 with a program asking over USB 9 times a second, 20 short texts | all 20 texts received; each one ended the USB link once, which came back by itself (usable again within 12 s, once without a new link); none of the 23 TIMEs the SDR saw ended it, they went out at low power, 9 dB below the texts on the SDR; power 7 stayed set |
 | Receiver with CTCSS 100 Hz, with DCS 023 and without, voice carrier without a tone, with CTCSS, with DCS, four times each | speaker right 36/36, open 0.16–0.25 s (CTCSS), 0.28–0.38 s (DCS), 0.09–0.14 s (no tone) after the command to send |
 | Chat with each of the three squelch settings | STRD 10/10, FAST 10/10, LEGACY 10/10, LR 2/2 each time |
+
+### The release image, and the message beep again, 2027-01-01
+
+The release image (starts in FAST) on two UV-K1s, 145.570 MHz, power 1. The test images of the joint test do not beep for messages, so only this
+run showed it: the beep holds the pin where STRD and long range are heard, 0.30 to 0.57 s after every message. CQs, each sent the given time after
+the last one was shown, both ways:
+
+| | STRD, pause 0.4 s | LR, pause 0.4 s |
+|---|---|---|
+| beep as it was | 31/60, every second one lost | 5/8 |
+| `BEEP` off | 60/60 | 20/20 |
+| a carrier ends the beep | 60/60 | 20/20 |
+
+With that fix and `BEEP` on: STRD 420/420 (30 each way at 0.2, 0.3, 0.4, 0.5, 0.6, 0.8 and 1.2 s), LR 80/80 (10 each way at 0.3 to 0.6 s), FAST 80/80.
+20 texts with ACK each way in STRD, FAST and LEGACY and 5 in LR: all shown, all confirmed, no repeat needed in STRD and FAST.
+
+- The sync of a STRD message ends 47 to 63 ms after the beep has stopped and is 27 ms long, so the receiver has at least 20 ms before it.
+- Long range looked for a sync only after 12 whole symbols; the 10 to 20 ms lost to the beep were enough to miss it (34/60 at 0.3 to 0.5 s, 60/60 without that rule).
+- A signal 1 to 2 dB above the limit of STRD (test images, receive amplifier off), pause 0.4 s: 231/240 with the beep, 115/120 without.
+  Before the speaker decision waited 100 ms after a stopped beep it was 62/90: with nothing heard yet the signal passed for voice.
+- A voice carrier that begins during the beep opens the speaker after 0.17 s instead of 0.13 s (16 each).
+- Typing in the chat meanwhile: STRD 80/80, FAST 38/40, without keys 80/80 and 40/40. LR 35/60, without keys 60/60: a key pressed
+  0.1 to 0.45 s after the command to send, while the sync arrives, costs the message in 19 of 40 cases; before and after that none of 30. Cause not found
+  yet. Valid keys make no sound in the chat.
+- Radios switched on apart kept shared clocks 230 s apart through chat (spec 4.1, known limit).
+

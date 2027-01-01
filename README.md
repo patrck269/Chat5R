@@ -97,8 +97,10 @@ K1 set to `LEGACY`, but nothing new is built for them. The UV-K5 shows no speed 
 
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
-**Beep (K1)**: a message beeps three times, and the radio goes on receiving meanwhile. `BEEP` off in the
-radio's menu silences messages too.
+**Beep (K1)**: a message beeps three times, 0.3 s after it. While it does the radio hears only `FAST` and `LEGACY`, so
+the beep waits until the channel is clear and stops at once when a signal arrives: the next message is not lost. Only a
+signal less than 5 dB above the noise does not stop it; an `LR` message that weak which begins in those 0.3 s is lost.
+`BEEP` off in the radio's menu silences messages too.
 
 ### Channels and radio settings
 

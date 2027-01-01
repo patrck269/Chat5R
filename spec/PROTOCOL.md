@@ -294,6 +294,9 @@ day and starts from no particular epoch; it gives every station the same time ba
   - at the latest 3 minutes after the last time it sent or heard, TIME or header, a station sends a TIME in STRD: 162 to 172 s
     after it, at random, and then timed like a broadcast PING answer. So chat takes its place, and in a group the first
     one to send does it for all.
+    Known limit: header times more than 2 s off are ignored, but what a station sends puts its own TIME off all the same. Two stations
+    that were switched on apart and then meet keep two shared clocks as long as they chat without a pause of 3 minutes (measured:
+    229.7 s apart through 5 minutes of chat, together 6 s after the first TIME).
   - only where it has heard another station since it was tuned to this channel, and less than 30 minutes ago; not in repeater
     mode, with LEGACY chosen, or where it may not transmit. No sound, light or message on either side.
     A TIME that is not allowed when it is due is left out, not sent later: the next one is due 3 minutes on. The same conditions hold for
@@ -469,8 +472,9 @@ fast mode. A station without fast mode needs nothing of this section.
   acknowledges it again.
 - **`CQ`**: nobody confirms a broadcast, so it is sent once, in the chosen speed.
 - **Broadcast PING**: answers are spread out as in section 4, and the sender listens for 8 s.
-- **Beeps**: a radio whose chip makes the beep is deaf meanwhile. The K1 beeps with its processor instead; the
-  K5 waits 1 s after a fast message. `BEEP` off in the K1's menu also silences messages.
+- **Beeps**: a radio whose chip makes the beep is deaf meanwhile. The K1 beeps with its processor instead, on the pin
+  where it hears STRD and long range (sections 8 and 9): its beep starts only on a clear channel and ends when a carrier
+  appears. The K5 waits 1 s after a fast message. `BEEP` off in the K1's menu also silences messages.
 - **Receiving both**: a chip modem hears one modulation at a time. Receivers listen for legacy frames
   and for fast ones only in the first 150 ms after a carrier appears on a channel that was quiet for
   80 ms. A legacy frame's lead-in is long enough for that; a station whose `!TXD` is below 250 ms may be

@@ -299,7 +299,7 @@ static void search(c5r_lr_rx_t *r)
 {
     memset(r->u.hist, 0, sizeof r->u.hist);
     r->state = SEARCH;
-    r->slot = r->filled = 0;
+    r->slot = 0;
     r->best = 0;
 }
 
@@ -438,36 +438,33 @@ static void search_step(c5r_lr_rx_t *r, const c5r_lr_in_t *in)
         const uint32_t v = amp(r->x, (int8_t)(b - C5R_LR_BINS / 2)) * inv >> 14;
         line[b] = (uint8_t)(v > 56u ? 56u + ((v - 56u) >> 3) : v);
     }
-    if (r->filled < C5R_LR_HIST) {
-        r->filled++;
-    } else {
-        for (o = 0; o < C5R_LR_OFFS; o++) {
-            const uint16_t v = score(r, o);
-            if (v > s) {
-                s = v;
-                top = o;
-            }
+    /* Lines not there yet count 0: a message may begin just before the search does */
+    for (o = 0; o < C5R_LR_OFFS; o++) {
+        const uint16_t v = score(r, o);
+        if (v > s) {
+            s = v;
+            top = o;
         }
-        if (r->best && r->best_age == 0)
-            r->side[3] = score(r, r->best_off);
-        if (s >= SCORE_MIN && s > r->best && fits(r, top)) {
-            r->side[2] = r->side[3];
-            r->best = s;
-            r->best_off = top;
-            r->best_age = 0;
-            r->best_rd = r->srd;
-            r->side[0] = top ? score(r, (uint8_t)(top - 1u)) : 0;
-            r->side[1] = top + 1u < C5R_LR_OFFS ? score(r, (uint8_t)(top + 1u)) : 0;
-            r->side[3] = 0;
-        } else if (r->best && r->best_age < 6 && ++r->best_age == 6) {
-            /* 1/64 of 20 Hz = 65536 * 20 / 64 / 2560 = 8 */
-            r->turn = (int16_t)(((int16_t)(r->best_off - C5R_LR_OFFS / 2) * 64 + peak(r->side[0], r->best, r->side[1])) * 8);
-            r->frac = 0;
-            r->rate = 0;
-            r->rd = (uint16_t)(r->best_rd + C5R_LR_N);
-            r->state = LENGTH;
-            r->sym = 0;
-        }
+    }
+    if (r->best && r->best_age == 0)
+        r->side[3] = score(r, r->best_off);
+    if (s >= SCORE_MIN && s > r->best && fits(r, top)) {
+        r->side[2] = r->side[3];
+        r->best = s;
+        r->best_off = top;
+        r->best_age = 0;
+        r->best_rd = r->srd;
+        r->side[0] = top ? score(r, (uint8_t)(top - 1u)) : 0;
+        r->side[1] = top + 1u < C5R_LR_OFFS ? score(r, (uint8_t)(top + 1u)) : 0;
+        r->side[3] = 0;
+    } else if (r->best && r->best_age < 6 && ++r->best_age == 6) {
+        /* 1/64 of 20 Hz = 65536 * 20 / 64 / 2560 = 8 */
+        r->turn = (int16_t)(((int16_t)(r->best_off - C5R_LR_OFFS / 2) * 64 + peak(r->side[0], r->best, r->side[1])) * 8);
+        r->frac = 0;
+        r->rate = 0;
+        r->rd = (uint16_t)(r->best_rd + C5R_LR_N);
+        r->state = LENGTH;
+        r->sym = 0;
     }
     r->srd = (uint16_t)(r->srd + STEP);
 }
