@@ -951,3 +951,21 @@ Now the decoders get a constant level for three halves of the sample buffer, 4.7
 On the air nothing of the tone: `REG_70` is 0 in every voice transmission, with roger beep, CTCSS, DCS, DTMF and scrambler too (1750 Hz sets its own tone),
 and the SDR sees nothing at 500 Hz above the noise of the demodulated signal, about 50 Hz of deviation, against 3900 Hz for the 1750 Hz tone. FAST, STRD, LR and LEGACY
 have the same level and length. The chip's VOX detector with its threshold just above the noise did not respond to 20 looks a second (19834 readings).
+
+**Clock under traffic** (same counts, against the USB frames): with a message every 2 s the clock gained or lost less than 25 ms in 13 to 34 minutes. With 200 LR messages in
+23 minutes it gained 86 ms, 0.37 ms a message (standard error 0.07). That is the rate held while no look is possible, not the new start of
+the tone after a message: 3247 short messages with as many new starts cost about 0.01 ms each, and the gain in the LR count was the same for each second of a
+message (56 +- 22 ppm) and of the pauses without looks that the test made itself (52 +- 20 ppm). Why the rate held was too high in that count and not in the others is open.
+
+**For a later version: say the time after a long break.** A radio that could not look for minutes (an app, long voice) is off by the error of the rate
+it held: after 10 minutes 67 ms in the median, 241 at most. Simulation (`core/test/time_sim.c`, `BREAK=160`, crystals 5 ppm off, 2 to 6 stations, every 20 minutes one of them
+up to 160 ms off): share of the time in which stations are more than 100 ms apart
+
+| TIME every | nothing lost: as it is | nothing lost: the radio says its time after the break | 30 % lost: as it is | 30 % lost: says its time |
+|---|---|---|---|---|
+| 3 minutes | 2.2 to 3.3 % | 0.03 to 0.05 % | 3.5 to 12 % | 1.9 to 2.5 % |
+| 6 minutes | 4.7 to 6.6 % | 0.04 to 0.06 % | 9.3 to 10 % | 3.1 to 3.6 % |
+| 10 minutes | 13 to 18 % | 0.04 to 0.05 % | 13 to 18 % | 4.7 to 12 % |
+
+Without breaks 6 minutes are as good as 3 (19 and 22 ms apart at most, up to half of the frames lost). From 6 minutes at 10 ppm and from 8 minutes at 5 ppm on, the lower SSID of two computers
+no longer wins, because a computer's setting expires after 10.5 minutes.
