@@ -1247,7 +1247,7 @@ static void test_strd(void)
 {
     static c5r_strd_t r;
     static c5r_strd_msg_t m;
-    static const uint8_t LEN[4] = {C5R_STRD_MIN, 17, 52, C5R_STRD_MAX};
+    static const uint8_t LEN[4] = {C5R_STRD_TIME, 17, 52, C5R_STRD_MAX};
     uint8_t msg[C5R_STRD_MAX + 3], bits[C5R_STRD_BUF], out[C5R_STRD_MAX + 2];
     uint16_t n;
     int i, k;
@@ -1274,6 +1274,12 @@ static void test_strd(void)
         CHECK(n && !memcmp(msg + n, pl, h.len) && g.type == h.type && g.enc == h.enc && g.ack_req == h.ack_req && g.id == h.id && g.len == h.len &&
               g.src_ssid == h.src_ssid && g.dst_ssid == h.dst_ssid && c5r_call_eq(g.src, h.src) && c5r_call_eq(g.dst, h.dst) &&
               g.tvalid == v->tvalid && g.time == v->time, "STRD unpack %d", i);
+    }
+    for (i = 0; i < (int)(sizeof STRD_TIMES / sizeof *STRD_TIMES); i++) {
+        k = c5r_strd_pack_time(STRD_TIMES[i].t, STRD_TIMES[i].tod, STRD_TIMES[i].ssid, msg);
+        CHECK(k == C5R_STRD_TIME && !memcmp(msg, STRD_TIMES[i].msg, C5R_STRD_TIME), "short TIME %d", i);
+        n = c5r_strd_encode(msg, (uint8_t)k, bits);
+        CHECK(n == STRD_TIMES[i].nbits && !memcmp(bits, STRD_TIMES[i].bits, (n + 7u) / 8u), "short TIME %d, bits", i);
     }
     c5r_strd_init(&r);
     for (i = 0; i < 4; i++) {
@@ -1320,7 +1326,7 @@ static void test_strd_hold(void)
             if (i == 40)                            /* 64 ms */
                 CHECK(c5r_strd_hold(&r, 2) == (c < 2), "speaker, signal %d", c);
         }
-        CHECK(!got && !c5r_strd_hold(&r, 5), "no start, signal %d", c);
+        CHECK(!got && !c5r_strd_hold(&r, 8), "no start, signal %d", c);
     }
 }
 
@@ -1405,6 +1411,41 @@ static void test_strd_link(void)
     strd_from(C5R_TEXT, peer, 12, C5R_CALL_CQ, 0, "to all", 0);
     ticks(1000);
     CHECK(tx_count == 2 && msg_count == 2, "STRD CQ received");
+
+    /* a sender behind: a short TIME, but a long one when our callsign was last on the air long ago */
+    c5r_tod_set(43200000u, c5r_clock_at(local_ms));
+    for (k = 0; k < 2; k++) {
+        uint32_t want;
+        if (k)
+            ticks(600000);
+        tx_count = 0;
+        c5r_rx_ref_ms = local_ms;
+        h.time = (uint16_t)c5r_clock_at(local_ms);
+        strd_from(C5R_TEXT, peer, (uint8_t)(20 + k), C5R_CALL_CQ, 0, "late", (uint16_t)(h.time - 900u));
+        ticks(7000);
+        CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && last_tx_len == (k ? 18 : C5R_STRD_TIME), "answer to a sender behind: %d bytes", last_tx_len);
+        if (k)
+            continue;
+        want = (uint32_t)last_tx[0] << 24 | (uint32_t)last_tx[1] << 16 | (uint32_t)last_tx[2] << 8 | last_tx[3];
+        memcpy(m, last_tx, C5R_STRD_TIME);
+        CHECK(want - c5r_clock_at(local_ms - 7000) < 7100u && c5r_strd_unpack(m, C5R_STRD_TIME, &h) == 1 && h.type == C5R_TIME && h.len == 8 && h.src_ssid == 1 && h.time == (uint16_t)want &&
+              (m[1] << 24 | m[2] << 16 | m[3] << 8 | m[4]) == (int)want, "short TIME");
+        want = (uint32_t)m[5] << 24 | (uint32_t)m[6] << 16 | (uint32_t)m[7] << 8 | m[8];
+        CHECK(want >= 43200000u && want < 43210000u, "time of day %u", (unsigned)want);
+    }
+    /* received: sets the clock, a whole minute ahead, and the time of day */
+    memcpy(m, last_tx, 1);
+    c5r_rx_ref_ms = local_ms;
+    k = c5r_strd_pack_time(c5r_clock_at(local_ms) + 60000u, 86399990u, 3, m);
+    CHECK(k == C5R_STRD_TIME, "length");
+    {
+        const uint32_t was = c5r_clock_at(local_ms);
+        c5r_link_on_strd(m, C5R_STRD_TIME);
+        CHECK(c5r_clock_at(local_ms) - was == 60000u && c5r_tod_min() == 1439, "short TIME adopted, %d min", c5r_tod_min());
+    }
+    c5r_strd_pack_time(5, C5R_STRD_NO_TOD, 3, m);
+    CHECK(c5r_strd_unpack(m, C5R_STRD_TIME, &h) == 1 && h.len == 4, "no time of day");
+    ticks(7000);
 
     /* a repeater passes audio only */
     c5r_speed = C5R_SPD_STRD;

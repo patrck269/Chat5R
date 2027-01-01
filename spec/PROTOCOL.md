@@ -472,10 +472,16 @@ channel's centre: a receiver whose output is the distance from the tuned frequen
 long range and from its own mirror image, 2000 to 4400 Hz. Lead-in: 15 ms of plain carrier at that middle or longer. Then any bits (the
 UV-K1's modem sends 8) and at once the message. Receivers accept a carrier error of 300 Hz and a bit clock error of 0.5 %.
 
-**Message bytes** (n = 10 to 105): those of section 8, with one addition. In a TEXT or PING of a synchronized station
+**Message bytes** (n = 10 to 105; 8 is the short TIME below): those of section 8, with one addition. In a TEXT or PING of a synchronized station
 (section 4.1) bit 0 of byte 0 is set and the header time follows the payload as 2 more bytes, high byte first,
 if n stays within 105. The reference instant is the end of the sync. ACK, PONG and TIME never carry it.
 TIME frames are sent, with the payload of section 4.1.
+
+**Short TIME**, n = 8, without a callsign: 4 bytes shared time at the reference instant, then 4 bytes: the time of day in ms in
+the top 28 bits (all ones: not known) and the source SSID in the low 4. It means exactly what a TIME frame of section 4.1
+means. A station answers in it (section 4.1: a sender behind, or one without the time of day) if it ended a transmission
+with its callsign less than 10 minutes ago; otherwise, and for every other TIME, it sends the long one. It lasts 0.11 s
+instead of 0.18 s. Hosts see it as from `CQ-ssid`, id 0.
 
 **Bits on air**, in this order:
 

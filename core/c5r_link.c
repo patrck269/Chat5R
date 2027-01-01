@@ -333,18 +333,6 @@ int c5r_link_time(void)
     return queue(&h, 0);
 }
 
-static void put32(uint8_t *p, uint32_t v)
-{
-    uint8_t i;
-    for (i = 0; i < 4; i++)
-        p[i] = (uint8_t)(v >> (24 - 8 * i));
-}
-
-static uint32_t get32(const uint8_t *p)
-{
-    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
-}
-
 /* Time of day in ms at shared time t, from the last one received (spec 4.1): received time of
  * day + (t - received shared time), the difference unsigned 32-bit */
 static uint32_t tod_at(uint32_t t)
@@ -362,6 +350,12 @@ uint16_t c5r_tod_min(void)
 {
     return c5r_tod_valid ? (uint16_t)(tod_at(c5r_clock()) / 60000u) : C5R_TOD_NONE;
 }
+
+#ifdef C5R_STRD
+#define NAMED_MS 590000UL           /* a short TIME goes out only this soon after a frame with our callsign */
+static uint32_t named_ms;
+static uint8_t named, tx_short;
+#endif
 
 /* Build the frame being sent (tx_active) for a reference instant at local ms `ref`: its header
  * time and, for TIME, the payload carry the shared time receivers hear it at (through a
@@ -383,10 +377,10 @@ static uint16_t build_tx(uint32_t ref)
     h->tvalid = c5r_clock_synced;
     h->time = c5r_clock_synced ? (uint16_t)ref : 0;
     if (h->type == C5R_TIME) {
-        put32(tp, ref);
+        c5r_put32(tp, ref);
         h->len = 4;
         if (c5r_tod_valid) {            /* with the time of day (spec 4.1) */
-            put32(tp + 4, tod_at(ref));
+            c5r_put32(tp + 4, tod_at(ref));
             h->len = 8;
         }
         p = tp;
@@ -396,6 +390,8 @@ static uint16_t build_tx(uint32_t ref)
         return c5r_lr_pack(h, p, txbuf);
 #endif
 #ifdef C5R_STRD
+    if (tx_short)
+        return c5r_strd_pack_time(ref, c5r_tod_valid ? tod_at(ref) : C5R_STRD_NO_TOD, c5r_my_ssid, txbuf);
     if (c5r_tx_speed == C5R_SPD_STRD)
         return c5r_strd_pack(h, p, txbuf);
 #endif
@@ -420,6 +416,9 @@ static void transmit(uint8_t which)
 #ifdef C5R_FAST
     c5r_tx_speed = which == TX_OUT ? out.speed : resp.speed;
 #endif
+#ifdef C5R_STRD
+    tx_short = which == TX_RESP && resp.h.type == C5R_TIME && c5r_tx_speed == C5R_SPD_STRD && named && now - named_ms < NAMED_MS;
+#endif
     n = build_tx(c5r_port_ms() + c5r_txd_ms + C5R_PRE_SYNC_MS);
     if (which == TX_OUT)
         out.state = O_TX;
@@ -433,6 +432,13 @@ void c5r_link_tx_done(void)
     uint8_t which = tx_active;
     tx_active = TX_NONE;
     quiet_ms = 0;
+#ifdef C5R_STRD
+    if (!tx_short) {
+        named = 1;
+        named_ms = now;
+    }
+    tx_short = 0;
+#endif
 #ifdef C5R_FAST
     c5r_tx_speed = C5R_SPD_LEGACY;
 #endif
@@ -839,10 +845,10 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
     }
     if (h.type == C5R_TIME) {
         if (h.len == 4 || h.len == 8) {
-            const uint32_t t = get32(payload);
+            const uint32_t t = c5r_get32(payload);
             clock_rx(t, &h, TIME_TOL_MS);
             if (h.len == 8) {           /* learn the time of day (spec 4.1) */
-                c5r_tod_set(get32(payload + 4), t);
+                c5r_tod_set(c5r_get32(payload + 4), t);
             } else if (c5r_tod_valid && !resp.pending) {
                 answer_time(&h);        /* teach it the time of day */
             }

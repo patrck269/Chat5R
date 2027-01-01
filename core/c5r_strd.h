@@ -14,12 +14,16 @@
 #define C5R_STRD_LENBITS 24
 #define C5R_STRD_MIN C5R_LR_MIN     /* message bytes as in long range (c5r_lr_pack), before the CRC */
 #define C5R_STRD_MAX C5R_LR_MAX
+#define C5R_STRD_TIME 8             /* bytes of a short TIME, without the callsign */
 #define C5R_STRD_BUF ((C5R_STRD_SYNC + C5R_STRD_LENBITS + ((C5R_STRD_MAX + 2) * 8 + 6) * 2 + 7) / 8)
 
 /* ---- message bytes ---- */
 /* As c5r_lr_pack; a TEXT or PING of a synchronized station also carries the header time where it fits. */
 uint8_t c5r_strd_pack(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out);
-/* As c5r_lr_unpack; changes in. */
+/* Short TIME: shared time t, time of day (ms, C5R_STRD_NO_TOD: unknown), SSID. Returns C5R_STRD_TIME. */
+#define C5R_STRD_NO_TOD 0xFFFFFFFu
+uint8_t c5r_strd_pack_time(uint32_t t, uint32_t tod, uint8_t ssid, uint8_t *out);
+/* As c5r_lr_unpack; changes in, which has room for 9 bytes. A short TIME looks like a long one from "CQ". */
 uint8_t c5r_strd_unpack(uint8_t *in, uint8_t n, c5r_hdr_t *h);
 
 /* ---- sending ---- */

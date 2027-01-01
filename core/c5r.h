@@ -44,6 +44,8 @@ uint32_t c5r_golay_enc(uint16_t d);
 int c5r_golay_dec(uint32_t cw, uint16_t *d);
 
 /* ---- frame ---- */
+void c5r_put32(uint8_t *p, uint32_t v);    /* top byte first */
+uint32_t c5r_get32(const uint8_t *p);
 extern const c5r_call_t C5R_CALL_CQ;
 uint16_t c5r_crc16(const uint8_t *p, uint16_t n, uint16_t crc);
 /* Whole name up to '\0' or ' ' ("N0CALL", "N0CALL-PC"; '-' is a name character here).

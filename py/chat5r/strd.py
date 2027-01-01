@@ -11,6 +11,7 @@ CENTER_HZ = 3200        # above the channel's centre
 SPACING_HZ = 1200
 SYNC = bytes.fromhex("F60CD24E8F8AD670")
 MAX_BYTES = LR.MAX_BYTES
+TIME_BYTES = 8
 
 
 def pack(hdr, payload=b""):
@@ -22,10 +23,15 @@ def pack(hdr, payload=b""):
     return m
 
 
+def pack_time(t, tod, ssid):
+    """Short TIME: shared time, time of day in ms or None, SSID"""
+    return t.to_bytes(4, "big") + ((0xFFFFFFF if tod is None else tod) << 4 | ssid).to_bytes(4, "big")
+
+
 def bits(data):
     """All bits for the modem, sync included; 1 = the higher tone"""
     n = len(data)
-    if not LR.MIN_BYTES <= n <= MAX_BYTES:
+    if n != TIME_BYTES and not LR.MIN_BYTES <= n <= MAX_BYTES:
         raise ValueError("message length")
     b = np.unpackbits(np.frombuffer(data + F.crc16(data).to_bytes(2, "big") + b"\0", np.uint8))[:(n + 2) * 8 + 6]
     c = LR.convolve(b)

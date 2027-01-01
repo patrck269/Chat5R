@@ -7,6 +7,18 @@
 
 const c5r_call_t C5R_CALL_CQ = { 8768000UL, 0 };   /* "CQ" */
 
+void c5r_put32(uint8_t *p, uint32_t v)
+{
+    uint8_t i;
+    for (i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (24 - 8 * i));
+}
+
+uint32_t c5r_get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
 static const char ALPHA[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
 
 uint16_t c5r_crc16(const uint8_t *p, uint16_t n, uint16_t crc)

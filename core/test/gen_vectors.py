@@ -60,13 +60,20 @@ lines += ["typedef struct { uint8_t type, src_ssid, dst_ssid, id, tvalid; uint16
           " uint8_t msg[108]; uint16_t len, nbits; uint8_t bits[230]; } strd_vec_t;",
           "static const strd_vec_t STRD_VECTORS[] = {"]
 st = json.loads((src.parent / "vectors-strd.json").read_text())
+short = [v for v in st if v["src"] is None]
 for v in st:
+    if v["src"] is None:
+        continue
     m, mlen = carr(v["message"])
     b, _ = carr(v["bits"])
     text = "0" if v["text"] is None else cstr(v["text"])
     lines.append(f"  {{C5R_{v['type']}, {v['src_ssid']}, {v['dst_ssid']}, {v['id']}, {int(v['time'] is not None)}, {v['time'] or 0},"
                  f" {cstr(v['src'])}, {cstr(v['dst'])}, {text}, {m}, {mlen}, {v['nbits']}, {b}}},")
 lines.append("};")
-lines.append(f"#define NSTRDVECTORS {len(st)}")
+lines.append(f"#define NSTRDVECTORS {len(st) - len(short)}")
+lines.append("static const struct { uint32_t t, tod; uint8_t ssid, msg[8], bits[40]; uint16_t nbits; } STRD_TIMES[] = {")
+for v in short:
+    lines.append(f"  {{{v['time']}u, {'C5R_STRD_NO_TOD' if v['tod'] is None else v['tod']}, {v['src_ssid']}, {carr(v['message'])[0]}, {carr(v['bits'])[0]}, {v['nbits']}}},")
+lines.append("};")
 dst.write_text("\n".join(lines) + "\n")
 print(f"wrote {dst}")

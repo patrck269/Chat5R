@@ -71,22 +71,23 @@ last status. A message arriving while the radio is idle on the main screen opens
 
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 
-**Speeds (K1)**: hold `MENU` with nothing typed to change between `FAST`, `LR` and `LEGACY`; the speed in
-use is shown at the left of the input line, `FAST` and `LR` in white on black. The radio starts in `FAST`.
+**Speeds (K1)**: hold `MENU` with nothing typed to change between `STRD`, `FAST`, `LR` and `LEGACY`; the speed in
+use is shown at the left of the input line, all but `LEGACY` in white on black. The radio starts in `STRD`.
 
 | Speed | For | 40 characters |
 |---|---|---|
-| `FAST` | everyday use | shown after about half a second |
+| `STRD` | everyday use: as good as at once, and about 10 dB more reach than `LEGACY` | shown after about half a second |
+| `FAST` | strong signals, nearby | shown after about 0.4 s |
 | `LR` | long range: still readable about 20 dB below the point where the others stop | 8 s, confirmed after 11.5 s |
 | `LEGACY` | **repeaters and satellites**, which pass audio and nothing else, and the older devices below | 1.5 s |
 
-- A K1 receives all three at any time, whatever it is set to, and answers in the speed of the message.
-- A message to one station that is not confirmed is repeated in the same speed: twice in `FAST`, once in `LR`,
-  three times in `LEGACY`. After that it counts as not delivered. A message to a station out of reach of
-  `FAST` does not switch to another speed by itself: choose `LR`.
+- A K1 receives all four at any time, whatever it is set to, and answers in the speed of the message.
+- A message to one station that is not confirmed is repeated in the same speed: twice in `STRD` and `FAST`, once in `LR`,
+  three times in `LEGACY`. After that it counts as not delivered. A message to a station out of reach does
+  not switch to another speed by itself: choose `LR`.
 - Messages and pings to `CQ` go out once, in the chosen speed.
 - On a repeater channel the radio always uses `LEGACY` and shows it.
-- `LR` is heard while the speaker is off: not during a voice transmission, on a repeater channel, while scanning or
+- `STRD` and `LR` are heard while the speaker is off: not during a voice transmission, on a repeater channel, while scanning or
   in an app. On a channel with voice the speaker may open up to 0.1 s later than before when the other station's
   frequency is 1 to 1.8 kHz off.
 

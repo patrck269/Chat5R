@@ -34,10 +34,34 @@ uint8_t c5r_strd_pack(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out)
     return n;
 }
 
+uint8_t c5r_strd_pack_time(uint32_t t, uint32_t tod, uint8_t ssid, uint8_t *out)
+{
+    c5r_put32(out, t);
+    c5r_put32(out + 4, tod << 4 | ssid);
+    return C5R_STRD_TIME;
+}
+
+static uint8_t unpack_time(uint8_t *in, c5r_hdr_t *h)
+{
+    const uint32_t t = c5r_get32(in), tod = c5r_get32(in + 4) >> 4;
+    memset(h, 0, sizeof *h);
+    h->type = C5R_TIME;
+    h->src = h->dst = C5R_CALL_CQ;
+    h->src_ssid = in[7] & 15u;
+    h->tvalid = 1;
+    h->time = (uint16_t)t;
+    h->len = tod < 86400000u ? 8 : 4;
+    c5r_put32(in + 1, t);
+    c5r_put32(in + 5, tod);
+    return 1;
+}
+
 uint8_t c5r_strd_unpack(uint8_t *in, uint8_t n, c5r_hdr_t *h)
 {
     const uint8_t timed = in[0] & 1u;
     uint8_t k;
+    if (n == C5R_STRD_TIME)
+        return unpack_time(in, h);
     if (timed) {
         if (n < C5R_STRD_MIN + 2u)
             return 0;
@@ -387,28 +411,26 @@ void c5r_strd_resume(c5r_strd_t *r)
 
 uint8_t c5r_strd_hold(const c5r_strd_t *r, uint8_t t)
 {
-    /* The sync ends 45 ms after the carrier starts, mostly before the squelch opens. Until then the signal, plain
-     * carrier or data, has an even strength here and is on average within 450 Hz of the centre. Speech and
-     * signals centred on the channel are not: cut by the filter, folded at the channel's centre. */
-    uint32_t sum = 0, sq = 0, i = r->wr;
-    int32_t turn = 0;
+    /* The sync ends 45 ms after the carrier starts, about when the squelch opens. Until it is found: does the phase
+     * of the last 10 ms turn steadily (3/8 of the strength, half of it noise then), within 480 Hz of the centre?
+     * Plain carrier and data do; noise, speech and signals centred on the channel do not. */
+    int32_t re = 0, im = 0, sq = 0;
+    uint32_t i = r->wr;
     int8_t x0 = 0, x1 = 0;
     uint8_t k;
     if (r->state != SEARCH)
         return 1;
-    if (t >= 5u)
+    if (t >= 8u)
         return 0;
-    for (k = 0; k <= 64u; k++) {
+    for (k = 52; k; k--) {
         const int8_t *const p = r->iq[place(r, --i)];
-        const uint32_t m = mag(p[0], p[1]);
-        if (k)
-            turn += (int16_t)angle(x0 * p[0] + x1 * p[1], x1 * p[0] - x0 * p[1]);
+        re += x0 * p[0] + x1 * p[1];
+        im += x1 * p[0] - x0 * p[1];
         x0 = p[0];
         x1 = p[1];
-        sum += m;
-        sq += m * m;
+        sq += x0 * x0 + x1 * x1;
     }
-    return sum * sum / 65u >= sq - sq / 32u && turn > -64 * 5760 && turn < 64 * 5760;
+    return re * 8 > sq * 3 && im * 3 < re * 2 && im * 3 > -re * 2;
 }
 
 /* The sum over 16 ones and 16 zeros of the phase steps that end at z */
@@ -559,7 +581,7 @@ static uint8_t find_len(const int8_t *soft)
     uint8_t n, i, len = 0;
     for (i = 0; i < C5R_STRD_LENBITS; i++)
         all += soft[i] < 0 ? -soft[i] : soft[i];
-    for (n = C5R_STRD_MIN; n <= C5R_STRD_MAX; n++) {
+    for (n = C5R_STRD_TIME; n <= C5R_STRD_MAX; n++) {
         const uint32_t cw = c5r_golay_enc((uint16_t)(n * 29u & 0xFFFu));
         int32_t s = 0;
         for (i = 0; i < C5R_STRD_LENBITS; i++)
