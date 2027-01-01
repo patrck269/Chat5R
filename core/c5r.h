@@ -172,6 +172,15 @@ extern uint8_t c5r_tod_valid;
 uint16_t c5r_tod_min(void);
 /* The time of day is tod ms since midnight at shared time `shared`. */
 void c5r_tod_set(uint32_t tod, uint32_t shared);
+#ifdef C5R_STRD
+/* A computer or phone on this station says it is tod now; 0: another station's computer counts more, nothing done. */
+uint8_t c5r_tod_host(uint32_t tod);
+/* The time of day in ms, or C5R_NO_TOD; whose computer set it and when: see c5r_time_t */
+uint32_t c5r_tod_ms(uint8_t *age, uint8_t *src, uint8_t *hops);
+void c5r_link_retuned(void);            /* call when the channel has changed */
+extern uint8_t c5r_time_off;            /* 1: no TIME every 3 minutes, for measurements */
+extern uint8_t c5r_tx_time;             /* what is being sent is a TIME nobody asked for: no light, no sound */
+#endif
 /* Queue a TIME frame to CQ. Returns id or C5R_ERR_QFULL. */
 int c5r_link_time(void);
 /* Ports call this during c5r_port_tx, as late as possible before the first bit leaves: the

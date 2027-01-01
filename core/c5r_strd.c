@@ -34,25 +34,38 @@ uint8_t c5r_strd_pack(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out)
     return n;
 }
 
-uint8_t c5r_strd_pack_time(uint32_t t, uint32_t tod, uint8_t ssid, uint8_t *out)
+/* 32 bits shared time, 27 time of day, 2 hops, 3 age, 4 source, 4 the sender's SSID */
+void c5r_time_pack(const c5r_time_t *m, uint8_t ssid, uint8_t *out)
 {
-    c5r_put32(out, t);
-    c5r_put32(out + 4, tod << 4 | ssid);
-    return C5R_STRD_TIME;
+    c5r_put32(out, m->t);
+    c5r_put32(out + 4, m->tod << 5 | (uint32_t)m->hops << 3 | m->age);
+    out[8] = (uint8_t)(m->src << 4 | ssid);
+}
+
+void c5r_time_unpack(const uint8_t *in, c5r_time_t *m)
+{
+    const uint32_t v = c5r_get32(in + 4);
+    m->t = c5r_get32(in);
+    m->tod = v >> 5;
+    m->hops = v >> 3 & 3u;
+    m->age = v & 7u;
+    m->src = in[8] >> 4;
+    if (m->tod >= 86400000u) {
+        m->tod = C5R_NO_TOD;
+        m->age = C5R_NO_AUTH;
+    }
 }
 
 static uint8_t unpack_time(uint8_t *in, c5r_hdr_t *h)
 {
-    const uint32_t t = c5r_get32(in), tod = c5r_get32(in + 4) >> 4;
     memset(h, 0, sizeof *h);
     h->type = C5R_TIME;
     h->src = h->dst = C5R_CALL_CQ;
-    h->src_ssid = in[7] & 15u;
+    h->src_ssid = in[8] & 15u;
     h->tvalid = 1;
-    h->time = (uint16_t)t;
-    h->len = tod < 86400000u ? 8 : 4;
-    c5r_put32(in + 1, t);
-    c5r_put32(in + 5, tod);
+    h->time = (uint16_t)c5r_get32(in);
+    h->len = C5R_STRD_TIME;
+    memmove(in + 1, in, C5R_STRD_TIME);
     return 1;
 }
 

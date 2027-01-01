@@ -47,6 +47,9 @@ void c5r_port_host_write(const char *s, uint16_t n) { strncat(host_out, s, n); }
 void c5r_port_config_changed(void) {}
 uint8_t c5r_port_line_cmd(const char *c, const char *a) { (void)c; (void)a; return 0; }
 uint32_t c5r_port_ms(void) { return local_ms; }
+#ifdef C5R_STRD
+uint8_t c5r_port_time_ok(void) { return 1; }
+#endif
 
 /* Independent of the core's parser: 27-bit fields at header bit offset `at`, MSB first. */
 static uint32_t bits27(const uint8_t *b, int at)
@@ -243,9 +246,13 @@ static uint32_t sent_time(void)
 #ifdef C5R_STRD
     if (last_speed == C5R_SPD_STRD) {
         const uint8_t k = c5r_strd_unpack(f, (uint8_t)last_tx_len, &h);
-        if (!k || h.type != C5R_TIME || (h.len != 4 && h.len != 8) || !c5r_call_eq(h.dst, C5R_CALL_CQ))
+        c5r_time_t t;
+        if (!k || h.type != C5R_TIME || h.len != C5R_STRD_TIME || !c5r_call_eq(h.dst, C5R_CALL_CQ))
             return ~0u;
-        memcpy(p, f + k, h.len);
+        c5r_time_unpack(f + k, &t);
+        if (t.tod != C5R_NO_TOD)
+            sent_tod = t.tod;
+        return t.t;
     } else
 #endif
     if (c5r_parse_header(f, &h, hb) || h.type != C5R_TIME || (h.len != 4 && h.len != 8) ||
@@ -276,7 +283,12 @@ static void test_clock(void)
     c5r_link_on_frame(f, n);
     CHECK(c5r_clock_ofs == 5000 && c5r_clock_synced, "ahead: offset %u", c5r_clock_ofs);
     ticks(8000);
+#ifdef C5R_STRD
+    CHECK(tx_count == 1, "a jump is passed on");
+    tx_count = 0;
+#else
     CHECK(tx_count == 0, "answered a TIME that was ahead");
+#endif
 
     /* within 5 ms either way: no change, no answer */
     c5r_rx_ref_ms = local_ms;
@@ -1023,7 +1035,11 @@ static void test_long_range(void)
 /* "!CLOCK TOD <ms>" (spec 4.1, 5): the time of day from the host; nothing else changes */
 static void test_clock_tod(void)
 {
-    static const char *const BAD[] = {"!CLOCK TOD\n", "!CLOCK TOD \n", "!CLOCK TOD 86400000\n", "!CLOCK TOD x\n",
+    static const char *const BAD[] = {
+#ifndef C5R_STRD
+                                      "!CLOCK TOD\n", "!CLOCK TOD \n",
+#endif
+                                      "!CLOCK TOD 86400000\n", "!CLOCK TOD x\n",
                                       "!CLOCK TOD 12x\n", "!CLOCK TOD -1\n", "!CLOCK TOD 99999999999\n"};
     c5r_call_t me, peer;
     c5r_hdr_t h;
@@ -1046,14 +1062,18 @@ static void test_clock_tod(void)
     CHECK(!strcmp(host_out, "!OK\r\n") && c5r_tod_min() == 0, "midnight: %s %u", host_out, c5r_tod_min());
     host("!clock tod 86399999\n");
     CHECK(!strcmp(host_out, "!OK\r\n") && c5r_tod_min() == 1439, "last ms of the day");
+#ifdef C5R_STRD
+    CHECK(c5r_clock() == before - 1u && c5r_clock_synced, "the shared clock follows a small correction");
+#else
     CHECK(c5r_clock() == before && !c5r_clock_synced, "the shared clock stays");
+#endif
     ticks(10);
     CHECK(c5r_tod_min() == 0, "past midnight");
     ticks(60000 - 20);
     CHECK(c5r_tod_min() == 0, "00:00:59.98");
     ticks(20);
     CHECK(c5r_tod_min() == 1, "00:01");
-    CHECK(tx_count == 1 && last_tx_len == (FIRST == C5R_SPD_FAST ? 70 : 18), "only the power-on TIME, with the time of day: %d, %u bytes",
+    CHECK(tx_count == 1 && last_tx_len == (FIRST == C5R_SPD_FAST ? 70 : 19), "only the power-on TIME, with the time of day: %d, %u bytes",
           tx_count, last_tx_len);
 
     /* a TIME frame with a time of day replaces it */
@@ -1063,6 +1083,13 @@ static void test_clock_tod(void)
     put32(tp + 4, 3600000u);
     c5r_rx_ref_ms = c5r_port_ms();
     c5r_link_on_frame(f, c5r_build(&h, tp, f));
+#ifdef C5R_STRD
+    CHECK(c5r_tod_min() == 1, "not while our own computer's time counts");
+    ticks(700000);
+    put32(tp, c5r_clock());
+    c5r_rx_ref_ms = c5r_port_ms();
+    c5r_link_on_frame(f, c5r_build(&h, tp, f));
+#endif
     CHECK(c5r_tod_min() == 60, "01:00 from the air");
 }
 
@@ -1305,9 +1332,13 @@ static void test_strd(void)
               g.tvalid == v->tvalid && g.time == v->time, "STRD unpack %d", i);
     }
     for (i = 0; i < (int)(sizeof STRD_TIMES / sizeof *STRD_TIMES); i++) {
-        k = c5r_strd_pack_time(STRD_TIMES[i].t, STRD_TIMES[i].tod, STRD_TIMES[i].ssid, msg);
-        CHECK(k == C5R_STRD_TIME && !memcmp(msg, STRD_TIMES[i].msg, C5R_STRD_TIME), "short TIME %d", i);
-        n = c5r_strd_encode(msg, (uint8_t)k, bits);
+        c5r_time_t m2;
+        c5r_time_pack(&STRD_TIMES[i].m, STRD_TIMES[i].ssid, msg);
+        CHECK(!memcmp(msg, STRD_TIMES[i].msg, C5R_STRD_TIME), "short TIME %d", i);
+        c5r_time_unpack(msg, &m2);
+        CHECK(m2.t == STRD_TIMES[i].m.t && m2.tod == STRD_TIMES[i].m.tod && m2.src == STRD_TIMES[i].m.src && m2.age == STRD_TIMES[i].m.age &&
+              m2.hops == STRD_TIMES[i].m.hops, "short TIME %d, unpacked", i);
+        n = c5r_strd_encode(msg, C5R_STRD_TIME, bits);
         CHECK(n == STRD_TIMES[i].nbits && !memcmp(bits, STRD_TIMES[i].bits, (n + 7u) / 8u), "short TIME %d, bits", i);
     }
     c5r_strd_init(&r);
@@ -1372,6 +1403,22 @@ static void strd_from(uint8_t type, c5r_call_t from, uint8_t id, c5r_call_t to, 
         h.ack_req = !c5r_call_eq(to, C5R_CALL_CQ);
     }
     c5r_link_on_strd(m, c5r_strd_pack(&h, pl, m));
+}
+
+static void time_from(uint8_t ssid, uint32_t t, uint32_t tod, uint8_t src, uint8_t age, uint8_t hops)
+{
+    c5r_time_t v;
+    uint8_t m[C5R_STRD_TIME + 3];
+    v.t = t; v.tod = tod; v.src = src; v.age = age; v.hops = hops;
+    c5r_time_pack(&v, ssid, m);
+    c5r_rx_ref_ms = local_ms;
+    c5r_link_on_strd(m, C5R_STRD_TIME);
+}
+
+static uint32_t tod_now(void)
+{
+    uint8_t a, b, c;
+    return c5r_tod_ms(&a, &b, &c);
 }
 
 static void test_strd_link(void)
@@ -1442,9 +1489,10 @@ static void test_strd_link(void)
     CHECK(tx_count == 2 && msg_count == 2, "STRD CQ received");
 
     /* a sender behind: a short TIME, but a long one when our callsign was last on the air long ago */
+    c5r_time_off = 1;
     c5r_tod_set(43200000u, c5r_clock_at(local_ms));
     for (k = 0; k < 2; k++) {
-        uint32_t want;
+        c5r_time_t t;
         if (k)
             ticks(600000);
         tx_count = 0;
@@ -1452,28 +1500,97 @@ static void test_strd_link(void)
         h.time = (uint16_t)c5r_clock_at(local_ms);
         strd_from(C5R_TEXT, peer, (uint8_t)(20 + k), C5R_CALL_CQ, 0, "late", (uint16_t)(h.time - 900u));
         ticks(7000);
-        CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && last_tx_len == (k ? 18 : C5R_STRD_TIME), "answer to a sender behind: %d bytes", last_tx_len);
+        CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && last_tx_len == (k ? 19 : C5R_STRD_TIME), "answer to a sender behind: %d bytes", last_tx_len);
         if (k)
             continue;
-        want = (uint32_t)last_tx[0] << 24 | (uint32_t)last_tx[1] << 16 | (uint32_t)last_tx[2] << 8 | last_tx[3];
         memcpy(m, last_tx, C5R_STRD_TIME);
-        CHECK(want - c5r_clock_at(local_ms - 7000) < 7100u && c5r_strd_unpack(m, C5R_STRD_TIME, &h) == 1 && h.type == C5R_TIME && h.len == 8 && h.src_ssid == 1 && h.time == (uint16_t)want &&
-              (m[1] << 24 | m[2] << 16 | m[3] << 8 | m[4]) == (int)want, "short TIME");
-        want = (uint32_t)m[5] << 24 | (uint32_t)m[6] << 16 | (uint32_t)m[7] << 8 | m[8];
-        CHECK(want >= 43200000u && want < 43210000u, "time of day %u", (unsigned)want);
+        CHECK(c5r_strd_unpack(m, C5R_STRD_TIME, &h) == 1 && h.type == C5R_TIME && h.len == C5R_STRD_TIME && h.src_ssid == 1, "short TIME");
+        c5r_time_unpack(m + 1, &t);
+        CHECK(t.t - c5r_clock_at(local_ms - 7000) < 7100u && h.time == (uint16_t)t.t, "its shared time");
+        CHECK(t.tod >= 43200000u && t.tod < 43210000u && t.age == C5R_NO_AUTH, "its time of day %u", (unsigned)t.tod);
     }
-    /* received: sets the clock, a whole minute ahead, and the time of day */
-    memcpy(m, last_tx, 1);
-    c5r_rx_ref_ms = local_ms;
-    k = c5r_strd_pack_time(c5r_clock_at(local_ms) + 60000u, 86399990u, 3, m);
-    CHECK(k == C5R_STRD_TIME, "length");
+
+    /* A computer's time at station 7. It is taken although it lies 30 s back; the shared clock moves by what it is off. */
     {
-        const uint32_t was = c5r_clock_at(local_ms);
-        c5r_link_on_strd(m, C5R_STRD_TIME);
-        CHECK(c5r_clock_at(local_ms) - was == 60000u && c5r_tod_min() == 1439, "short TIME adopted, %d min", c5r_tod_min());
+        uint32_t was = c5r_clock_at(local_ms);
+        c5r_tod_set(50000000u, was);
+        time_from(7, was - 40u, 49970000u, 7, 1, 0);
+        CHECK(c5r_clock_at(local_ms) == was - 40u && tod_now() == 49970000u, "follows: %d, %u", (int)(c5r_clock_at(local_ms) - was), (unsigned)tod_now());
+        ticks(7000);
+        /* a faster station knows nothing of it: it is told, not followed; by TIME and by header */
+        was = c5r_clock_at(local_ms);
+        tx_count = 0;
+        time_from(3, was + 500u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+        ticks(7000);
+        CHECK(c5r_clock_at(local_ms) - was < 7100u && tx_count == 1 && last_tx_len <= 19, "not pulled forward by a TIME, %d answers", tx_count);
+        was = c5r_clock_at(local_ms);
+        tx_count = 0;
+        c5r_rx_ref_ms = local_ms;
+        strd_from(C5R_TEXT, peer, 30, C5R_CALL_CQ, 0, "fast", (uint16_t)(was + 300u));
+        ticks(7000);
+        CHECK(c5r_clock_at(local_ms) - was < 7100u && tx_count == 1, "nor by a header time, %d answers", tx_count);
+        /* its shared clock is hours ahead: ours has to follow that, the time of day stays */
+        was = tod_now();
+        time_from(3, c5r_clock_at(local_ms) + 7200000u, 1000u, 0, C5R_NO_AUTH, 0);
+        CHECK(tod_now() == was, "the time of day stays: %d", (int)(tod_now() - was));
+        ticks(7000);
+        /* another computer: the lower SSID counts, whatever comes later */
+        was = c5r_clock_at(local_ms);
+        time_from(9, was, 60000000u, 9, 0, 0);
+        CHECK(tod_now() < 50000000u, "a higher SSID does not count");
+        time_from(5, was, 49980000u, 5, 0, 0);
+        CHECK(tod_now() == 49980000u, "a lower one does");
+        time_from(7, was, 49970000u, 7, 0, 0);
+        CHECK(tod_now() == 49980000u, "and stays");
+        /* over an hour away: said twice */
+        time_from(5, was, 70000000u, 5, 0, 0);
+        CHECK(tod_now() == 49980000u, "a large jump, heard once");
+        time_from(5, was + 9u, 70000009u, 5, 0, 0);
+        CHECK(tod_now() == 70000009u, "heard twice: %u", (unsigned)tod_now());
+        /* impossible values */
+        was = tod_now();
+        time_from(5, c5r_clock_at(local_ms), 86400000u, 5, 0, 0);
+        CHECK(tod_now() == was, "no such time of day");
+        /* it ends: then the fastest clock leads again */
+        ticks(700000);
+        was = c5r_clock_at(local_ms);
+        time_from(3, was + 500u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+        CHECK(c5r_clock_at(local_ms) - was == 500u, "too old to count");
     }
-    c5r_strd_pack_time(5, C5R_STRD_NO_TOD, 3, m);
-    CHECK(c5r_strd_unpack(m, C5R_STRD_TIME, &h) == 1 && h.len == 4, "no time of day");
+
+    /* our own computer */
+    host("!CLOCK TOD 36000000\n");
+    CHECK(!strcmp(host_out, "!OK\r\n"), "set: %s", host_out);
+    host("!CLOCK TOD\n");
+    CHECK(!strcmp(host_out, "!CLOCK TOD 36000000 0 1 0\r\n"), "asked: %s", host_out);
+    host("!CLOCK BY -250\n");
+    CHECK(!strcmp(host_out, "!OK\r\n") && tod_now() == 35999750u, "corrected: %s %u", host_out, (unsigned)tod_now());
+    host("!CLOCK BY 1x\n");
+    CHECK(!strcmp(host_out, "!ERR BADCMD\r\n"), "bad correction: %s", host_out);
+    time_from(7, c5r_clock_at(local_ms) + 900u, 50000000u, 7, 0, 0);
+    CHECK(tod_now() == 35999750u, "ours counts more than station 7's");
+    ticks(7000);
+
+    /* a TIME by itself: within 3 minutes of the last one, only where somebody is, in STRD whatever is chosen */
+    c5r_time_off = 0;
+    c5r_speed = C5R_SPD_FAST;
+    c5r_rx_ref_ms = local_ms;
+    strd_from(C5R_TEXT, peer, 40, C5R_CALL_CQ, 0, "here", (uint16_t)c5r_clock_at(local_ms));
+    ticks(7000);
+    tx_count = 0;
+    ticks(130000);
+    CHECK(tx_count == 0, "not yet");
+    ticks(43000);
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && last_tx_len <= 19, "one within 3 minutes: %d", tx_count);
+    c5r_link_retuned();
+    tx_count = 0;
+    ticks(1000000);
+    CHECK(tx_count == 0, "nobody here: %d", tx_count);
+    c5r_speed = C5R_SPD_LEGACY;
+    strd_from(C5R_TEXT, peer, 41, C5R_CALL_CQ, 0, "here", (uint16_t)c5r_clock_at(local_ms));
+    ticks(1000000);
+    CHECK(tx_count == 0, "not with LEGACY chosen: %d", tx_count);
+    c5r_time_off = 1;
     ticks(7000);
 
     /* a repeater passes audio only */

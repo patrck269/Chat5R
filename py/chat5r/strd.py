@@ -11,7 +11,7 @@ CENTER_HZ = 3200        # above the channel's centre
 SPACING_HZ = 1200
 SYNC = bytes.fromhex("F60CD24E8F8AD670")
 MAX_BYTES = LR.MAX_BYTES
-TIME_BYTES = 8
+TIME_BYTES = 9
 
 
 def pack(hdr, payload=b""):
@@ -23,9 +23,11 @@ def pack(hdr, payload=b""):
     return m
 
 
-def pack_time(t, tod, ssid):
-    """Short TIME: shared time, time of day in ms or None, SSID"""
-    return t.to_bytes(4, "big") + ((0xFFFFFFF if tod is None else tod) << 4 | ssid).to_bytes(4, "big")
+def pack_time(t, tod, ssid, src=0, age=7, hops=0):
+    """Payload of a TIME, alone a short TIME: shared time, time of day in ms or None, SSID; SSID of the station whose
+    computer set it, 90 s steps since then (7: nobody's), stations between"""
+    return (t.to_bytes(4, "big") + ((0x7FFFFFF if tod is None else tod) << 5 | hops << 3 | age).to_bytes(4, "big") +
+            bytes((src << 4 | ssid,)))
 
 
 def bits(data):
