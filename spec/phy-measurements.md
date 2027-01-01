@@ -39,7 +39,7 @@ Medians, seconds from the command to send.
 |---|---|---|
 | STRD | [200 of 200](#strd-between-two-uv-k1s-on-the-air-2027-01-01) `CQ`, [420 of 420](#the-release-image-and-the-message-beep-again-2027-01-01) with the message beep on | [150 of 150](#strd-between-two-uv-k1s-on-the-air-2027-01-01) at 47 to 49 dB-Hz; [652 of 660](#what-the-looks-cost-2027-01-01) with the amplifier off, level not known |
 | FAST | [100 of 100](#strd-between-two-uv-k1s-on-the-air-2027-01-01), [466 of 469 and 469 of 469](#broadcasts-in-fast-mode-2026-12-31) `CQ` | [128 of 150](#strd-between-two-uv-k1s-on-the-air-2027-01-01) at 47 to 49 |
-| LR | [80 of 80](#the-release-image-and-the-message-beep-again-2027-01-01) with the message beep on, [35 of 60](#the-release-image-and-the-message-beep-again-2027-01-01) while somebody types on the receiver | [70 of 70](#reach-on-the-air-2026-12-31) at 25.4 to 29 |
+| LR | [80 of 80](#the-release-image-and-the-message-beep-again-2027-01-01) with the message beep on, [30 of 30](#why-typing-cost-lr-messages-2027-01-01) while somebody types on the receiver | [70 of 70](#reach-on-the-air-2026-12-31) at 25.4 to 29 |
 | LEGACY | [100 of 100](#strd-between-two-uv-k1s-on-the-air-2027-01-01) | [149 of 150](#strd-between-two-uv-k1s-on-the-air-2027-01-01) at 47 to 49 |
 
 ### Other results in use
@@ -1093,7 +1093,8 @@ With that fix and `BEEP` on: STRD 420/420 (30 each way at 0.2, 0.3, 0.4, 0.5, 0.
 
 ### Why typing cost LR messages, 2027-01-01
 
-Calculated, not tried on a radio yet: the real decoder in an ARM emulator, in a model of the main loop (samples arriving, 20 ms for each screen).
+Cause and fix were found by calculation: the real decoder in an ARM emulator, in a model of the main loop (samples arriving, 20 ms for each screen).
+The radio confirmed them (end of this section).
 From the squelch's opening to the end of the length field (about 0.05 to 0.7 s after the carrier) the processor has three things to do at once: the
 search, which goes on because part of a strong sync matches before its end; the length field; and the decision between voice and message, which takes
 another six spectra each time. The ring holds 90 ms. With a key's screen on top the length field waits too long, the message is given up, and 0.4 s
@@ -1114,3 +1115,17 @@ known exactly. 1.1 is where the old code behaves as on the radio (nothing lost w
 | now, with a key | 60/60 | 52/60 | 38/60 |
 
 Voice and carriers in the same model: the speaker opens as before without a key, and 0.01 to 0.05 s later (median) if a key is pressed just then.
+
+On two UV-K1s, 145.570 MHz, power 1, a release image with the fix on the receiver, keys pressed in its chat:
+
+| | before | with the fix |
+|---|---|---|
+| LR `CQ`, one key 0.1 to 0.45 s after the command to send | 21/40 | 28/28 |
+| the same at all times from 0.05 to 0.75 s | | 56/56 |
+| LR `CQ`, keys at random all the time | 35/60 | 30/30 |
+| LR to the station with ACK, keys at random all the time | | 20/20, all at the first try |
+| STRD `CQ`, keys at random all the time | 80/80 | 30/30 |
+| FAST `CQ`, keys at random all the time | 38/40 | 28/30 |
+
+Without keys everything arrived (LR 37/37, STRD and FAST 30/30 each). Only complete rounds are counted: three runs broke off because the sender's USB link
+ended, at power 1, during about ten minutes of LR; it came back by itself, and in the 90 messages after that it stayed. Cause unknown.

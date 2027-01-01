@@ -109,10 +109,10 @@ Times are rounded and for a clear channel. Where the numbers come from: [`spec/p
 
 ## Known limits
 
-- **Keys during an `LR` message.** Pressing keys in the first half second of an incoming `LR` message often loses it: 35 of
-  60 arrived while somebody typed without a pause, 60 of 60 without keys. `STRD` and `FAST` are hardly affected.
+- **Keys during a `FAST` message.** Pressing keys while a `FAST` message arrives loses a few: 66 of 70 arrived while somebody
+  typed without a pause, 70 of 70 without keys. `STRD` and `LR` are not affected.
 - **High power and USB.** A transmission at high power can end the K1's USB link. The link comes back by itself within about
-  12 s; at low power this does not happen. The Android app connects again by itself. The PC program does not:
+  12 s; at low power this is rare. The Android app connects again by itself. The PC program does not:
   start it again. Messages that arrive meanwhile are on the radio's screen, which keeps the last 8.
 - **Two clocks after a change of channel.** Two radios that were switched on apart, or were on different channels, keep
   separate shared clocks until the first pause of 3 minutes in their chat. Messages are not affected.
