@@ -103,7 +103,11 @@ static uint8_t tx_id;               /* id and local reference instant of our las
 static uint32_t tx_ref;
 static uint32_t anchor;             /* local ms of the last TIME received */
 static uint32_t base_local, base_shared; /* local and shared ms the rate is measured from */
+#ifdef C5R_XTAL
 static int32_t rate_max = RATE_MAX;
+#else
+#define rate_max RATE_MAX
+#endif
 static int32_t rate;                /* clock rate correction, units of 2^-20 (0.95 ppm) */
 #ifdef C5R_STRD
 static uint32_t rate_span;          /* following a computer's time: measured over this long, a shorter measurement does not replace it */
@@ -193,7 +197,9 @@ void c5r_link_init(c5r_call_t call, uint8_t ssid)
     c5r_clock_synced = 0;
     c5r_tod_valid = 0;
     rate = 0;
+#ifdef C5R_XTAL
     rate_max = RATE_MAX;
+#endif
 #ifdef C5R_STRD
     memset(&auth, 0, sizeof auth);
     peers = 0;
@@ -355,6 +361,7 @@ void c5r_rate_set(int16_t r)
         rate = r;
 }
 
+#ifdef C5R_XTAL
 void c5r_clock_crystal(void)
 {
     const uint32_t local = c5r_port_ms();
@@ -364,6 +371,7 @@ void c5r_clock_crystal(void)
     rate = 0;
     rate_max = CRYSTAL_RATE_MAX;
 }
+#endif
 
 uint32_t c5r_clock(void)
 {

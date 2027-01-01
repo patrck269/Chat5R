@@ -275,7 +275,13 @@ day and starts from no particular epoch; it gives every station the same time ba
   (|error| × 2¹³) / (span / 128) in unsigned 32-bit arithmetic, and compute the correction as
   (Δ / 256 ms, rounded down) × rate / 2¹², with Δ capped at 18 hours.
   A station may keep the rate while it is switched off, once it was measured over 5 minutes, and start
-  with it: it then needs no correction in the first minutes (the UV-K1 does).
+  with it: it then needs no correction in the first minutes.
+
+  **A local clock from a crystal.** A station whose local clock follows a crystal (the UV-K1, whose processor has none, counts
+  the periods of a tone that the radio chip makes from its own) needs no learned rate: TIME frames set the offset, the crystal the
+  rate. From the moment its local clock changes to the crystal it re-anchors without a step, sets the rate to 0, takes that moment as the new base and
+  limits the rate to ±30 ppm, which is more than two crystals differ. Everything else stays as above, so it works with
+  stations that have no crystal: the faster clock leads.
 
   So every station converges on the fastest clock it hears, with no master, and shared time
   never steps backwards. Cheap radios' processor clocks are off by up to about 0.1 %

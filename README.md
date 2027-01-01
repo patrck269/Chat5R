@@ -175,7 +175,8 @@ frame, and every station moves to the fastest clock it hears. A station also sen
 by itself 30 s after power-on if it heard none. Every frame also carries the low 16 bits of
 its sender's clock, so stations that exchange any traffic stay in step without more TIME
 frames. Cheap radios' clocks run up to about 0.1 % off and wander; after times at least
-20 s apart they correct their rate too. `!CLOCK TRACE 1` (`/trace on`) prints
+20 s apart they correct their rate too. The K1 takes its rate from the crystal of its radio chip, a few seconds after
+power-on, and does not have to learn it (while the voice scrambler is on, in a repeater's mode or with the squelch open it goes on with the last rate). `!CLOCK TRACE 1` (`/trace on`) prints
 `!SYNCT <shared ms> <from> <id>` for every frame received (the UV-K5 V1 release build leaves
 this out: use a test build there).
 

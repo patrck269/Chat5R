@@ -14,7 +14,7 @@ test_vectors_combine: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h 
 	$(CC) $(CFLAGS) -DC5R_COMBINE -o $@ test_vectors.c $(CORE) -lm
 
 test_vectors_strd: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_port.h vectors.h
-	$(CC) $(CFLAGS) -DC5R_COMBINE -DC5R_STRD -o $@ test_vectors.c $(CORE) -lm
+	$(CC) $(CFLAGS) -DC5R_COMBINE -DC5R_STRD -DC5R_XTAL -o $@ test_vectors.c $(CORE) -lm
 
 # decoder-only Huffman build (K5 flash fallback): must still compile and decode
 test_vectors_nohuff: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_port.h vectors.h

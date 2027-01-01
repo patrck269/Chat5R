@@ -399,6 +399,37 @@ static void test_clock(void)
         c5r_rate_set(9000);
         CHECK(c5r_clock_at(200000u) - c5r_clock_at(100000u) == 100000u, "impossible rate refused");
     }
+#ifdef C5R_XTAL
+    /* the crystal is heard after 4400 ppm were learned: no step, the learned rate is over, and from then on a
+     * sender 60 ms ahead after a minute (1000 ppm) moves the clock but teaches 30 ppm at most */
+    {
+        const uint32_t keep = local_ms;
+        uint32_t a, s;
+        int32_t err;
+        c5r_link_init(me, 5);
+        c5r_clock_ofs = 0;
+        for (s = 0; s <= 60000u; s += 30000u) {
+            c5r_rx_ref_ms = 1000000u + s;
+            n = time_frame(peer, 1, 5000000u + s + s * 44u / 10000u, f);
+            c5r_link_on_frame(f, n);
+        }
+        local_ms = 1100000u;
+        a = c5r_clock();
+        err = (int32_t)(a - (5000000u + 100000u + 440u));
+        CHECK(err >= -5 && err <= 5, "crystal: %d ms off before", (int)err);
+        c5r_clock_crystal();
+        CHECK(c5r_clock() == a, "crystal: a step of %d ms", (int)(c5r_clock() - a));
+        CHECK(c5r_clock_at(local_ms + 600000u) == a + 600000u, "crystal: a learned rate is left");
+        c5r_rx_ref_ms = local_ms + 60000u;
+        n = time_frame(peer, 1, a + 60060u, f);
+        c5r_link_on_frame(f, n);
+        err = (int32_t)(c5r_clock_at(c5r_rx_ref_ms) - (a + 60060u));
+        CHECK(err == 0, "crystal: sender ahead not followed, %d ms", (int)err);
+        err = (int32_t)(c5r_clock_at(c5r_rx_ref_ms + 1000000u) - (a + 60060u + 1000000u));
+        CHECK(err >= 0 && err <= 31, "crystal: taught %d ppm", (int)err);
+        local_ms = keep;
+    }
+#endif
     /* a clock 466 ppm slow, TIMEs 35 s apart stamped 3 ms early or late: measured from the
      * first sync the rate settles (from the previous TIME it stayed ~170 ppm off) */
     c5r_link_init(me, 5);
