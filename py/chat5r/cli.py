@@ -73,7 +73,9 @@ def make_link(a, on_event):
     if a.link.lower().startswith("serial:"):
         port = a.link.split(":", 1)[1]
         baud = a.baud or (38400 if port.upper() == "COM8" else 115200)
-        return SerialLink(port, baud, on_event, a.call)
+        lk = SerialLink(port, baud, on_event, a.call)
+        lk.keep_time()
+        return lk
     if a.link not in ("soundcard", "sdr"):
         raise SystemExit(f"unknown link {a.link!r}")
     call, ssid = F.parse_addr(a.call or callsign() + "-0")

@@ -455,7 +455,8 @@ where normal frames need 47); chip modem 50 baud 2/2, 300 baud 3/3 at 31, 1200 b
   | 18-20 | | 0/2 | 1/2 |
 
   Normal frames stop at (S+N)/N = 7.5 dB, about 38 dB-Hz on this scale (converted through
-  the RSSI, which read 17 dB at 47-49.5 dB-Hz; +-2 dB). The gain of 50 baud between two K1s is
+  the RSSI, which read 17 dB at 47-49.5 dB-Hz; +-2 dB). **Doubtful**: that level was found with the receive amplifier off, where
+  PA4 is at a disadvantage (see "Weak signals with the receive amplifier off" below); 47 was measured twice without that. The gain of 50 baud between two K1s is
   therefore about 15 dB, of 25 baud about 17 dB. An on-radio decoder was not written.
 - `REG_67` (RSSI): the keyed carrier at 24-27 dB-Hz read between 0 and 4 dB above idle, while idle itself
   moved by 5 dB: no use below the level where normal frames work. `REG_63` (glitch) goes to 0 and
@@ -720,14 +721,35 @@ CQ texts of 40 characters, the receiver with and without the long-range decoder 
 | | LEGACY without, with | FAST without, with | LR |
 |---|---|---|---|
 | Strong | 20/20, 19/20 | 20/20, 20/20 | 2/2 |
-| Weakest level at which LEGACY still works (receive amplifier off, `REG_13` = 001F, drive 0C80) | 39/40, 38/40 | 26/40, 24/40 | 5/5 |
+| Weakest level at which LEGACY still works (receive amplifier off, `REG_13` = 001F, drive 0C80; LR is at a disadvantage there, see the next section) | 39/40, 38/40 | 26/40, 24/40 | 5/5 |
 
 So nothing has to give way. The decoder takes about 30 % of the processor.
+
+### Weak signals with the receive amplifier off
+
+Two radios inches apart are hard to make weak for each other. Switching off one's receive amplifier (`!CSLNA 0`) does it, but
+then the decoders on PA4 (LR, STRD) get less than the chip's own modem (LEGACY, FAST): what the ADC sees is mostly its own noise.
+
+| Receive amplifier, `REG_13` | Peak to peak in 3 ms of noise, ADC steps |
+|---|---|
+| on, automatic | 45 to 335 |
+| on, 01DF / 00DF / 005F / 001F / 0007 | 70 to 78 / 57 to 64 / 31 to 38 / 33 / 22 to 25 |
+| off, or only its supply on | 7 to 10, whatever the audio gain `REG_48` |
+
+LEGACY still got 48 of 50 through where LR measured 36 dB-Hz on PA4, though it needs about 47: the chip hears about 10 dB more then.
+So with the amplifier off LR and STRD may be compared with each other, and LEGACY with FAST, but not one pair with the other. What
+this means for the numbers in this file:
+
+- LEGACY and FAST need about 47, LR works at 25.4 to 29 ("Reach on the air"): measured with the amplifier on, not touched. So is 47 from the SDR.
+- "At least 20 dB" between LR and LEGACY: the same, not touched.
+- FAST against LEGACY at weak levels (amplifier off): both through the chip, not touched; the level itself is not known.
+- LR 5/5 at the weakest level of LEGACY (amplifier off): LR was at a disadvantage, its result can only get better.
+- LEGACY at "about 38 dB-Hz" on the PA4 scale: touched, too low. 47 is the number to use.
 
 ### Sensitivity in simulation
 
 The integer decoder on simulated ADC samples; 52 bytes are 40 characters to a station without compression, 8.0 s on air.
-C/N0 of the real signal on PA4, where both sides of the channel fold together (on that scale LEGACY needs about 38 dB-Hz):
+C/N0 of the real signal on PA4, where both sides of the channel fold together:
 
 | C/N0, dB-Hz | 22 | 23 | 24 | 25 and up |
 |---|---|---|---|---|
@@ -741,36 +763,131 @@ A false start is recognized by the length field (best match over the sum of the 
 for real starts at 23 dB-Hz, at most 0.64 in 121 false ones; limit 0.65) or by 2 s of symbols in which the
 strongest tone does not stand out (1.84 times the mean in noise, at least 2.08 at 23 dB-Hz; limit 1.9).
 
+### STRD, 2400 baud decoded by the processor: simulation, 2026-12-31
+
+`core/c5r_strd.c` on simulated ADC samples (`tools/strd_sim.py`), with the pulse shape measured on the chip's modem; on
+the air: next section. 2-FSK of the carrier, tone spacing 1200 Hz (a quarter turn per bit), 3200 Hz above the channel's
+centre; K = 7 rate 1/2 code of long range. C/N0 of the real signal on PA4; on that scale LEGACY gets 95 % at about 47
+(45 to 49, between two K1s on the air).
+
+| C/N0, dB-Hz: messages received, % | 33 | 34 | 35 | 36 | 37 | 38 | 40 | 44 | 48 |
+|---|---|---|---|---|---|---|---|---|---|
+| 40 characters (52 bytes) | 41 | 84 | 96 | 100 | 100 | 100 | 100 | 100 | 100 |
+| Carrier 300 Hz off, clock 0.45 % off | 7 | 44 | 81 | 94 | 97 | 99 | 100 | 100 | 100 |
+| Fading 0.7 Hz (walking) | 30 | 37 | 43 | 51 | 58 | 64 | 74 | 89 | 95 |
+| Fading 6.5 Hz (driving) | 4 | 9 | 16 | 26 | 36 | 47 | 66 | 87 | 94 |
+| ACK (17 bytes) | 61 | 88 | 97 | 100 | 100 | 100 | 100 | 100 | 100 |
+
+Choice of the signal, floating point, sync known: 90 % at about 33.5 (spacing 1200 Hz, phase followed), 39.5 (2640 Hz, tones
+compared by strength); the Golay frame of section 2 with soft decisions 1 to 1.5 dB worse in both. The phase has to be
+steady for that: carriers between two K1s on PA4 scatter by 4 to 6 degrees, the same over 20 and 100 ms.
+
+### STRD between two UV-K1s on the air, 2027-01-01
+
+Side by side on the bench, lowest power, receive amplifier on, the speeds taking turns. "Strong": 48.6 to 50 dB-Hz as shown, the top of the scale.
+
+| | STRD | FAST | LEGACY | LR |
+|---|---|---|---|---|
+| Strong, CQ of 21 characters received, both directions | 200 of 200 | | | |
+| Strong, to the other station, received and acknowledged | 100 of 100 | 100 of 100 | 100 of 100 | 10 of 10 |
+| median until the text is there / until the ACK, s | 0.59 / 0.85 | 0.41 / 0.62 | 1.5 / 2.6 | 7.6 / 11.3 |
+| 47 to 49 dB-Hz, received | 150 of 150 | 128 of 150 | 149 of 150 | 30 of 30 |
+| Same, this receiver's STRD decoder off | | 83 of 100 | 99 of 100 | |
+| and on | | 84 of 100 | 100 of 100 | |
+
+Times include waiting for the channel; on a quiet one the STRD text takes 0.46 s (CQ, 90 % within 0.51 s). Header times set by STRD, FAST and LEGACY
+agree within 1 ms. Weaker signals have to come from a distance: see the amplifier-off note above.
+
+The stations' sampling clocks were 0.3 to 0.5 % apart from nominal; replacing that by the exact rate changed nothing.
+
+### TIME every 3 minutes and a computer's time: simulation, 2027-01-01
+
+`core/test/time_sim.c`: the real link layer in two to six stations, oscillators up to 4100 ppm off (as the clocks of the
+radios above) and wandering by up to 15 ppm in an hour, stamping errors, transmissions that collide or find the channel busy. Three hours each, without a chat message; the largest difference between any two
+stations' clocks after the first 20 minutes.
+
+| Stations | 0 % lost: clocks apart, transmissions and seconds on air per hour, all together | 50 % lost |
+|---|---|---|
+| 2 | 10 ms, 23, 3.9 s | 12 ms, 37, 5.7 s |
+| 4 | 16 ms, 31, 5.5 s | 38 ms, 58, 9.3 s |
+| 6 | 31 ms, 35, 6.5 s | 79 ms, 76, 12.4 s |
+
+With a computer at one station, up to 30 % lost: all within 23 ms of each other and 20 ms of the computer. A computer 30 s behind everybody is followed after
+its first TIME. Until the oscillator of its station is known, the first 2 minutes, up to 125 ms.
+
+The source's TIMEs at low power (spec 4.1), everything else at full power: a source with a computer 30 s behind, one station near it, two far ones that hear
+its messages but not its TIMEs. Oscillators at random up to 4000 ppm off, 60 runs of two hours after 20 minutes (`time_sim far 60`). Largest error
+in the run, half of the runs / 90 %, ms:
+
+| | The near two from the computer | The far two from each other | TIMEs per hour: source, near, far, far |
+|---|---|---|---|
+| Near and far ones do not hear each other, no chat: no computer | | 11 / 14 | 8, 17, 10, 10 |
+| TIMEs at full power | 11 / 13 | 10 / 12 | 22, 7, 5, 5 |
+| TIMEs at low power | 11 / 15 | 10 / 14 | 28, 6, 12, 12 |
+| Same with a CQ every 2 minutes, low power | 10 / 12 | 10 / 13 | 31, 4, 9, 8 |
+| The near one hears the far ones, no chat: no computer | | 11 / 15 | 7, 7, 7, 7 |
+| TIMEs at full power | 11 / 15 | 11 / 13 | 22, 4, 4, 4 |
+| TIMEs at low power | 11 / 14 | 11 / 13 | 24, 19, 15, 15 |
+| Same with a CQ every 2 minutes, low power | 13 / 18 | 12 / 18 | 11, 16, 8, 8 |
+
+With the header time left in the source's messages, the far two were 250 to 530 ms apart in one run of ten.
+
 ### Strong long-range signal or voice?
 
-A strong signal opens the squelch before the start of a long-range message is recognized (0.35 s). Share
-of the power between 1000 and 1880 Hz above the channel's centre in the last 50 ms (`c5r_lr_share`), smallest and
-largest value:
+A signal opens the squelch before the start of a long-range message is recognized (0.35 s). The speaker waits as long as the signal
+may be one (`c5r_lr_hold`): the strongest 20 Hz lie within 440 Hz of the tones' centre in every 25 ms window but one of the last 50 ms (87 ms
+after 90 ms; what is left of the ADC's mean at 0 Hz does not count), they and their neighbours have at least 15 % of the power on average (12 % in the first 30 ms), and they moved by 340 Hz at most.
+From 90 ms on they must also have moved by 140 Hz or more in the last 87 ms, at some moment of the last 40 ms.
 
-| Signal | Share, % |
-|---|---|
-| LR, carrier up to 300 Hz off, S/N 10 to 40 dB | 75 to 98 |
-| Carrier without modulation, up to 500 Hz off | 0 |
-| CTCSS 67 to 254 Hz, 0.4 to 1 kHz deviation | 0 to 33 |
-| DCS | 0 to 47 |
-| Synthetic speech, 2.5 and 4.5 kHz deviation, starting anywhere in a word | 0 to 46 |
-| Recorded fast frames of two K1 and a K5 | 0 |
-| Recorded legacy frames | 0 to 44 |
-| Carrier 1.2 to 1.8 kHz off, either side | 97 to 99: taken for LR |
+| Signal (simulation, decoder's own windows) | Strongest tone in the range, % of the windows | its part of the power there, % (5th, 50th, 95th percentile) |
+|---|---|---|
+| LR, 32 / 36 / 50 dB-Hz | 100 | 18, 34, 50 / 27, 48, 67 / 39, 67, 89 |
+| Speech on the channel, up to 300 Hz off | 9 to 33 | 6 to 7, 9 to 12, 17 to 21 |
+| CTCSS / DCS | 13 / 27 | 10, 16, 26 / 17, 41, 79 |
+| Plain carrier, fast, STRD | 1 to 20 | up to 15 |
+| Legacy | 96 | 8, 12, 20 |
+| Carrier 1 to 1.75 kHz off, with speech | 91 to 99 | 12 to 14, 62 to 73, 85 to 89 |
 
-The limit is 60. So that a carrier that is 1 to 1.8 kHz off is not muted, the strongest frequency must also have moved by
-100 Hz or more within 87 ms, which the sync of a long-range message does and a steady carrier does not (`c5r_lr_hold`).
-Offline, 30 dB S/N, both signs, 2.5 and 4.5 kHz deviation, two synthetic voices; delay of the speaker in ms, counted from the squelch:
+Until 2026-12-31 the share of the power between 1000 and 1880 Hz decided (limit 60 %). Below about 40 dB-Hz noise kept it under the limit
+in LR messages too, and near the end of the sync their tones jump too little for the old condition with some message lengths. Messages lost
+by the speaker opening, 768 of every length for each level: old rule 234 at 32 dB-Hz, 62 at 34, 40 at 36, 0 at 50; new rule 3, 0, 0, 0 (simulation).
+A steady signal opens the squelch only from about 42 dB-Hz on, so this matters for signals that swing. Squelch taken as open all the time,
+random lengths, 300 messages each, lost with the old and the new rule (simulation): swings of 10 Hz at 42 53 and 15 %, at 44 27 and 7 %, at 46 13 and 3 %; of 1 Hz at 42 28 and 18 %, at 44 22 and 12 %, at 46 18 and 13 %.
 
-| Carrier off by | speech, half of the cases | 90 % | 99 % | longest of 200 | plain carrier |
+On the air between two K1s, the rules taking turns, CQs of random length. Levels below 44 dB-Hz only with the receive amplifier off: the signal is
+then 2 to 4 ADC steps high, the squelch opens about 10 dB too early, and disturbances inside the radio count, so this is worse than real use
+(first row: before one window was allowed to differ):
+
+| C/N0 by the decoder, dB-Hz | squelch | old rule | new rule |
+|---|---|---|---|
+| 24.5 / 25 / 27 (squelch closed) | 3 | 20/20, 20/20, 16/20 | 20/20, 20/20, 19/20 |
+| 32 | 3 | 3/20 | 12/20 |
+| 33 | 3 | 3/20 | 16/20 |
+| 36.5 | 3 | 16/20 | 13/20 |
+| 41 | 3 | 15/20 | 19/20 |
+| 35 | 1 | 13/20 | 17/20 |
+| 32.5 | 6 | 1/20 | 11/20 |
+| 36.7 | 6 | 15/20 | 18/20 |
+| 48 and 50 (amplifier on) | 3 | 12/12 | 12/12 |
+
+Delay of the speaker for speech (two synthetic voices, 2.5 and 4.5 kHz deviation, 36 to 60 dB-Hz, 600 cases per offset), old and new rule:
+
+| Carrier off by | half of the cases, ms | 99 %, ms | longest, ms | over 100 ms, % | over 450 ms, of 600 |
 |---|---|---|---|---|---|
-| 0 Hz | 0 | 30 | 50 | 90 | 0 |
-| 500 Hz | 0 | 30 | 30 | 40 | 0 |
-| 1000 Hz | 90 | 90 | 130 | 190 | 90 |
-| 1125 to 1750 Hz | 90 | 90 | 181 to 450 | 420 to 870, now limited to 750 | 90 |
+| 0 Hz | 0, 0 | 30, 50 | 60, 100 | 0.0, 0.0 | 0, 0 |
+| 1000 Hz | 90, 90 | 90, 100 | 180, 180 | 0.7, 0.7 | 0, 0 |
+| 1125 Hz | 90, 90 | 100, 90 | 160, 180 | 0.8, 0.8 | 0, 0 |
+| 1250 Hz | 90, 90 | 110, 150 | 140, 200 | 1.7, 2.3 | 0, 0 |
+| 1375 Hz | 90, 90 | 150, 450 | 450, 710 | 2.0, 4.0 | 0, 1 |
+| 1500 Hz | 90, 90 | 161, 400 | 620, 620 | 5.2, 3.8 | 2, 2 |
+| 1625 Hz | 90, 90 | 170, 230 | 440, 440 | 4.5, 2.8 | 0, 0 |
+| 1750 Hz | 90, 90 | 160, 140 | 250, 220 | 4.8, 2.3 | 0, 0 |
+| -1000 Hz | 90, 90 | 140, 110 | 170, 310 | 3.3, 1.3 | 0, 0 |
+| -1250 Hz | 90, 90 | 140, 160 | 200, 250 | 4.2, 3.0 | 0, 0 |
+| -1500 Hz | 90, 90 | 210, 230 | 650, 650 | 4.5, 3.0 | 2, 2 |
+| -1750 Hz | 90, 90 | 100, 90 | 450, 450 | 0.8, 1.0 | 0, 0 |
 
-840 long-range messages of random length, carrier up to 300 Hz off, S/N 8 to 40 dB: none taken for voice. On the radio, strong: 8 of 8
-received with the speaker silent; legacy, fast and plain carriers 0 to 30 ms.
+All offsets from 1 kHz on together: over 100 ms 3.0 % before, 2.3 % now; over 450 ms 4 and 5 of 6600, all near 1.4 to 1.5 kHz.
 
 A steady carrier 1.25 to 1.5 kHz off also passed for the start of a message, through its side lobes, and the receiver
 stayed with it for up to 15 s. Now a tone that clearly stands out must be the expected one in at least 10 of the 12 sync symbols;
@@ -792,3 +909,104 @@ decoder itself measures it (how far the strongest tone stands out, calibrated in
 
 So at least 20 dB more, 23 dB with the limit from the simulation. Strong: 20/20 texts of 40 characters with ACK, 11.5 s from the
 command to the ACK; 5/5 with 100 characters, 15.2 s; CQ 12/12; broadcast PING 8 of 10 answers.
+
+## The radio chip's crystal as the UV-K1's clock, 2027-01-01
+
+The processor has only its RC oscillator. It is 0.1 to 0.44 % slow, and the rate jumps by about 100 ppm from one second to the
+next, at times by 500 (`tools/xtal_probe.py`; the chip's tone and the USB frames show the same jumps, correlation 0.98). One K1 indoors against
+the USB frames, 107 minutes: -1122 ppm on average, -1421 to -892 in windows of 60 s. With the rate of the last 5 minutes held the clock was 100 ms off after
+7 minutes at the earliest and 16 in the median, and up to 788 ms after an hour.
+
+- Tone 1 of the BK4829 (`REG_70<15>`, `REG_71`) comes out on PA4 with `REG_47` = `0x6242` (audio output 2, "tone out for RX") while the receiver
+  runs: amplitude 67 steps at 500 Hz and gain 28, noise 1 step, clean 0.7 ms after switching. At 100 Hz it is too weak.
+- **Its phase goes on while the output carries something else**: 100 looks 3 s apart fitted one frequency, 3.8 ppm from the PC's crystal. So its periods can
+  be counted with short looks. The count is safe while the forecast is less than half a period (1 ms) wrong; the largest surprise
+  with a look every second was 0.3 to 0.4 ms.
+- The tone in other audio outputs with the generator on, averaged in phase over 250 captures: 0.44 steps in FM voice (error of the mean 0.56), 0.14 in the
+  baseband that long range and STRD use (0.27).
+- After a break the last rate goes on. Error after a gap, same log, median / 95 % / largest: 60 s 4 / 11 / 20 ms, 180 s 15 / 42 / 67, 300 s 27 / 71 / 121, 600 s 67 / 155 /
+  241, 1800 s 209 / 490 / 744.
+
+### What the looks cost, 2027-01-01
+
+Two UV-K1s on 145.570 MHz, CQs of 40 characters, looks and no looks in random turns from message to message, **ten looks a second** instead of one,
+so that a loss shows ten times as large. Weak: receive amplifier off.
+
+| | with looks | without | 95 % range of the difference |
+|---|---|---|---|
+| STRD weak, the decoders hear the tone (first version) | 96/150 | 142/150 | -39 to -22 % |
+| STRD weak, the decoders get silence | 637/660 | 652/660 | -3.9 to -0.6 % |
+| FAST weak | 223/260 | 215/260 | -3 to +9 % |
+| LEGACY weak | 257/260 | 254/260 | -1 to +4 % |
+| LR weak, 29 to 32 dB-Hz | 100/100 | 99/100 | -2 to +4 % |
+| STRD strong, amplifier on | 150/150 | 150/150 | -1 to +1 % |
+| FAST strong | 150/150 | 150/150 | -1 to +1 % |
+| LEGACY strong | 147/150 | 148/150 | -4 to +3 % |
+
+With one look a second that is 0.2 % of the weak STRD messages, 0.4 % at most. The first version lost every message whose sync a look met: with the
+amplifier off the receiver's noise is 8 steps and the tone 67. (With the amplifier on the noise is 118, and in the simulation the tone costs next to nothing.)
+Now the decoders get a constant level for three halves of the sample buffer, 4.7 ms. In the simulation with such a gap in the sync of every message 1871 of
+2000 arrived against 1883 at 38 dB-Hz, 1663 against 1703 at 36.
+
+On the air nothing of the tone: `REG_70` is 0 in every voice transmission, with roger beep, CTCSS, DCS, DTMF and scrambler too (1750 Hz sets its own tone),
+and the SDR sees nothing at 500 Hz above the noise of the demodulated signal, about 50 Hz of deviation, against 3900 Hz for the 1750 Hz tone. FAST, STRD, LR and LEGACY
+have the same level and length. The chip's VOX detector with its threshold just above the noise did not respond to 20 looks a second (19834 readings).
+
+**Clock under traffic** (same counts, against the USB frames): with a message every 2 s the clock gained or lost less than 25 ms in 13 to 34 minutes. With 200 LR messages in
+23 minutes it gained 86 ms, 0.37 ms a message (standard error 0.07). That is the rate held while no look is possible, not the new start of
+the tone after a message: 3247 short messages with as many new starts cost about 0.01 ms each, and the gain in the LR count was the same for each second of a
+message (56 +- 22 ppm) and of the pauses without looks that the test made itself (52 +- 20 ppm). Why the rate held was too high in that count and not in the others is open.
+
+**For a later version: say the time after a long break.** A radio that could not look for minutes (an app, long voice) is off by the error of the rate
+it held: after 10 minutes 67 ms in the median, 241 at most. Simulation (`core/test/time_sim.c`, `BREAK=160`, crystals 5 ppm off, 2 to 6 stations, every 20 minutes one of them
+up to 160 ms off): share of the time in which stations are more than 100 ms apart
+
+| TIME every | nothing lost: as it is | nothing lost: the radio says its time after the break | 30 % lost: as it is | 30 % lost: says its time |
+|---|---|---|---|---|
+| 3 minutes | 2.2 to 3.3 % | 0.03 to 0.05 % | 3.5 to 12 % | 1.9 to 2.5 % |
+| 6 minutes | 4.7 to 6.6 % | 0.04 to 0.06 % | 9.3 to 10 % | 3.1 to 3.6 % |
+| 10 minutes | 13 to 18 % | 0.04 to 0.05 % | 13 to 18 % | 4.7 to 12 % |
+
+Without breaks 6 minutes are as good as 3 (19 and 22 ms apart at most, up to half of the frames lost). From 6 minutes at 10 ppm and from 8 minutes at 5 ppm on, the lower SSID of two computers
+no longer wins, because a computer's setting expires after 10.5 minutes.
+
+### Joint version on two UV-K1s, 2027-01-01
+
+145.570 MHz, power 1, test builds of the release candidate (probe functions in, some menus and scan extras out).
+
+| Test | Result |
+|---|---|
+| One radio, 59 minutes without traffic and TIMEs, against the USB frames | 12 ms off at the end, a steady 3.3 ppm, never more than 1.0 ms from that line |
+| Two radios side by side without traffic and TIMEs, 26 minutes, both against the same USB clock | never more than 1.6 ms apart |
+| Two radios, an hour without chat, a TIME every 3 minutes | shared clocks at most 3 ms apart, median 1; 21 TIMEs in the hour (8 and 13) |
+| A computer sets the time of day of one radio 21.6 s back | the other one has it 3 s later, 1 ms apart; in the next 20 minutes at most 11 ms apart and 9 ms from the computer |
+| Two large apps (AF Spectro, APRS RX) started and left four times while the other radio sends in all speeds, twice with USB traffic | each time STRD, FAST, LEGACY 5/5, LR 2/2, 5/5 ACKs; callsign, channel and settings memory unchanged; clocks at most 27 ms apart |
+| An hour at power 7 with a program asking over USB 9 times a second, 20 short texts | all 20 texts received; each one ended the USB link once, which came back by itself (usable again within 12 s, once without a new link); none of the 23 TIMEs the SDR saw ended it, they went out at low power, 9 dB below the texts on the SDR; power 7 stayed set |
+| Receiver with CTCSS 100 Hz, with DCS 023 and without, voice carrier without a tone, with CTCSS, with DCS, four times each | speaker right 36/36, open 0.16–0.25 s (CTCSS), 0.28–0.38 s (DCS), 0.09–0.14 s (no tone) after the command to send |
+| Chat with each of the three squelch settings | STRD 10/10, FAST 10/10, LEGACY 10/10, LR 2/2 each time |
+
+### The release image, and the message beep again, 2027-01-01
+
+The release image (starts in FAST) on two UV-K1s, 145.570 MHz, power 1. The test images of the joint test do not beep for messages, so only this
+run showed it: the beep holds the pin where STRD and long range are heard, 0.30 to 0.57 s after every message. CQs, each sent the given time after
+the last one was shown, both ways:
+
+| | STRD, pause 0.4 s | LR, pause 0.4 s |
+|---|---|---|
+| beep as it was | 31/60, every second one lost | 5/8 |
+| `BEEP` off | 60/60 | 20/20 |
+| a carrier ends the beep | 60/60 | 20/20 |
+
+With that fix and `BEEP` on: STRD 420/420 (30 each way at 0.2, 0.3, 0.4, 0.5, 0.6, 0.8 and 1.2 s), LR 80/80 (10 each way at 0.3 to 0.6 s), FAST 80/80.
+20 texts with ACK each way in STRD, FAST and LEGACY and 5 in LR: all shown, all confirmed, no repeat needed in STRD and FAST.
+
+- The sync of a STRD message ends 47 to 63 ms after the beep has stopped and is 27 ms long, so the receiver has at least 20 ms before it.
+- Long range looked for a sync only after 12 whole symbols; the 10 to 20 ms lost to the beep were enough to miss it (34/60 at 0.3 to 0.5 s, 60/60 without that rule).
+- A signal 1 to 2 dB above the limit of STRD (test images, receive amplifier off), pause 0.4 s: 231/240 with the beep, 115/120 without.
+  Before the speaker decision waited 100 ms after a stopped beep it was 62/90: with nothing heard yet the signal passed for voice.
+- A voice carrier that begins during the beep opens the speaker after 0.17 s instead of 0.13 s (16 each).
+- Typing in the chat meanwhile: STRD 80/80, FAST 38/40, without keys 80/80 and 40/40. LR 35/60, without keys 60/60: a key pressed
+  0.1 to 0.45 s after the command to send, while the sync arrives, costs the message in 19 of 40 cases; before and after that none of 30. Cause not found
+  yet. Valid keys make no sound in the chat.
+- Radios switched on apart kept shared clocks 230 s apart through chat (spec 4.1, known limit).
+

@@ -1,14 +1,17 @@
-"""Generate spec/vectors.json (complete frames) and spec/vectors-longrange.json (section 8) for
+"""Generate spec/vectors.json (complete frames), vectors-longrange.json (section 8) and
+vectors-strd.json (section 9) for
 cross-implementation tests.
 
-Run: python -m chat5r.vectors ../spec/vectors.json ../spec/vectors-longrange.json
+Run: python -m chat5r.vectors ../spec/vectors.json ../spec/vectors-longrange.json ../spec/vectors-strd.json
 """
 import json
 import sys
 
+import numpy as np
+
 from . import frame as f
 from . import huff
-from . import longrange
+from . import longrange, strd
 
 _CASES = [
     # (type, src, src_ssid, dst, dst_ssid, id, text, forced encoding or None)
@@ -105,9 +108,32 @@ def make_longrange():
     return out
 
 
+def make_strd():
+    """message: the bytes before the CRC, with the header time in every second one that may have it;
+    bits: everything the modem sends, the first bit on top, filled up with zeros"""
+    out = []
+    for i, (typ, src, ss, dst, ds, mid, text) in enumerate(_LR_CASES):
+        if text is None:
+            hdr, payload = f.Header(typ, 0, False, 0, mid, src, ss, dst, ds), b""
+        else:
+            hdr, payload = f.make_text(src, ss, dst, ds, mid, text)
+        hdr.time = 0xA5F0 + i if i % 2 and typ in (f.T_TEXT, f.T_PING) else None
+        m = strd.pack(hdr, payload)
+        b = strd.bits(m)
+        out.append({"type": f.TYPE_NAMES[typ], "src": src, "src_ssid": ss, "dst": dst, "dst_ssid": ds, "id": mid,
+                    "time": hdr.time, "text": text, "message": m.hex().upper(), "nbits": len(b),
+                    "bits": np.packbits(b).tobytes().hex().upper()})
+    for t, tod, src, age, hops in ((0x12345678, 45296789, 0, 7, 0), (70000, None, 0, 7, 0), (3600000, 86399999, 12, 3, 2)):      # short TIME
+        m = strd.pack_time(t, tod, 6, src, age, hops)
+        b = strd.bits(m)
+        out.append({"type": "TIME", "src": None, "src_ssid": 6, "dst": "CQ", "dst_ssid": 0, "id": 0, "time": t, "tod": tod, "source": src, "age": age, "hops": hops,
+                    "text": None, "message": m.hex().upper(), "nbits": len(b), "bits": np.packbits(b).tobytes().hex().upper()})
+    return out
+
+
 def main():
-    paths = sys.argv[1:] or ["spec/vectors.json", "spec/vectors-longrange.json"]
-    for path, data in zip(paths, (make(), make_longrange())):
+    paths = sys.argv[1:] or ["spec/vectors.json", "spec/vectors-longrange.json", "spec/vectors-strd.json"]
+    for path, data in zip(paths, (make(), make_longrange(), make_strd())):
         with open(path, "w", newline="\n") as fh:
             json.dump(data, fh, indent=1)
             fh.write("\n")

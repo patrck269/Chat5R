@@ -87,6 +87,7 @@ class Radio(P.Radio):
         self.raw = None
         super().__init__(name)
         self.cmd("!SPEED LEGACY", ("!SPEED", "!ERR"))   # tests choose fast mode themselves
+        self.cmd("!AUTOTIME 0", ("!AUTOTIME", "!ERR"))  # no TIME in between
 
     def _reader(self):
         buf = b""

@@ -3,6 +3,7 @@
 #ifndef C5R_LR_H
 #define C5R_LR_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "c5r.h"
 
@@ -26,6 +27,19 @@ uint16_t c5r_lr_prepare(uint8_t *data, uint8_t n);
 /* Tone 0-7 of symbol i of the message prepared in data (n bytes before the CRC). */
 uint8_t c5r_lr_tone(const uint8_t *data, uint8_t n, uint16_t i);
 
+/* ---- the code, also used by STRD (c5r_strd.c) ---- */
+#define C5R_VIT_TB 96               /* Viterbi steps kept */
+typedef struct {
+    uint16_t pm[2][64];
+    uint32_t dec[C5R_VIT_TB][2];
+} c5r_vit_t;
+/* Channel bit p carries coded bit p * m mod nbits; returns m. */
+uint16_t c5r_interleaver(uint16_t nbits);
+/* Coded bit c of n bytes, CRC and a zero byte. K = 7, rate 1/2. */
+uint8_t c5r_conv_bit(const uint8_t *data, uint8_t n, uint16_t c);
+/* Soft bits (positive = 1, +-100) in the order of the code -> n bytes and CRC. Returns 1 if the CRC fits. */
+uint8_t c5r_viterbi(const int8_t *soft, c5r_vit_t *v, uint8_t n, uint8_t *out);
+
 /* ---- receiving ---- */
 #define C5R_LR_ADC_HZ 20480         /* real samples in, the channel centre at 0 Hz */
 #define C5R_LR_CENTER_HZ 1440       /* the middle of the 8 tones above the channel centre */
@@ -47,11 +61,11 @@ typedef struct {
 #define C5R_LR_OFFS 31              /* carrier offsets searched: +-300 Hz in steps of 20 */
 #define C5R_LR_BINS (C5R_LR_OFFS + 14)
 #define C5R_LR_HIST (C5R_LR_SYNC * 4)
-#define C5R_LR_TB 96                /* Viterbi steps kept */
 #define C5R_LR_SOFT (((C5R_LR_MAX + 3) * 16 + 2) / 3 * 3)
 typedef struct {
     uint8_t state, len;
-    uint8_t slot, filled;           /* sync search: newest line of hist, lines filled */
+    uint8_t jumped;                 /* c5r_lr_hold: when the tone last moved like a message's, 10 ms */
+    uint8_t slot;                   /* sync search: newest line of hist */
     uint8_t best_age, best_off;
     uint16_t rd, srd;               /* first sample of the next symbol, of the next search window */
     uint16_t best, side[4];         /* best sync score; offset -1, +1, one line before, after */
@@ -67,11 +81,12 @@ typedef struct {
         uint8_t hist[C5R_LR_HIST][C5R_LR_BINS];     /* amplitudes, 16 = mean of the line */
         struct {
             int8_t soft[C5R_LR_SOFT];
-            uint16_t pm[2][64];
-            uint32_t dec[C5R_LR_TB][2];
+            c5r_vit_t vit;
         } v;
     } u;
 } c5r_lr_rx_t;
+/* What the search uses; the rest only from the decoding of a whole message on */
+#define C5R_LR_SEARCH_SIZE (offsetof(c5r_lr_rx_t, u) + C5R_LR_HIST * C5R_LR_BINS)
 
 void c5r_lr_in_init(c5r_lr_in_t *in);
 void c5r_lr_in(c5r_lr_in_t *in, const uint16_t *adc, uint16_t n);
@@ -79,9 +94,10 @@ void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in);
 /* Work on what has arrived; call often. Returns the bytes of a message put into out, CRC
  * checked, or 0. out needs C5R_LR_MAX + 2 bytes. */
 uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out);
+uint8_t c5r_lr_idle(const c5r_lr_rx_t *r);       /* 1 while there is no sign of a message */
 uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r);
 /* The squelch opened t x 10 ms ago: 1 = this may be a long-range message, wait; 0 = it is something else.
- * *share: the part of the power in the long-range tones' range, 0-100, for tests. */
-uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *share);
+ * *tone: the part of the power in one tone within the long-range tones' range, in 1/200, for tests. */
+uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *tone);
 
 #endif

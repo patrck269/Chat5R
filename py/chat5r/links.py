@@ -25,6 +25,12 @@ from . import longrange as LR
 from . import modem as M
 
 
+def _tod():
+    t = time.time()
+    n = time.localtime(t)
+    return (n.tm_hour * 3600 + n.tm_min * 60 + n.tm_sec + t % 1) * 1000
+
+
 def _addr(call, ssid):
     return F.fmt_addr(call, ssid)
 
@@ -327,6 +333,7 @@ class SerialLink:
         self.ser.dtr = True  # the K1/ESP32 USB CDC only sends while DTR is set
         self.ser.open()
         self.replies = queue.Queue()
+        self.asking = threading.Lock()
         self.running = True
         self.me = "?"
         self.pending = {}
@@ -385,19 +392,20 @@ class SerialLink:
             self.replies.put(line)
 
     def command(self, line, expect, timeout=3.0):
-        while not self.replies.empty():
-            self.replies.get_nowait()
-        self.ser.write((line + "\n").encode("ascii"))
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            try:
-                r = self.replies.get(timeout=max(0.01, end - time.monotonic()))
-            except queue.Empty:
-                break
-            if r.startswith(expect):
-                return r
-            self.on_event({"type": "log", "text": r})
-        raise TimeoutError(f"no reply to {line!r}")
+        with self.asking:
+            while not self.replies.empty():
+                self.replies.get_nowait()
+            self.ser.write((line + "\n").encode("ascii"))
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                try:
+                    r = self.replies.get(timeout=max(0.01, end - time.monotonic()))
+                except queue.Empty:
+                    break
+                if r.startswith(expect):
+                    return r
+                self.on_event({"type": "log", "text": r})
+            raise TimeoutError(f"no reply to {line!r}")
 
     def _queued(self, r, to, text):
         if r.startswith("!ERR"):
@@ -423,6 +431,40 @@ class SerialLink:
         """(shared ms, synced)"""
         p = self.command("!CLOCK", ("!CLOCK",)).split()
         return int(p[1]), p[2] == "1"
+
+    def set_tod(self, tod=None):
+        """Put the radio's time of day right, spec 4.1. tod() -> ms since local midnight. Returns (ms it was off, shortest
+        round trip in ms), or None if the radio only takes it as it comes. Call it again after 30 s, 1, 2 and 3 minutes, then every 5."""
+        tod = tod or _tod
+        r = self.command("!CLOCK TOD", ("!CLOCK TOD", "!ERR"))
+        if r.startswith("!ERR") or r.split()[2] == "-":
+            self.command(f"!CLOCK TOD {int(tod())}", ("!OK",))
+            if r.startswith("!ERR"):
+                return None
+        best = None
+        for _ in range(8):
+            t0, a = tod(), time.perf_counter()
+            r = self.command("!CLOCK TOD", ("!CLOCK TOD",))
+            trip = (time.perf_counter() - a) * 1000
+            if best is None or trip < best[1]:
+                best = ((t0 + trip / 2 - int(r.split()[2]) + 43200000) % 86400000 - 43200000, trip)
+        self.command(f"!CLOCK BY {round(best[0])}", ("!OK",))
+        return best
+
+    def keep_time(self):
+        """Our time of day on the radio, and through it on all stations, as long as this link is open"""
+        def run():
+            waits = iter((30, 30, 60, 60))
+            while self.running:
+                try:
+                    if self.set_tod() is None:
+                        return
+                except (TimeoutError, OSError, ValueError, IndexError) as e:
+                    self.on_event({"type": "log", "text": f"time of day not set: {e}"})
+                end = time.monotonic() + next(waits, 300)
+                while self.running and time.monotonic() < end:
+                    time.sleep(0.5)
+        threading.Thread(target=run, daemon=True).start()
 
     def clock_sync(self):
         return self._queued(self.command("!CLOCK SYNC", ("!QUEUED", "!ERR")), "CQ", None)

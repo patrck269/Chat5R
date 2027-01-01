@@ -5,6 +5,7 @@ __pycache__/
 core/test/vectors.h
 core/test/test_vectors
 core/test/test_vectors_combine
+core/test/test_vectors_strd
 core/test/test_vectors_nohuff
 esp32/.pio/
 recordings/
@@ -16,3 +17,5 @@ android/.kotlin/
 android/**/build/
 android/local.properties
 *.apk
+core/test/time_sim
+core/test/time_station.so

@@ -6,7 +6,16 @@
 #include <math.h>
 #include "../c5r.h"
 #include "../c5r_lr.h"
+#include "../c5r_strd.h"
 #include "vectors.h"
+/* Always for TIME */
+#ifdef C5R_STRD
+#define FIRST C5R_SPD_STRD
+#define FIRST_NAME "STRD"
+#else
+#define FIRST C5R_SPD_FAST
+#define FIRST_NAME "FAST"
+#endif
 
 static int failures;
 #define CHECK(c, ...) do { if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -15,6 +24,9 @@ static int failures;
 static uint8_t last_tx[C5R_MAX_FRAME + 6];
 static uint8_t last_speed;              /* c5r_tx_speed during the last transmission */
 static uint16_t last_tx_len;
+#ifdef C5R_STRD
+static uint8_t last_is_time;            /* c5r_tx_time then */
+#endif
 static int tx_count, msg_count, status_count, last_status, busy;
 static char last_text[128];
 static char host_out[4096];
@@ -28,6 +40,9 @@ void c5r_port_tx(const uint8_t *f, uint16_t n)
     if (stamp_ref)
         c5r_link_tx_stamp(stamp_ref);   /* rebuilds the frame f points to */
     last_speed = c5r_tx_speed;
+#ifdef C5R_STRD
+    last_is_time = c5r_tx_time;
+#endif
     memcpy(last_tx, f, n); last_tx_len = n; tx_count++; c5r_link_tx_done();
 }
 uint8_t c5r_port_channel_busy(void) { return (uint8_t)busy; }
@@ -38,6 +53,12 @@ void c5r_port_host_write(const char *s, uint16_t n) { strncat(host_out, s, n); }
 void c5r_port_config_changed(void) {}
 uint8_t c5r_port_line_cmd(const char *c, const char *a) { (void)c; (void)a; return 0; }
 uint32_t c5r_port_ms(void) { return local_ms; }
+#ifdef C5R_STRD
+static uint8_t time_ok = 1;
+uint8_t c5r_port_time_ok(void) { return time_ok; }
+static uint8_t time_low;
+uint8_t c5r_port_time_low(void) { return time_low; }
+#endif
 
 /* Independent of the core's parser: 27-bit fields at header bit offset `at`, MSB first. */
 static uint32_t bits27(const uint8_t *b, int at)
@@ -231,6 +252,18 @@ static uint32_t sent_time(void)
     c5r_hdr_t h;
     memcpy(f, last_tx, last_tx_len);
     sent_tod = ~0u;
+#ifdef C5R_STRD
+    if (last_speed == C5R_SPD_STRD) {
+        const uint8_t k = c5r_strd_unpack(f, (uint8_t)last_tx_len, &h);
+        c5r_time_t t;
+        if (!k || h.type != C5R_TIME || h.len != C5R_STRD_TIME || !c5r_call_eq(h.dst, C5R_CALL_CQ))
+            return ~0u;
+        c5r_time_unpack(f + k, &t);
+        if (t.tod != C5R_NO_TOD)
+            sent_tod = t.tod;
+        return t.t;
+    } else
+#endif
     if (c5r_parse_header(f, &h, hb) || h.type != C5R_TIME || (h.len != 4 && h.len != 8) ||
         !c5r_call_eq(h.dst, C5R_CALL_CQ) ||
         c5r_payload_words(f, h.len, words, fail) || c5r_payload_check(hb, h.len, words, p))
@@ -259,7 +292,12 @@ static void test_clock(void)
     c5r_link_on_frame(f, n);
     CHECK(c5r_clock_ofs == 5000 && c5r_clock_synced, "ahead: offset %u", c5r_clock_ofs);
     ticks(8000);
+#ifdef C5R_STRD
+    CHECK(tx_count == 1, "a jump is passed on");
+    tx_count = 0;
+#else
     CHECK(tx_count == 0, "answered a TIME that was ahead");
+#endif
 
     /* within 5 ms either way: no change, no answer */
     c5r_rx_ref_ms = local_ms;
@@ -370,6 +408,49 @@ static void test_clock(void)
         c5r_rate_set(9000);
         CHECK(c5r_clock_at(200000u) - c5r_clock_at(100000u) == 100000u, "impossible rate refused");
     }
+#ifdef C5R_XTAL
+    /* the crystal is heard after 4400 ppm were learned: no step, the learned rate is over, and from then on a
+     * sender moves the clock, but a small difference teaches no rate */
+    {
+        const uint16_t dice = rnd;      /* the later tests count on theirs */
+        uint32_t a, s;
+        int32_t err;
+        c5r_link_init(me, 5);
+        c5r_clock_ofs = 0;
+        for (s = 0; s <= 60000u; s += 30000u) {
+            c5r_rx_ref_ms = local_ms - 100000u + s;
+            n = time_frame(peer, 1, 5000000u + s + s * 44u / 10000u, f);
+            c5r_link_on_frame(f, n);
+        }
+        a = c5r_clock();
+        err = (int32_t)(a - (5000000u + 100000u + 440u));
+        CHECK(err >= -5 && err <= 5, "crystal: %d ms off before", (int)err);
+        c5r_clock_crystal(1);
+        CHECK(c5r_clock() == a, "crystal: a step of %d ms", (int)(c5r_clock() - a));
+        CHECK(c5r_clock_at(local_ms + 600000u) == a + 600000u, "crystal: a learned rate is left");
+        /* a sender 15 ms ahead after a minute (250 ppm: too much for a crystal, but it may be the stamps) moves the clock and
+         * teaches nothing; an old station 4000 ppm fast does teach */
+        c5r_rx_ref_ms = local_ms + 60000u;
+        n = time_frame(peer, 1, a + 60015u, f);
+        c5r_link_on_frame(f, n);
+        err = (int32_t)(c5r_clock_at(c5r_rx_ref_ms) - (a + 60015u));
+        CHECK(err == 0, "crystal: sender ahead not followed, %d ms", (int)err);
+        err = (int32_t)(c5r_clock_at(c5r_rx_ref_ms + 1000000u) - (a + 60015u + 1000000u));
+        CHECK(err == 0, "crystal: taught %d ppm", (int)err);
+        c5r_link_init(me, 5);
+        c5r_clock_ofs = 0;
+        c5r_clock_crystal(1);
+        for (s = 0; s <= 120000u; s += 30000u) {
+            c5r_rx_ref_ms = local_ms + s;
+            n = time_frame(peer, 1, 7000000u + s + s / 250u, f);
+            c5r_link_on_frame(f, n);
+        }
+        err = (int32_t)(c5r_clock_at(local_ms + 1120000u) - (7000000u + 1120000u + 1120000u / 250u));
+        CHECK(err >= -60 && err <= 60, "crystal: old fast station not learned, %d ms off after 1000 s", (int)err);
+        c5r_link_init(me, 5);
+        rnd = dice;
+    }
+#endif
     /* a clock 466 ppm slow, TIMEs 35 s apart stamped 3 ms early or late: measured from the
      * first sync the rate settles (from the previous TIME it stayed ~170 ppm off) */
     c5r_link_init(me, 5);
@@ -848,7 +929,7 @@ static void test_lr_hold(void)
 {
     static c5r_lr_in_t in;
     static c5r_lr_rx_t r;
-    int c, i, j;
+    int c, i, j, k;
     for (c = 0; c < 6; c++) {
         double ph = 0;
         uint16_t b[64];
@@ -866,10 +947,39 @@ static void test_lr_hold(void)
             c5r_lr_in(&in, b, 64);
         }
         CHECK(c5r_lr_hold(&r, &in, 5, &s) == (c < 2), "50 ms, signal %d: %u", c, s);
-        CHECK(c < 2 ? s >= 75 : s <= 47, "share, signal %d: %u", c, s);
+        CHECK(c < 2 ? s >= 60 : s < 24, "one tone, signal %d: %u", c, s);
         CHECK(c5r_lr_hold(&r, &in, 10, &s) == (c == 0), "100 ms, signal %d", c);
         CHECK(!c5r_lr_hold(&r, &in, 40, &s), "0.4 s without a start, signal %d", c);
     }
+    /* Just strong enough to open the squelch, 32 dB-Hz: noise has more power than the message. The speaker must wait
+     * at every tick until the message is recognized. */
+    for (c = 0, k = 0; c < 40; c++) {
+        double ph = 0;
+        uint16_t b[32];
+        uint8_t s, o[C5R_LR_MAX + 2], held = 1;
+        int next = 1024;                        /* the squelch opens after 50 ms */
+        c5r_lr_in_init(&in);
+        c5r_lr_rx_init(&r, &in);
+        for (i = -6144; i < 20480 && held && r.state != 2; i += 32) {      /* 0.3 s of noise first */
+            for (j = 0; j < 32; j++) {
+                double noise = -6;
+                int q;
+                for (q = 0; q < 12; q++)
+                    noise += rand() / (double)RAND_MAX;
+                if (i >= 0)
+                    ph += 6.283185307179586 * (C5R_LR_CENTER_HZ - 140 + 40 * (LR_VECTORS[1].tones[(i + j) / 512] - '0')) / C5R_LR_ADC_HZ;
+                b[j] = (uint16_t)(2060 + (i >= 0 ? 240 * cos(ph) : 0) + 432 * noise);
+            }
+            c5r_lr_in(&in, b, 32);
+            c5r_lr_rx(&r, &in, o);
+            if (i >= next) {
+                held = c5r_lr_hold(&r, &in, (uint8_t)((next - 1024) / 205), &s);
+                next += 205;
+            }
+        }
+        k += held && r.state == 2;
+    }
+    CHECK(k >= 37, "weak message held %d times of 40", k);
     /* a steady strong carrier is not a message, and where one would hold the speaker not even its start */
     for (c = 900; c < 2000; c += 20) {
         double ph = 0;
@@ -944,7 +1054,7 @@ static void test_long_range(void)
     CHECK(tx_count == 4 && last_speed == C5R_SPD_LR && last_status == C5R_ST_SENT, "LR CQ");
     c5r_link_time();
     ticks(1000);
-    CHECK(tx_count == 5 && last_speed == C5R_SPD_FAST, "TIME is fast");
+    CHECK(tx_count == 5 && last_speed == FIRST, "TIME is always sent " FIRST_NAME);
 
     /* received: shown once, acknowledged in LR */
     memset(&h, 0, sizeof h);
@@ -977,7 +1087,11 @@ static void test_long_range(void)
 /* "!CLOCK TOD <ms>" (spec 4.1, 5): the time of day from the host; nothing else changes */
 static void test_clock_tod(void)
 {
-    static const char *const BAD[] = {"!CLOCK TOD\n", "!CLOCK TOD \n", "!CLOCK TOD 86400000\n", "!CLOCK TOD x\n",
+    static const char *const BAD[] = {
+#ifndef C5R_STRD
+                                      "!CLOCK TOD\n", "!CLOCK TOD \n",
+#endif
+                                      "!CLOCK TOD 86400000\n", "!CLOCK TOD x\n",
                                       "!CLOCK TOD 12x\n", "!CLOCK TOD -1\n", "!CLOCK TOD 99999999999\n"};
     c5r_call_t me, peer;
     c5r_hdr_t h;
@@ -1000,14 +1114,18 @@ static void test_clock_tod(void)
     CHECK(!strcmp(host_out, "!OK\r\n") && c5r_tod_min() == 0, "midnight: %s %u", host_out, c5r_tod_min());
     host("!clock tod 86399999\n");
     CHECK(!strcmp(host_out, "!OK\r\n") && c5r_tod_min() == 1439, "last ms of the day");
+#ifdef C5R_STRD
+    CHECK(c5r_clock() == before - 1u && c5r_clock_synced, "the shared clock follows a small correction");
+#else
     CHECK(c5r_clock() == before && !c5r_clock_synced, "the shared clock stays");
+#endif
     ticks(10);
     CHECK(c5r_tod_min() == 0, "past midnight");
     ticks(60000 - 20);
     CHECK(c5r_tod_min() == 0, "00:00:59.98");
     ticks(20);
     CHECK(c5r_tod_min() == 1, "00:01");
-    CHECK(tx_count == 1 && last_tx_len == 70, "only the power-on TIME, with the time of day: %d, %u bytes",
+    CHECK(tx_count == 1 && last_tx_len == (FIRST == C5R_SPD_FAST ? 70 : 19), "only the power-on TIME, with the time of day: %d, %u bytes",
           tx_count, last_tx_len);
 
     /* a TIME frame with a time of day replaces it */
@@ -1017,6 +1135,13 @@ static void test_clock_tod(void)
     put32(tp + 4, 3600000u);
     c5r_rx_ref_ms = c5r_port_ms();
     c5r_link_on_frame(f, c5r_build(&h, tp, f));
+#ifdef C5R_STRD
+    CHECK(c5r_tod_min() == 1, "not while our own computer's time counts");
+    ticks(700000);
+    put32(tp, c5r_clock());
+    c5r_rx_ref_ms = c5r_port_ms();
+    c5r_link_on_frame(f, c5r_build(&h, tp, f));
+#endif
     CHECK(c5r_tod_min() == 60, "01:00 from the air");
 }
 
@@ -1085,7 +1210,7 @@ static void test_fast(void)
     CHECK(tx_count == 7 && last_speed == C5R_SPD_FAST && last_status == C5R_ST_FAIL_NOACK, "ping: %d", tx_count);
 
     /* broadcasts go out once in the chosen speed, the same frame in both */
-    for (k = 1; k >= 0; k--) {
+    for (k = C5R_SPD_FAST; k >= 0; k -= C5R_SPD_FAST) {
         c5r_link_init(me, 1);
         c5r_speed = (uint8_t)k;
         tx_count = status_count = 0;
@@ -1095,7 +1220,7 @@ static void test_fast(void)
         CHECK(!c5r_parse_header(last_tx, &h, hb) && h.id == (uint8_t)id && !h.ack_req, "CQ header, speed %d", k);
         c5r_link_time();
         ticks(1000);
-        CHECK(tx_count == 2 && last_speed == C5R_SPD_FAST, "TIME is fast, chosen speed %d: %d", k, tx_count);
+        CHECK(tx_count == 2 && last_speed == FIRST, "TIME is " FIRST_NAME ", chosen speed %d: %d", k, tx_count);
     }
     c5r_speed = C5R_SPD_FAST;
 
@@ -1186,10 +1311,486 @@ static void test_fast(void)
     c5r_speed = C5R_SPD_LEGACY;
 }
 
+/* ADC samples of a STRD message, noise as in lr_air(). The signal fades out for 12 bits around bit gap and comes
+ * back half a turn off. Returns what the receiver found. */
+static uint8_t strd_air(c5r_strd_t *r, c5r_strd_msg_t *m, const uint8_t *bits, uint16_t nbits, double amp, double hz, double ppm, int gap, uint8_t *out)
+{
+    const double bit = C5R_LR_ADC_HZ / (double)C5R_STRD_BAUD * (1 + ppm * 1e-6);
+    const long n = (long)(nbits * bit), lead = 300;
+    double ph = 1;
+    uint16_t b[32];
+    uint8_t got = 0, k;
+    long i;
+    int j;
+    for (i = -2048; i < n + 1024; i += 32) {
+        for (j = 0; j < 32; j++) {
+            double x = 2070;
+            if (i + j >= -lead && i + j < n) {
+                long at = 0;
+                int q;
+                for (q = 0; q < 16; q++) {      /* a bit is 8.53 samples: whole ones would let the phase wander */
+                    double d = 0;
+                    at = i + j < 0 ? 0 : (long)((i + j + q / 16.0) / bit);
+                    if (i + j >= 0 && at < nbits)
+                        d = bits[at >> 3] >> (7 - (at & 7)) & 1 ? 1 : -1;
+                    ph += 6.283185307179586 / 16 * (C5R_STRD_CENTER_HZ + hz + d * C5R_STRD_SPACING / 2) / C5R_LR_ADC_HZ;
+                }
+                if (!gap || labs(at - gap) > 6)
+                    x += (gap && at > gap ? -amp : amp) * sin(ph);
+            }
+            for (k = 0; k < 6; k++)
+                x += (rand() % 101 - 50) * 0.8;
+            b[j] = (uint16_t)(x < 0 ? 0 : x > 4095 ? 4095 : x);
+        }
+        c5r_strd_in(r, b, 32);
+        if ((k = c5r_strd_rx(r, m)) != 0) {
+            got = k;
+            memcpy(out, r->u.msg, k);
+        }
+    }
+    return got;
+}
+
+static void test_strd(void)
+{
+    static c5r_strd_t r;
+    static c5r_strd_msg_t m;
+    static const uint8_t LEN[4] = {C5R_STRD_TIME, 17, 52, C5R_STRD_MAX};
+    uint8_t msg[C5R_STRD_MAX + 3], bits[C5R_STRD_BUF], out[C5R_STRD_MAX + 2];
+    uint16_t n;
+    int i, k;
+    CHECK(sizeof r + sizeof m <= 4096, "STRD state: %u bytes", (unsigned)(sizeof r + sizeof m));
+    for (i = 0; i < NSTRDVECTORS; i++) {
+        const strd_vec_t *v = &STRD_VECTORS[i];
+        c5r_hdr_t h, g;
+        uint8_t pl[C5R_MAX_PAYLOAD];
+        memset(&h, 0, sizeof h);
+        h.type = v->type; h.id = v->id; h.src_ssid = v->src_ssid; h.dst_ssid = v->dst_ssid;
+        h.tvalid = v->tvalid || v->type == C5R_ACK;             /* an ACK never carries the time */
+        h.time = v->time;
+        c5r_call_enc(v->src, &h.src);
+        c5r_call_enc(v->dst, &h.dst);
+        if (v->text) {
+            h.len = c5r_text_encode(v->text, pl, &h.enc);
+            h.ack_req = !c5r_call_eq(h.dst, C5R_CALL_CQ);
+        }
+        k = c5r_strd_pack(&h, pl, msg);
+        CHECK(k == v->len && !memcmp(msg, v->msg, v->len), "STRD message %d", i);
+        n = c5r_strd_encode(msg, (uint8_t)k, bits);
+        CHECK(n == v->nbits && !memcmp(bits, v->bits, (n + 7u) / 8u), "STRD bits of message %d", i);
+        n = c5r_strd_unpack(msg, (uint8_t)k, &g);
+        CHECK(n && !memcmp(msg + n, pl, h.len) && g.type == h.type && g.enc == h.enc && g.ack_req == h.ack_req && g.id == h.id && g.len == h.len &&
+              g.src_ssid == h.src_ssid && g.dst_ssid == h.dst_ssid && c5r_call_eq(g.src, h.src) && c5r_call_eq(g.dst, h.dst) &&
+              g.tvalid == v->tvalid && g.time == v->time, "STRD unpack %d", i);
+    }
+    for (i = 0; i < (int)(sizeof STRD_TIMES / sizeof *STRD_TIMES); i++) {
+        c5r_time_t m2;
+        c5r_time_pack(&STRD_TIMES[i].m, STRD_TIMES[i].ssid, msg);
+        CHECK(!memcmp(msg, STRD_TIMES[i].msg, C5R_STRD_TIME), "short TIME %d", i);
+        c5r_time_unpack(msg, &m2);
+        CHECK(m2.t == STRD_TIMES[i].m.t && m2.tod == STRD_TIMES[i].m.tod && m2.src == STRD_TIMES[i].m.src && m2.age == STRD_TIMES[i].m.age &&
+              m2.hops == STRD_TIMES[i].m.hops, "short TIME %d, unpacked", i);
+        n = c5r_strd_encode(msg, C5R_STRD_TIME, bits);
+        CHECK(n == STRD_TIMES[i].nbits && !memcmp(bits, STRD_TIMES[i].bits, (n + 7u) / 8u), "short TIME %d, bits", i);
+    }
+    c5r_strd_init(&r);
+    for (i = 0; i < 4; i++) {
+        for (k = 0; k < LEN[i]; k++)
+            msg[k] = (uint8_t)rand();
+        n = c5r_strd_encode(msg, LEN[i], bits);
+        CHECK(n == 88 + ((LEN[i] + 2) * 8 + 6) * 2 && n <= 8 * C5R_STRD_BUF, "STRD bits %d: %u", i, n);
+        CHECK(strd_air(&r, &m, bits, n, 70, i * 150 - 250, i * 2000 - 3000, 0, out) == LEN[i] && !memcmp(out, msg, LEN[i]), "STRD weak, message %d", i);
+        CHECK(strd_air(&r, &m, bits, n, 1500, 250 - i * 150, 0, 0, out) == LEN[i] && !memcmp(out, msg, LEN[i]), "STRD strong, message %d", i);
+    }
+    CHECK(strd_air(&r, &m, bits, n, 400, 50, 0, 700, out) == C5R_STRD_MAX && !memcmp(out, msg, C5R_STRD_MAX), "STRD, signal gone for 5 ms");
+    /* only the start of the longest message: free again when it should have ended */
+    CHECK(!strd_air(&r, &m, bits, 200, 400, 0, 0, 0, out) && c5r_strd_receiving(&r), "STRD waits for the message");
+    for (k = 0; k < 8; k++)
+        CHECK(!strd_air(&r, &m, bits, 0, 0, 0, 0, 0, out), "STRD, no message");
+    CHECK(!c5r_strd_receiving(&r), "STRD gives up");
+}
+
+/* What the speaker rule needs to know 0 to 40 ms after the squelch has opened */
+static void test_strd_hold(void)
+{
+    static c5r_strd_t r;
+    static c5r_strd_msg_t m;
+    int c, i, j;
+    for (c = 0; c < 8; c++) {
+        double ph = 0;
+        uint16_t b[32];
+        uint8_t got = 0;
+        c5r_strd_init(&r);
+        for (i = 0; i < 1280; i++) {                /* 2 s */
+            for (j = 0; j < 32; j++) {
+                const double t = (i * 32 + j) / (double)C5R_LR_ADC_HZ;
+                /* STRD lead-in, STRD data, carrier on the channel, voice there, hiss-like deviation, FAST, LR, voice 3 kHz off */
+                const double hz = c == 0 ? 3000 : c == 1 ? 3400 + 600 * ((int)(t * 2400) * 7 % 11 & 1 ? 1 : -1) : c == 2 ? 200 :
+                    c == 3 ? 2500 * sin(6.2832 * 300 * t) : c == 4 ? 3000 * sin(6.2832 * 1700 * t) :
+                    c == 5 ? 2340 * ((int)(t * 4800) * 7 % 11 & 1 ? 1 : -1) : c == 6 ? 1300 + 40 * ((int)(t * 40) * 3 % 8) :
+                    3000 + 2500 * sin(6.2832 * 300 * t);
+                ph += 6.283185307179586 * hz / C5R_LR_ADC_HZ;
+                b[j] = (uint16_t)(2060 + 800 * cos(ph) + rand() % 41);
+            }
+            c5r_strd_in(&r, b, 32);
+            CHECK(!c5r_strd_rx(&r, &m), "no message, signal %d", c);
+            got |= c5r_strd_receiving(&r);
+            if (i == 40)                            /* 64 ms */
+                CHECK(c5r_strd_hold(&r, 2) == (c < 2), "speaker, signal %d", c);
+        }
+        CHECK(!got && !c5r_strd_hold(&r, 8), "no start, signal %d", c);
+    }
+}
+
+#ifdef C5R_STRD
+static void strd_from(uint8_t type, c5r_call_t from, uint8_t id, c5r_call_t to, uint8_t ssid, const char *text, uint16_t time)
+{
+    c5r_hdr_t h;
+    uint8_t m[C5R_STRD_MAX + 3], pl[C5R_MAX_PAYLOAD];
+    memset(&h, 0, sizeof h);
+    h.type = type; h.src = from; h.src_ssid = 5; h.dst = to; h.dst_ssid = ssid; h.id = id;
+    if (time) { h.tvalid = 1; h.time = time; }
+    if (text) {
+        h.len = c5r_text_encode(text, pl, &h.enc);
+        h.ack_req = !c5r_call_eq(to, C5R_CALL_CQ);
+    }
+    c5r_link_on_strd(m, c5r_strd_pack(&h, pl, m));
+}
+
+static void time_from(uint8_t ssid, uint32_t t, uint32_t tod, uint8_t src, uint8_t age, uint8_t hops)
+{
+    c5r_time_t v;
+    uint8_t m[C5R_STRD_TIME + 3];
+    v.t = t; v.tod = tod; v.src = src; v.age = age; v.hops = hops;
+    c5r_time_pack(&v, ssid, m);
+    c5r_rx_ref_ms = local_ms;
+    c5r_link_on_strd(m, C5R_STRD_TIME);
+}
+
+static uint32_t tod_now(void)
+{
+    uint8_t a, b, c;
+    return c5r_tod_ms(&a, &b, &c);
+}
+
+static void test_strd_link(void)
+{
+    c5r_call_t me, peer;
+    c5r_hdr_t h;
+    uint8_t m[C5R_MAX_FRAME + 6];
+    int id, k;
+    c5r_call_enc("N0CALL", &me);
+    c5r_call_enc("W1AW", &peer);
+    c5r_link_set_rpt(0);
+    c5r_link_init(me, 1);
+    c5r_speed = C5R_SPD_FAST;
+    tx_count = status_count = msg_count = 0;
+    host_out[0] = 0;
+    host("!SPEED strd\n");
+    CHECK(c5r_speed == C5R_SPD_STRD && !strcmp(host_out, "!SPEED STRD\r\n"), "!SPEED: %s", host_out);
+
+    /* not synchronized: no header time */
+    id = c5r_link_send(peer, 5, "hello");
+    ticks(1000);
+    memcpy(m, last_tx, last_tx_len);
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && c5r_strd_unpack(m, (uint8_t)last_tx_len, &h) == 17 && h.id == (uint8_t)id &&
+          h.ack_req && !h.tvalid && c5r_call_eq(h.dst, peer), "STRD TEXT: %d", tx_count);
+    strd_from(C5R_ACK, peer, (uint8_t)id, me, 1, 0, 0);
+    CHECK(last_status == C5R_ST_ACK && status_count == 1, "STRD ACK");
+
+    /* two repeats, all in STRD, then failure; synchronized: with the header time at the sync's end */
+    c5r_clock_synced = 1;
+    ticks(1000);
+    tx_count = status_count = 0;
+    stamp_ref = local_ms + 77;
+    id = c5r_link_send(peer, 5, "hello");
+    ticks(20);
+    stamp_ref = 0;
+    memcpy(m, last_tx, last_tx_len);
+    CHECK(tx_count == 1 && c5r_strd_unpack(m, (uint8_t)last_tx_len, &h) && h.tvalid && h.time == (uint16_t)c5r_clock_at(local_ms - 20 + 77),
+          "STRD on a quiet channel at once, time %u", h.time);
+    ticks(650);
+    CHECK(tx_count == 1, "waits for the ACK");
+    ticks(6000);
+    CHECK(tx_count == 3 && last_speed == C5R_SPD_STRD && last_status == C5R_ST_FAIL_NOACK && status_count == 1, "STRD repeats: %d", tx_count);
+
+    /* received: shown once, acknowledged each time in STRD, whatever this station is set to; the time is used */
+    c5r_speed = C5R_SPD_LEGACY;
+    for (k = 0; k < 2; k++) {
+        tx_count = 0;
+        c5r_rx_ref_ms = local_ms;
+        strd_from(C5R_TEXT, peer, 9, me, 1, "to you", (uint16_t)(c5r_clock_at(local_ms) + 40));
+        ticks(20);
+        CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && c5r_strd_unpack(last_tx, (uint8_t)last_tx_len, &h) && h.type == C5R_ACK && h.id == 9 &&
+              !h.tvalid && last_tx_len == 17, "STRD ACK sent: %d", tx_count);
+    }
+    CHECK(msg_count == 1 && !strcmp(last_text, "to you"), "shown once: %d", msg_count);
+    CHECK(c5r_clock_ofs != 0, "header time adopted");
+    ticks(2000);
+
+    /* PING, to one and to all; CQ without an ACK */
+    tx_count = 0;
+    strd_from(C5R_PING, peer, 10, me, 1, 0, 0);
+    ticks(20);
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && c5r_strd_unpack(last_tx, (uint8_t)last_tx_len, &h) && h.type == C5R_PONG, "STRD PONG");
+    strd_from(C5R_PING, peer, 11, C5R_CALL_CQ, 0, 0, 0);
+    ticks(7000);
+    CHECK(tx_count == 2 && last_speed == C5R_SPD_STRD, "STRD PONG to a CQ PING");
+    strd_from(C5R_TEXT, peer, 12, C5R_CALL_CQ, 0, "to all", 0);
+    ticks(1000);
+    CHECK(tx_count == 2 && msg_count == 2, "STRD CQ received");
+
+    /* a sender behind: a short TIME, but a long one when our callsign was last on the air long ago */
+    c5r_time_off = 1;
+    c5r_tod_set(43200000u, c5r_clock_at(local_ms));
+    for (k = 0; k < 2; k++) {
+        c5r_time_t t;
+        if (k)
+            ticks(600000);
+        tx_count = 0;
+        c5r_rx_ref_ms = local_ms;
+        h.time = (uint16_t)c5r_clock_at(local_ms);
+        strd_from(C5R_TEXT, peer, (uint8_t)(20 + k), C5R_CALL_CQ, 0, "late", (uint16_t)(h.time - 900u));
+        ticks(7000);
+        CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && last_tx_len == (k ? 19 : C5R_STRD_TIME), "answer to a sender behind: %d bytes", last_tx_len);
+        if (k)
+            continue;
+        memcpy(m, last_tx, C5R_STRD_TIME);
+        CHECK(c5r_strd_unpack(m, C5R_STRD_TIME, &h) == 1 && h.type == C5R_TIME && h.len == C5R_STRD_TIME && h.src_ssid == 1, "short TIME");
+        c5r_time_unpack(m + 1, &t);
+        CHECK(t.t - c5r_clock_at(local_ms - 7000) < 7100u && h.time == (uint16_t)t.t, "its shared time");
+        CHECK(t.tod >= 43200000u && t.tod < 43210000u && t.age == C5R_NO_AUTH, "its time of day %u", (unsigned)t.tod);
+    }
+
+#ifdef C5R_XTAL
+    /* a computer's time is followed, then the local clock goes 117 ms wrong in 30 s (3900 ppm) before the crystal is heard: the
+     * step that the next TIME shows is no rate */
+    {
+        const uint16_t dice = rnd;
+        uint32_t t0;
+        int32_t err;
+        c5r_link_init(me, 1);
+        c5r_clock_ofs = 0;
+        time_from(7, local_ms + 90000u, 49000000u, 7, 1, 0);
+        t0 = c5r_clock_at(local_ms);
+        local_ms += 30000u;
+        c5r_clock_crystal(1);
+        local_ms += 30000u;
+        time_from(7, t0 + 60117u, 49060117u, 7, 1, 0);
+        CHECK(c5r_clock_at(local_ms) == t0 + 60117u, "late crystal: followed");
+        err = (int32_t)(c5r_clock_at(local_ms + 1000000u) - (t0 + 60117u + 1000000u));
+        CHECK(err == 0, "late crystal: taught %d ppm", (int)err);
+        /* and by our own computer */
+        c5r_link_init(me, 1);
+        c5r_clock_ofs = 0;
+        host("!CLOCK TOD 50000000\n");
+        local_ms += 30000u;
+        c5r_clock_crystal(1);
+        local_ms += 30000u;
+        t0 = c5r_clock_at(local_ms);
+        host("!CLOCK BY 117\n");
+        err = (int32_t)(c5r_clock_at(local_ms + 1000000u) - (t0 + 117u + 1000000u));
+        CHECK(err >= -1 && err <= 1, "late crystal, own computer: %d ms off after 1000 s", (int)err);
+        c5r_link_init(me, 1);
+        c5r_speed = C5R_SPD_STRD;
+        rnd = dice;
+    }
+#endif
+
+    /* A computer's time at station 7. It is taken although it lies 30 s back; the shared clock moves by what it is off. */
+    {
+        uint32_t was = c5r_clock_at(local_ms);
+        c5r_tod_set(50000000u, was);
+        time_from(7, was - 40u, 49970000u, 7, 1, 0);
+        CHECK(c5r_clock_at(local_ms) == was - 40u && tod_now() == 49970000u, "follows: %d, %u", (int)(c5r_clock_at(local_ms) - was), (unsigned)tod_now());
+        ticks(7000);
+        /* a faster station knows nothing of it: it is told, not followed; by TIME and by header */
+        was = c5r_clock_at(local_ms);
+        tx_count = 0;
+        time_from(3, was + 500u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+        ticks(7000);
+        CHECK(c5r_clock_at(local_ms) - was < 7100u && tx_count == 1 && last_tx_len <= 19, "not pulled forward by a TIME, %d answers", tx_count);
+        was = c5r_clock_at(local_ms);
+        tx_count = 0;
+        c5r_rx_ref_ms = local_ms;
+        strd_from(C5R_TEXT, peer, 30, C5R_CALL_CQ, 0, "fast", (uint16_t)(was + 300u));
+        ticks(7000);
+        CHECK(c5r_clock_at(local_ms) - was < 7100u && tx_count == 1, "nor by a header time, %d answers", tx_count);
+        /* its shared clock is hours ahead: ours has to follow that, the time of day stays */
+        was = tod_now();
+        time_from(3, c5r_clock_at(local_ms) + 7200000u, 1000u, 0, C5R_NO_AUTH, 0);
+        CHECK(tod_now() == was, "the time of day stays: %d", (int)(tod_now() - was));
+        ticks(7000);
+        /* another computer: the lower SSID counts, whatever comes later */
+        was = c5r_clock_at(local_ms);
+        time_from(9, was, 60000000u, 9, 0, 0);
+        CHECK(tod_now() < 50000000u, "a higher SSID does not count");
+        time_from(5, was, 49980000u, 5, 0, 0);
+        CHECK(tod_now() == 49980000u, "a lower one does");
+        time_from(7, was, 49970000u, 7, 0, 0);
+        CHECK(tod_now() == 49980000u, "and stays");
+        /* over an hour away: said twice */
+        time_from(5, was, 70000000u, 5, 0, 0);
+        CHECK(tod_now() == 49980000u, "a large jump, heard once");
+        time_from(5, was + 9u, 70000009u, 5, 0, 0);
+        CHECK(tod_now() == 70000009u, "heard twice: %u", (unsigned)tod_now());
+        /* impossible values */
+        was = tod_now();
+        time_from(5, c5r_clock_at(local_ms), 86400000u, 5, 0, 0);
+        CHECK(tod_now() == was, "no such time of day");
+        /* it ends: then the fastest clock leads again */
+        ticks(700000);
+        was = c5r_clock_at(local_ms);
+        time_from(3, was + 500u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+        CHECK(c5r_clock_at(local_ms) - was == 500u, "too old to count");
+    }
+
+    /* our own computer */
+    host("!CLOCK TOD 36000000\n");
+    CHECK(!strcmp(host_out, "!OK\r\n"), "set: %s", host_out);
+    host("!CLOCK TOD\n");
+    CHECK(!strcmp(host_out, "!CLOCK TOD 36000000 0 1 0\r\n"), "asked: %s", host_out);
+    host("!CLOCK BY -250\n");
+    CHECK(!strcmp(host_out, "!OK\r\n") && tod_now() == 35999750u, "corrected: %s %u", host_out, (unsigned)tod_now());
+    host("!CLOCK BY 1x\n");
+    CHECK(!strcmp(host_out, "!ERR BADCMD\r\n"), "bad correction: %s", host_out);
+    time_from(7, c5r_clock_at(local_ms) + 900u, 50000000u, 7, 0, 0);
+    CHECK(tod_now() == 35999750u, "ours counts more than station 7's");
+    ticks(7000);
+
+    /* a TIME by itself: within 3 minutes of the last one, only where somebody is, in STRD whatever is chosen */
+    c5r_time_off = 0;
+    c5r_speed = C5R_SPD_FAST;
+    c5r_rx_ref_ms = local_ms;
+    strd_from(C5R_TEXT, peer, 40, C5R_CALL_CQ, 0, "here", (uint16_t)c5r_clock_at(local_ms));
+    ticks(7000);
+    tx_count = 0;
+    ticks(130000);
+    CHECK(tx_count == 0, "not yet");
+    ticks(43000);
+    CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD && last_tx_len <= 19, "one within 3 minutes: %d", tx_count);
+    c5r_link_retuned();
+    tx_count = 0;
+    ticks(1000000);
+    CHECK(tx_count == 0, "nobody here: %d", tx_count);
+    c5r_speed = C5R_SPD_LEGACY;
+    strd_from(C5R_TEXT, peer, 41, C5R_CALL_CQ, 0, "here", (uint16_t)c5r_clock_at(local_ms));
+    ticks(1000000);
+    CHECK(tx_count == 0, "not with LEGACY chosen: %d", tx_count);
+    ticks(7000);
+
+    /* No TIME nobody has asked for, periodic or after the computer has set the time, where one is not allowed; and it does
+     * not come later, when it is. 0: USB in use at high power (the port says so), 1: via a repeater, 2: LEGACY chosen,
+     * 3: switched off, 4: allowed */
+    for (k = 0; k < 5; k++) {
+        c5r_speed = k == 2 ? C5R_SPD_LEGACY : C5R_SPD_FAST;
+        time_ok = k != 0;
+        c5r_time_off = k == 3;
+        c5r_link_set_rpt(k == 1);
+        c5r_rx_ref_ms = local_ms;
+        strd_from(C5R_TEXT, peer, (uint8_t)(50 + k), C5R_CALL_CQ, 0, "here", (uint16_t)c5r_clock_at(local_ms));
+        ticks(7000);
+        tx_count = 0;
+        host("!CLOCK TOD 20000000\n");
+        CHECK(!strcmp(host_out, "!OK\r\n"), "case %d, set: %s", k, host_out);
+        ticks(7000);
+        CHECK(tx_count == (k == 4), "case %d, after !CLOCK TOD: %d", k, tx_count);
+        tx_count = 0;
+        host("!CLOCK BY 900\n");
+        CHECK(!strcmp(host_out, "!OK\r\n"), "case %d, corrected: %s", k, host_out);
+        ticks(7000);
+        CHECK(tx_count == (k == 4), "case %d, after !CLOCK BY: %d", k, tx_count);
+        if (k == 4)
+            break;
+        ticks(400000);
+        CHECK(tx_count == 0, "case %d, periodic: %d", k, tx_count);
+        /* somebody else's TIME is still answered, except with what a repeater or LEGACY would do with it */
+        if (k == 0) {
+            time_from(3, c5r_clock_at(local_ms) - 900u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+            ticks(7000);
+            CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD, "answers are not affected: %d", tx_count);
+            tx_count = 0;
+        }
+        host("!CLOCK BY 900\n");
+        c5r_link_set_rpt(0);            /* allowed again at once */
+        c5r_speed = C5R_SPD_FAST;
+        time_ok = 1;
+        c5r_time_off = 0;
+        ticks(20000);
+        CHECK(tx_count == 0, "case %d, kept for later: %d", k, tx_count);
+    }
+    /* an ACK on its way is not replaced by it */
+    c5r_rx_ref_ms = local_ms;
+    strd_from(C5R_TEXT, peer, 60, me, 1, "to you", (uint16_t)c5r_clock_at(local_ms));
+    tx_count = 0;
+    host("!CLOCK BY 900\n");
+    ticks(300);
+    CHECK(tx_count == 1 && c5r_strd_unpack((memcpy(m, last_tx, last_tx_len), m), (uint8_t)last_tx_len, &h) && h.type == C5R_ACK, "ACK: %d, type %d", tx_count, h.type);
+    ticks(7000);
+
+    /* TIMEs at low power: our texts carry no header time, our answers come after those of the others; via a repeater neither.
+     * The port is told which transmissions are TIMEs. */
+    for (k = 0; k < 2; k++) {
+        time_low = (uint8_t)k;
+        c5r_speed = C5R_SPD_STRD;
+        tx_count = 0;
+        c5r_link_send(C5R_CALL_CQ, 0, "text");
+        ticks(1500);
+        memcpy(m, last_tx, last_tx_len);
+        CHECK(tx_count == 1 && !last_is_time && c5r_strd_unpack(m, (uint8_t)last_tx_len, &h) && h.tvalid == !k && (!k || !h.time), "low %d, header time %d", k, h.tvalid);
+        ticks(7000);
+        tx_count = 0;
+        host("!CLOCK BY 900\n");
+        ticks(7000);
+        CHECK(tx_count == 1 && last_is_time == 1, "low %d, its own TIME is not delayed: %d", k, tx_count);
+        tx_count = 0;
+        time_from(3, c5r_clock_at(local_ms) - 900u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+        ticks(k ? 6900 : 7000);
+        CHECK(tx_count == !k, "low %d, answers within 7 s: %d", k, tx_count);
+        ticks(7100);
+        CHECK(tx_count == 1 && last_is_time == 1, "low %d, answers: %d", k, tx_count);
+        /* unless somebody else, who follows us, has said it */
+        tx_count = 0;
+        time_from(3, c5r_clock_at(local_ms) - 900u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+        if (k) {
+            uint8_t age, src, hops;
+            uint32_t tod = (ticks(3000), c5r_tod_ms(&age, &src, &hops));
+            time_from(4, c5r_clock_at(local_ms), tod, src, age, 1);
+            ticks(14000);
+            CHECK(tx_count == 0, "another one has answered: %d", tx_count);
+        }
+        ticks(14000);
+    }
+    tx_count = 0;
+    host("!CLOCK SYNC\n");
+    ticks(7000);
+    CHECK(tx_count == 1 && last_is_time == 2, "a TIME the host asked for: %d, %d", tx_count, last_is_time);
+    c5r_link_set_rpt(1);
+    c5r_link_send(C5R_CALL_CQ, 0, "text");
+    ticks(3000);
+    CHECK(!c5r_parse_header(last_tx, &h, m) && h.tvalid, "via a repeater with header time");
+    c5r_link_set_rpt(0);
+    time_low = 0;
+    c5r_speed = C5R_SPD_FAST;
+    c5r_time_off = 1;
+    ticks(7000);
+
+    /* a repeater passes audio only */
+    c5r_speed = C5R_SPD_STRD;
+    c5r_link_set_rpt(1);
+    c5r_link_send(peer, 5, "via");
+    ticks(1500);
+    CHECK(last_speed == C5R_SPD_LEGACY, "legacy on a repeater");
+    c5r_link_set_rpt(0);
+    c5r_link_init(me, 1);
+    c5r_speed = C5R_SPD_LEGACY;
+}
+#endif
+
 int main(void)
 {
     int vok = test_vectors();
-    CHECK(c5r_speed == C5R_SPD_FAST && !strcmp(C5R_SPD_NAMES[0], "LEGACY"), "fast at power-on");
+    CHECK(c5r_speed == C5R_SPD_FAST && !strcmp(C5R_SPD_NAMES[0], "LEGACY") && !strcmp(C5R_SPD_NAMES[1], FIRST_NAME), "speed at power-on");
     c5r_speed = C5R_SPD_LEGACY;         /* the tests of sections 4.1 and 4.2 are about legacy frames */
     test_golay();
     test_text();
@@ -1202,6 +1803,11 @@ int main(void)
     test_repeater();
     test_lr_codec();
     test_lr_hold();
+    test_strd();
+    test_strd_hold();
+#ifdef C5R_STRD
+    test_strd_link();
+#endif
     test_long_range();
     test_fast();
     test_clock_tod();

@@ -71,22 +71,23 @@ last status. A message arriving while the radio is idle on the main screen opens
 
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 
-**Speeds (K1)**: hold `MENU` with nothing typed to change between `FAST`, `LR` and `LEGACY`; the speed in
-use is shown at the left of the input line, `FAST` and `LR` in white on black. The radio starts in `FAST`.
+**Speeds (K1)**: hold `MENU` with nothing typed to change between `STRD`, `FAST`, `LR` and `LEGACY`; the speed in
+use is shown at the left of the input line, all but `LEGACY` in white on black. The radio starts in `FAST`.
 
 | Speed | For | 40 characters |
 |---|---|---|
-| `FAST` | everyday use | shown after about half a second |
+| `STRD` | everyday use: as good as at once, and about 10 dB more reach than `LEGACY` | shown after about half a second |
+| `FAST` | strong signals, nearby | shown after about 0.4 s |
 | `LR` | long range: still readable about 20 dB below the point where the others stop | 8 s, confirmed after 11.5 s |
 | `LEGACY` | **repeaters and satellites**, which pass audio and nothing else, and the older devices below | 1.5 s |
 
-- A K1 receives all three at any time, whatever it is set to, and answers in the speed of the message.
-- A message to one station that is not confirmed is repeated in the same speed: twice in `FAST`, once in `LR`,
-  three times in `LEGACY`. After that it counts as not delivered. A message to a station out of reach of
-  `FAST` does not switch to another speed by itself: choose `LR`.
+- A K1 receives all four at any time, whatever it is set to, and answers in the speed of the message.
+- A message to one station that is not confirmed is repeated in the same speed: twice in `STRD` and `FAST`, once in `LR`,
+  three times in `LEGACY`. After that it counts as not delivered. A message to a station out of reach does
+  not switch to another speed by itself: choose `LR`.
 - Messages and pings to `CQ` go out once, in the chosen speed.
 - On a repeater channel the radio always uses `LEGACY` and shows it.
-- `LR` is heard while the speaker is off: not during a voice transmission, on a repeater channel, while scanning or
+- `STRD` and `LR` are heard while the speaker is off: not during a voice transmission, on a repeater channel, while scanning or
   in an app. On a channel with voice the speaker may open up to 0.1 s later than before when the other station's
   frequency is 1 to 1.8 kHz off.
 
@@ -96,8 +97,10 @@ K1 set to `LEGACY`, but nothing new is built for them. The UV-K5 shows no speed 
 
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
-**Beep (K1)**: a message beeps three times, and the radio goes on receiving meanwhile. `BEEP` off in the
-radio's menu silences messages too.
+**Beep (K1)**: a message beeps three times, 0.3 s after it. While it does the radio hears only `FAST` and `LEGACY`, so
+the beep waits until the channel is clear and stops at once when a signal arrives: the next message is not lost. Only a
+signal less than 5 dB above the noise does not stop it; an `LR` message that weak which begins in those 0.3 s is lost.
+`BEEP` off in the radio's menu silences messages too.
 
 ### Channels and radio settings
 
@@ -174,7 +177,8 @@ frame, and every station moves to the fastest clock it hears. A station also sen
 by itself 30 s after power-on if it heard none. Every frame also carries the low 16 bits of
 its sender's clock, so stations that exchange any traffic stay in step without more TIME
 frames. Cheap radios' clocks run up to about 0.1 % off and wander; after times at least
-20 s apart they correct their rate too. `!CLOCK TRACE 1` (`/trace on`) prints
+20 s apart they correct their rate too. The K1 takes its rate from the crystal of its radio chip, a few seconds after
+power-on, and does not have to learn it (while the voice scrambler is on, in a repeater's mode or with the squelch open it goes on with the last rate). `!CLOCK TRACE 1` (`/trace on`) prints
 `!SYNCT <shared ms> <from> <id>` for every frame received (the UV-K5 V1 release build leaves
 this out: use a test build there).
 
@@ -183,7 +187,17 @@ learn it, keep it running with the shared clock and pass it on in their own TIME
 a radio switched on later gets it within seconds (it sends a TIME 30 s after power-on, and
 any station that knows the time answers). The chat screen then shows `HH:MM` in the header
 and before every message; until then it shows neither. `!CLOCK` adds the minute of the day.
-The time is lost at power-off and comes back with the next TIME from the PC. To make room
+The time is lost at power-off and comes back with the next TIME from the PC.
+
+**UV-K1 with STRD.** The stations send a short TIME in STRD at the latest 3 minutes after the last frame, as long as another
+one was heard on the channel in the last 30 minutes, so their clocks also stay together when nobody writes. A radio
+connected to the PC program gets the PC's time of day, corrected for the delay of USB, and **this time counts for all
+stations in reach**, also where it lies behind theirs; with more than one computer the radio with the lowest SSID leads.
+About 10 minutes after the last setting the fastest clock leads again. Above low power a transmission can end the radio's USB
+link. So while a program uses it, TIMEs go out at the lowest power, whatever is chosen, and everything else at the chosen one: stations
+nearby follow the computer, far ones keep their own time in common, or get the computer's from one in between.
+
+To make room
 on the UV-K5 V1 its release build leaves out F4HWN's more sensitive squelch table and the
 inverted display option.
 

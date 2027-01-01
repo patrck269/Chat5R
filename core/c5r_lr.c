@@ -85,7 +85,7 @@ static uint16_t coded_bits(uint8_t n)
 
 /* Interleaver: channel bit p carries coded bit p * mul mod nbits. mul is near nbits * 0.382,
  * so that neighbours on the air are far apart in the code and the other way round. */
-static uint16_t interleaver(uint16_t nbits)
+uint16_t c5r_interleaver(uint16_t nbits)
 {
     uint16_t m = (uint16_t)((uint32_t)nbits * 25033u >> 16);
     for (;; m++) {
@@ -117,7 +117,7 @@ uint16_t c5r_lr_prepare(uint8_t *data, uint8_t n)
 }
 
 /* K = 7, polynomials 171 and 133 octal; coded bit c of the message */
-static uint8_t conv_bit(const uint8_t *data, uint8_t n, uint16_t c)
+uint8_t c5r_conv_bit(const uint8_t *data, uint8_t n, uint16_t c)
 {
     const uint16_t last = (uint16_t)((n + 2u) * 8u + 6u);
     uint16_t t = c >> 1;
@@ -147,10 +147,10 @@ uint8_t c5r_lr_tone(const uint8_t *data, uint8_t n, uint16_t i)
         const uint32_t p = (i - (uint32_t)C5R_LR_LENSYM) * 3u;
         if (nbits != coded_bits(n)) {
             nbits = coded_bits(n);
-            mul = interleaver(nbits);
+            mul = c5r_interleaver(nbits);
         }
         for (k = 0; k < 3; k++)
-            v = (uint8_t)(v << 1 | conv_bit(data, n, (uint16_t)((p + k) * mul % nbits)));
+            v = (uint8_t)(v << 1 | c5r_conv_bit(data, n, (uint16_t)((p + k) * mul % nbits)));
     }
     return (uint8_t)(v ^ v >> 1);       /* Gray: neighbouring tones differ in one bit */
 }
@@ -297,16 +297,21 @@ enum { SEARCH, LENGTH, DATA };
 
 static void search(c5r_lr_rx_t *r)
 {
-    memset(&r->u, 0, sizeof r->u);
+    memset(r->u.hist, 0, sizeof r->u.hist);
     r->state = SEARCH;
-    r->slot = r->filled = 0;
+    r->slot = 0;
     r->best = 0;
 }
 
 void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in)
 {
-    memset(r, 0, sizeof *r);
+    memset(r, 0, C5R_LR_SEARCH_SIZE);
     r->srd = in->wr;
+}
+
+uint8_t c5r_lr_idle(const c5r_lr_rx_t *r)
+{
+    return r->state == SEARCH && !r->best;
 }
 
 uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r)
@@ -314,55 +319,69 @@ uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r)
     return r->state == DATA;
 }
 
-/* The last n x 12.5 ms: how much of the power lay between 1000 and 1880 Hz above the channel's centre,
- * 0-100, in the weakest of the n - 1 windows of 25 ms; and how far the strongest frequency moved, in 20 Hz.
- * n = 2 to 7. */
-static uint8_t share(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n, uint8_t *moved)
+/* How far the power of the last n x 12.5 ms stands in one tone within 440 Hz of the centre: the part of it that the
+ * strongest 20 Hz and their neighbours have, in 1/200, mean of the n - 1 windows of 25 ms. A window with the strongest one
+ * outside counts as 0; two of them, or the only one, make it 0 altogether. And how far it moved, in 20 Hz. n = 2 to 7. */
+static uint8_t one_tone(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n, uint8_t *moved)
 {
-    uint8_t low = 100;
+    const uint8_t windows = (uint8_t)(n - 1u);
+    uint8_t stray = windows > 1u;
+    uint16_t sum = 0, at = (uint16_t)(in->wr - n * (C5R_LR_N / 2u));
     int8_t lo = 127, hi = -128;
-    uint16_t at = (uint16_t)(in->wr - n * (C5R_LR_N / 2u));
     while (--n) {
-        uint32_t all = 0, mid = 0;
+        uint32_t all = 0, tone = 0, last = 0;
         uint16_t top = 0;
-        int8_t b, at_top = 0;
+        int8_t b, at_top = -128;
         spectrum(r->x, in, at, 0);
         for (b = -64; b < 63; b++) {
-            const uint32_t a = amp(r->x, b);        /* 13 bits at most: the sum of 127 squares fits */
-            all += a * a >> 2;
+            const uint32_t a = amp(r->x, b), sq = a * a >> 2;   /* 13 bits at most: the sum of 127 squares fits */
+            if (b >= 52 && b <= 60)
+                continue;                       /* 0 Hz (folded): what is left of the converter's mean */
+            all += sq;
             if (a > top) {
                 top = (uint16_t)a;
                 at_top = b;
+                tone = last + sq;
+            } else if (b == at_top + 1) {
+                tone += sq;
             }
-            if (b >= -22 && b <= 22)
-                mid += a * a >> 2;
+            last = sq;
         }
-        mid = mid / (all / 100u + 1u);
-        if (mid < low)
-            low = (uint8_t)mid;
+        at = (uint16_t)(at + C5R_LR_N / 2u);
+        if (at_top < -22 || at_top > 22) {
+            if (!stray--)
+                return 0;
+            continue;
+        }
+        sum = (uint16_t)(sum + tone / (all / 200u + 1u));
         if (at_top < lo)
             lo = at_top;
         if (at_top > hi)
             hi = at_top;
-        at = (uint16_t)(at + C5R_LR_N / 2u);
     }
     *moved = (uint8_t)(hi - lo);
-    return low;
+    return (uint8_t)(sum / windows);
 }
 
-/* A strong long-range message has nearly all its power in that range, and its sync jumps by 80 Hz or more
- * every 25 ms. Carriers with voice or data are centred on the channel; a carrier that is 1 to 1.8 kHz off
- * lies there too, but it stays where it is, and speech on it is wide. */
-uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *part)
+/* A long-range message is one tone in that range, even where noise has most of the power, and its sync jumps by
+ * 80 to 280 Hz every 25 ms. Carriers with voice or data are centred on the channel: what lies here is spread. A
+ * carrier that is 1 to 1.8 kHz off lies here too, but it stays where it is, and speech moves it further. */
+uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *tone)
 {
-    uint8_t moved, s;
+    uint8_t moved = 0;
     if (r->state == DATA)                       /* the length field fits: a message */
         return 1;
     if (t >= (r->state == SEARCH ? 40 : 75))    /* a start is recognized after 0.4 s at most, the length 0.3 s later */
         return 0;
-    s = share(r, in, t < 3 ? 2 : t < 9 ? 4 : 7, &moved);
-    *part = s;
-    return s >= (t < 3 ? 30 : 60) && (t < 9 || moved >= 5 || r->state != SEARCH);     /* the length field may repeat a tone */
+    *tone = one_tone(r, in, t < 3 ? 2 : t < 9 ? 4 : 7, &moved);
+    if (t < 9)
+        r->jumped = 200;
+    else if (moved >= 7)
+        r->jumped = t;
+    if (*tone < (t < 3 ? 24 : 30) || moved > 17)
+        return 0;
+    /* the last tones of the sync and the length field after it may lie close together */
+    return t < 9 || (uint8_t)(t - r->jumped) <= 4u || r->state != SEARCH;
 }
 
 /* offset of the peak between its neighbours a and c, in 1/64 of their distance */
@@ -419,36 +438,33 @@ static void search_step(c5r_lr_rx_t *r, const c5r_lr_in_t *in)
         const uint32_t v = amp(r->x, (int8_t)(b - C5R_LR_BINS / 2)) * inv >> 14;
         line[b] = (uint8_t)(v > 56u ? 56u + ((v - 56u) >> 3) : v);
     }
-    if (r->filled < C5R_LR_HIST) {
-        r->filled++;
-    } else {
-        for (o = 0; o < C5R_LR_OFFS; o++) {
-            const uint16_t v = score(r, o);
-            if (v > s) {
-                s = v;
-                top = o;
-            }
+    /* Lines not there yet count 0: a message may begin just before the search does */
+    for (o = 0; o < C5R_LR_OFFS; o++) {
+        const uint16_t v = score(r, o);
+        if (v > s) {
+            s = v;
+            top = o;
         }
-        if (r->best && r->best_age == 0)
-            r->side[3] = score(r, r->best_off);
-        if (s >= SCORE_MIN && s > r->best && fits(r, top)) {
-            r->side[2] = r->side[3];
-            r->best = s;
-            r->best_off = top;
-            r->best_age = 0;
-            r->best_rd = r->srd;
-            r->side[0] = top ? score(r, (uint8_t)(top - 1u)) : 0;
-            r->side[1] = top + 1u < C5R_LR_OFFS ? score(r, (uint8_t)(top + 1u)) : 0;
-            r->side[3] = 0;
-        } else if (r->best && r->best_age < 6 && ++r->best_age == 6) {
-            /* 1/64 of 20 Hz = 65536 * 20 / 64 / 2560 = 8 */
-            r->turn = (int16_t)(((int16_t)(r->best_off - C5R_LR_OFFS / 2) * 64 + peak(r->side[0], r->best, r->side[1])) * 8);
-            r->frac = 0;
-            r->rate = 0;
-            r->rd = (uint16_t)(r->best_rd + C5R_LR_N);
-            r->state = LENGTH;
-            r->sym = 0;
-        }
+    }
+    if (r->best && r->best_age == 0)
+        r->side[3] = score(r, r->best_off);
+    if (s >= SCORE_MIN && s > r->best && fits(r, top)) {
+        r->side[2] = r->side[3];
+        r->best = s;
+        r->best_off = top;
+        r->best_age = 0;
+        r->best_rd = r->srd;
+        r->side[0] = top ? score(r, (uint8_t)(top - 1u)) : 0;
+        r->side[1] = top + 1u < C5R_LR_OFFS ? score(r, (uint8_t)(top + 1u)) : 0;
+        r->side[3] = 0;
+    } else if (r->best && r->best_age < 6 && ++r->best_age == 6) {
+        /* 1/64 of 20 Hz = 65536 * 20 / 64 / 2560 = 8 */
+        r->turn = (int16_t)(((int16_t)(r->best_off - C5R_LR_OFFS / 2) * 64 + peak(r->side[0], r->best, r->side[1])) * 8);
+        r->frac = 0;
+        r->rate = 0;
+        r->rd = (uint16_t)(r->best_rd + C5R_LR_N);
+        r->state = LENGTH;
+        r->sym = 0;
     }
     r->srd = (uint16_t)(r->srd + STEP);
 }
@@ -519,70 +535,77 @@ static uint8_t find_len(const int8_t *soft)
     return best * 20 > all * 13 ? len : 0;      /* measured: a real start at the limit has 0.71, noise 0.64 at most */
 }
 
-/* Viterbi over the soft bits in place, 48 bits out at a time. Returns 1 if the CRC fits. */
-static uint8_t decode(c5r_lr_rx_t *r, uint8_t *out)
+/* Viterbi over the soft bits, 48 bits out at a time. Returns 1 if the CRC fits. */
+uint8_t c5r_viterbi(const int8_t *soft, c5r_vit_t *v, uint8_t n, uint8_t *out)
 {
-    const uint16_t steps = (uint16_t)((r->len + 2u) * 8u + 6u), bytes = (uint16_t)(r->len + 2u);
+    /* new state = bit << 5 | old >> 1. From the old states 2s and 2s + 1 to s and s + 32; both polynomials take the
+     * newest and the oldest bit, so changing either one inverts both coded bits. The s with the coded bits 00, 01,
+     * 10, 11 on the way from 2s to s: */
+    static const uint8_t FLY[4][8] = {
+        {0, 2, 12, 14, 21, 23, 25, 27}, {1, 3, 13, 15, 20, 22, 24, 26},
+        {5, 7, 9, 11, 16, 18, 28, 30}, {4, 6, 8, 10, 17, 19, 29, 31},
+    };
+    const uint16_t steps = (uint16_t)((n + 2u) * 8u + 6u), bytes = (uint16_t)(n + 2u);
     uint16_t t, done = 0, i;
     uint8_t cur = 0, s;
-    static const uint8_t G2[2] = {0171, 0133};
-    uint32_t sg[2] = {0, 0};                    /* expected bits of the 32 butterflies, from state s << 1 */
 
-    for (s = 0; s < 32; s++)
-        for (i = 0; i < 2; i++)
-            sg[i] |= (uint32_t)parity((uint32_t)(s << 1) & G2[i]) << s;
     memset(out, 0, bytes);
     for (s = 0; s < 64; s++)
-        r->u.v.pm[0][s] = s ? 20000 : 0;        /* costs: smaller is better */
+        v->pm[0][s] = s ? 20000 : 0;        /* costs: smaller is better */
     for (t = 0; t < steps; t++) {
-        const int16_t l0 = r->u.v.soft[2u * t], l1 = r->u.v.soft[2u * t + 1u];
-        const uint16_t *const p = r->u.v.pm[cur];
-        uint16_t *const q = r->u.v.pm[cur ^ 1u], low = 65535;
+        const int32_t l0 = *soft++, l1 = *soft++;
+        const uint16_t *const p = v->pm[cur];
+        uint16_t *const q = v->pm[cur ^ 1u];
         uint32_t d0 = 0, d1 = 0;
-        /* new state = bit << 5 | old >> 1; both polynomials take the newest and the oldest bit, so
-         * changing either one inverts both coded bits */
-        for (s = 0; s < 32; s++) {
-            const int16_t m = (int16_t)(400 - ((sg[0] >> s & 1u) ? l0 : -l0) - ((sg[1] >> s & 1u) ? l1 : -l1));
-            const int16_t w = (int16_t)(800 - m);
-            const uint16_t a = p[2u * s], b = p[2u * s + 1u];
-            uint16_t x = (uint16_t)(a + m), y = (uint16_t)(b + w);
-            if (y < x) {
-                x = y;
-                d0 |= 1ul << s;
+        uint8_t g, k;
+        for (g = 0; g < 4; g++) {
+            const uint32_t m = (uint32_t)(200 + (g & 2u ? -l0 : l0) + (g & 1u ? -l1 : l1)), w = 400u - m;
+            const uint8_t *f = FLY[g];
+            for (k = 8; k; k--) {
+                const uint32_t a = p[2u * *f], b = p[2u * *f + 1u];
+                uint32_t x = a + m, y = b + w;
+                s = *f++;
+                if (y < x) {
+                    x = y;
+                    d0 |= 1ul << s;
+                }
+                q[s] = (uint16_t)x;
+                x = a + w;
+                y = b + m;
+                if (y < x) {
+                    x = y;
+                    d1 |= 1ul << s;
+                }
+                q[s + 32u] = (uint16_t)x;
             }
-            q[s] = x;
-            if (x < low)
-                low = x;
-            x = (uint16_t)(a + w);
-            y = (uint16_t)(b + m);
-            if (y < x) {
-                x = y;
-                d1 |= 1ul << s;
-            }
-            q[s + 32u] = x;
-            if (x < low)
-                low = x;
         }
-        for (s = 0; s < 64; s++)
-            q[s] = (uint16_t)(q[s] - low);
         cur ^= 1u;
-        r->u.v.dec[t % C5R_LR_TB][0] = d0;
-        r->u.v.dec[t % C5R_LR_TB][1] = d1;
-        if ((t + 1u) - done == C5R_LR_TB || t + 1u == steps) {
+        v->dec[t % C5R_VIT_TB][0] = d0;
+        v->dec[t % C5R_VIT_TB][1] = d1;
+        if (!(~t & 15u)) {                      /* costs grow by 400 per step at most */
+            uint16_t low = 65535;
+            for (s = 0; s < 64; s++)
+                if (q[s] < low)
+                    low = q[s];
+            for (s = 0; s < 64; s++)
+                q[s] = (uint16_t)(q[s] - low);
+        }
+        if ((t + 1u) - done == C5R_VIT_TB || t + 1u == steps) {
             uint8_t st = 0;
-            const uint16_t keep = t + 1u == steps ? steps : (uint16_t)(done + C5R_LR_TB / 2u);
+            const uint16_t keep = t + 1u == steps ? steps : (uint16_t)(done + C5R_VIT_TB / 2u);
             if (t + 1u != steps)
-                while (r->u.v.pm[cur][st])      /* the best state has cost 0 */
-                    st++;
+                for (s = 1; s < 64; s++)
+                    if (q[s] < q[st])
+                        st = s;
             for (i = (uint16_t)(t + 1u); i-- > done;) {
                 if (i < keep && (i >> 3) < bytes && st >> 5)
                     out[i >> 3] |= (uint8_t)(0x80u >> (i & 7u));
-                st = (uint8_t)((st << 1 & 63u) | (r->u.v.dec[i % C5R_LR_TB][st >> 5] >> (st & 31u) & 1u));
+                st = (uint8_t)((st << 1 & 63u) | (v->dec[i % C5R_VIT_TB][st >> 5] >> (st & 31u) & 1u));
             }
             done = keep;
         }
     }
-    return c5r_crc16(out, r->len, 0xFFFF) == (uint16_t)(out[r->len] << 8 | out[r->len + 1]);
+    return c5r_crc16(out, n, 0xFFFF) == (uint16_t)(out[n] << 8 | out[n + 1]);
 }
 
 uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
@@ -624,7 +647,7 @@ uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
                 continue;
             }
             r->nbits = coded_bits(r->len);
-            r->mul = interleaver(r->nbits);
+            r->mul = c5r_interleaver(r->nbits);
             r->nsym = r->nbits / 3u;
             r->sym = r->at = 0;
             r->clear = 0;
@@ -647,7 +670,7 @@ uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out)
             r->clear = 0;
         }
         if (r->sym == r->nsym) {
-            const uint8_t n = decode(r, out) ? r->len : 0;
+            const uint8_t n = c5r_viterbi(r->u.v.soft, &r->u.v.vit, r->len, out) ? r->len : 0;
             search(r);
             r->srd = r->rd;
             if (n)

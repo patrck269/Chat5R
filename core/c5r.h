@@ -5,6 +5,14 @@
 
 #include <stdint.h>
 
+/* Buffers nobody needs while an overlay app of the UV-K1 runs: the linker script puts them next to the stack, which
+ * grows into them under the larger apps. Nothing in them may be relied on afterwards. */
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+#define C5R_SCRATCH __attribute__((section(".sbss.c5r")))
+#else
+#define C5R_SCRATCH
+#endif
+
 #define C5R_MAX_TEXT 100
 #define C5R_MAX_PAYLOAD 100
 #define C5R_NAME_LEN 10              /* station name: callsign or username, base-40 */
@@ -44,6 +52,8 @@ uint32_t c5r_golay_enc(uint16_t d);
 int c5r_golay_dec(uint32_t cw, uint16_t *d);
 
 /* ---- frame ---- */
+void c5r_put32(uint8_t *p, uint32_t v);    /* top byte first */
+uint32_t c5r_get32(const uint8_t *p);
 extern const c5r_call_t C5R_CALL_CQ;
 uint16_t c5r_crc16(const uint8_t *p, uint16_t n, uint16_t crc);
 /* Whole name up to '\0' or ' ' ("N0CALL", "N0CALL-PC"; '-' is a name character here).
@@ -98,10 +108,15 @@ extern uint16_t c5r_txd_ms;          /* lead-in, 100-1000 ms, read by the port *
 void c5r_link_init(c5r_call_t call, uint8_t ssid);
 void c5r_link_tick(uint16_t ms);
 /* A complete frame (bytes after sync, whitened; buffer may be modified). */
+void c5r_link_scratch_lost(void);    /* C5R_SCRATCH was overwritten */
 void c5r_link_on_frame(uint8_t *frame, uint16_t len);
 #ifdef C5R_LR
 /* A long-range message (bytes from c5r_lr_rx). Sets c5r_rx_speed. */
-void c5r_link_on_lr(const uint8_t *msg, uint8_t n);
+void c5r_link_on_lr(uint8_t *msg, uint8_t n);
+#ifdef C5R_STRD
+/* The same for a STRD message (bytes from c5r_strd_rx); set c5r_rx_ref_ms before. */
+void c5r_link_on_strd(uint8_t *msg, uint8_t n);
+#endif
 #endif
 /* Port calls this when the transmission handed to c5r_port_tx has ended. */
 void c5r_link_tx_done(void);
@@ -112,6 +127,11 @@ int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
 /* How a station sends (spec sections 7 and 8) */
 enum {
     C5R_SPD_LEGACY,                  /* FFSK 1200/1800, every station */
+#ifdef C5R_STRD
+    C5R_SPD_STRD,                    /* direct FSK of the carrier, 2400 baud (c5r_strd.h); always for TIME.
+                                      * c5r_port_tx gets the bytes of c5r_strd_pack() then, in a
+                                      * buffer it may change. */
+#endif
     C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on */
 #ifdef C5R_LR
     C5R_SPD_LR,                      /* 8-tone FSK, 40 symbols per second (c5r_lr.h); TIME goes in
@@ -155,12 +175,24 @@ uint32_t c5r_clock_at(uint32_t local);
  * was measured over 5 minutes; set it after c5r_link_init. */
 int16_t c5r_rate_get(void);
 void c5r_rate_set(int16_t rate);
+/* c5r_port_ms() counts by a crystal from now on (1), or no longer (0): rates are learned anew, and differences as small as
+ * between crystals are not. May be called again. */
+void c5r_clock_crystal(uint8_t on);
 /* Time of day (spec 4.1), learned from TIME frames: minute of the day 0-1439, or C5R_TOD_NONE */
 #define C5R_TOD_NONE 0xFFFFu
 extern uint8_t c5r_tod_valid;
 uint16_t c5r_tod_min(void);
 /* The time of day is tod ms since midnight at shared time `shared`. */
 void c5r_tod_set(uint32_t tod, uint32_t shared);
+#ifdef C5R_STRD
+/* A computer or phone on this station says it is tod now; 0: another station's computer counts more, nothing done. */
+uint8_t c5r_tod_host(uint32_t tod);
+/* The time of day in ms, or C5R_NO_TOD; whose computer set it and when: see c5r_time_t */
+uint32_t c5r_tod_ms(uint8_t *age, uint8_t *src, uint8_t *hops);
+void c5r_link_retuned(void);            /* call when the channel has changed */
+extern uint8_t c5r_time_off;            /* 1: no TIME every 3 minutes, for measurements */
+extern uint8_t c5r_tx_time;             /* what is being sent is a TIME: 1 nobody here asked for it, no light, no sound; 2 the host did, or the one after power-on */
+#endif
 /* Queue a TIME frame to CQ. Returns id or C5R_ERR_QFULL. */
 int c5r_link_time(void);
 /* Ports call this during c5r_port_tx, as late as possible before the first bit leaves: the
