@@ -815,6 +815,18 @@ stations' clocks after the first 20 minutes.
 With a computer at one station, up to 30 % lost: all within 23 ms of each other and 20 ms of the computer. A computer 30 s behind everybody is followed after
 its first TIME. Until the oscillator of its station is known, the first 2 minutes, up to 125 ms.
 
+A station that may not send a TIME by itself (USB in use above low power) only answers. Computer 30 s behind, no chat, 30 runs each
+(`time_sim 30`): seconds until all stations are within 100 ms of it for the first time, half of the runs / 90 %.
+
+| Stations | may send | only answers | only answers, 30 % lost | its transmissions per hour, only answers |
+|---|---|---|---|---|
+| 2 | 4 / 23 | 78 / 136 | 232 / 981 | 16 |
+| 4 | 4 / 34 | 112 / 159 | 120 / 460 | 16 |
+| 6 | 5 / 6 | 108 / 162 | 108 / 171 | 18 |
+
+It is not steady then: with 4 stations whose oscillators differ by up to 0.7 %, somebody was further off again for 12 % of the hour, by up to 0.7 s,
+until the rates were learned.
+
 ### Strong long-range signal or voice?
 
 A signal opens the squelch before the start of a long-range message is recognized (0.35 s). The speaker waits as long as the signal

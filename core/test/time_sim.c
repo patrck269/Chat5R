@@ -205,6 +205,40 @@ static void expect(int ok, const char *what)
         printf("    *** FAILED: %s\n", what);
     }
 }
+/* A computer connects `off` ms beside everybody's time of day, at the last of n stations, which may (`may`) or may not send a
+ * TIME nobody asked for; a CQ every `chat` minutes by turns (0: none). Seconds until all are within 100 ms of the computer for
+ * the first time, -1: not within an hour; *own: transmissions of its station in the hour; *out: % of the time after that in
+ * which somebody is further off, *far: by how much at most, ms. */
+static double settle(int n, const double *ppm, double lost, int may, double off, int chat, int *own, double *out, double *far)
+{
+    double good = -1, t0;
+    int bad = 0;
+    int i, k, first;
+    begin(n, ppm, lost);
+    for (i = 0; i < n; i++) S[i].cmd(local(&S[i], 0), "!CLOCK TOD 36000000");
+    run(1, 1); S[0].cmd(local(&S[0], now), "!CQ hello"); run(6, 6); S[0].cmd(local(&S[0], now), "!CQ hello");
+    run(10 + 3 * frand(), 1e9);
+    S[n - 1].allow((uint8_t)may);
+    S[n - 1].host_off = off; S[n - 1].host_next = now;
+    first = S[n - 1].sent;
+    t0 = now;
+    for (k = 1; k <= 3600; k++) {
+        double e = 0;
+        if (chat && k % (60 * chat) == 0) {
+            i = k / (60 * chat) % n;
+            S[i].cmd(local(&S[i], now), "!CQ hi");
+        }
+        run((t0 + k * 1e3) / 60e3, 1e9);
+        for (i = 0; i < n; i++) e = fmax(e, fabs(wrap(S[i].get(local(&S[i], now), 1) - tod_true(now) - off, DAY)));
+        if (good < 0 && e < 100) good = k, *far = 0;
+        else if (good >= 0) bad += e >= 100, *far = fmax(*far, e);
+    }
+    *own = S[n - 1].sent - first;
+    *out = good < 0 ? 100 : 100. * bad / (3601 - good);
+    return good;
+}
+static int up(const void *a, const void *b) { const double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
+
 static void greet(void) { S[0].cmd(local(&S[0], now), "!CQ hello"); }
 
 int main(int argc, char **argv)
@@ -231,6 +265,29 @@ int main(int argc, char **argv)
             if (getenv("NOPC"))
                 for (i = 0; i < n; i++) printf(" %7d", (int)(S[i].get(local(&S[i], now), 0) - S[0].get(local(&S[0], now), 0)));
             printf("\n");
+        }
+        return 0;
+    }
+    if (argc == 2) {                                    /* time_sim <runs>: how soon the others have the computer's time */
+        static const double OFF[] = {-30000, 30000};
+        const int runs = atoi(argv[1]);
+        int may, chat, o, l, own;
+        for (l = 0; l < 2; l++) for (chat = 0; chat < 2; chat++) for (o = 0; o < 2; o++) for (may = 1; may >= 0; may--) for (n = 2; n <= 6; n += 2) {
+            double t[1000], f[1000], sum = 0, outs = 0, out, far = 0;
+            int never = 0, m = 0;
+            for (k = 0; k < runs && k < 1000; k++) {
+                const double x = settle(n, n == 2 ? P2 : n == 4 ? P4 : P6, l * .3, may, OFF[o], chat * 2, &own, &out, &far);
+                sum += own;
+                outs += out;
+                if (x < 0) never++; else { f[m] = far; t[m++] = x; }
+            }
+            qsort(t, (size_t)m, sizeof *t, up);
+            qsort(f, (size_t)m, sizeof *f, up);
+            printf("%2d %% lost, %s, 30 s %s, %s, %d stations: within 100 ms after %4.0f s (half), %4.0f (90 %%), %4.0f (all), never %d;"
+                   " later outside %4.1f %% of the time, at most %4.0f ms (half), %4.0f (90 %%); sends %.0f an hour\n", l * 30,
+                   chat ? "CQ every 2 min" : "no chat", o ? "ahead" : "behind", may ? "may send" : "only answers", n, t[m / 2], t[m * 9 / 10],
+                   t[m - 1], never, outs / runs, f[m / 2], f[m * 9 / 10], sum / runs);
+            fflush(stdout);
         }
         return 0;
     }

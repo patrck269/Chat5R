@@ -561,7 +561,7 @@ void c5r_link_tx_done(void)
 }
 
 #ifdef C5R_STRD
-static void send_time(void);
+static void time_unasked(void);
 #endif
 
 static uint32_t busylim_ms(void)
@@ -620,12 +620,10 @@ void c5r_link_tick(uint16_t ms)
     if (!time_done && now >= TIME_BOOT_MS && out.state == O_IDLE)
         c5r_link_time();
 #ifdef C5R_STRD
-    if (peers && !c5r_time_off && !resp.pending && out.state == O_IDLE && !c5r_rpt && c5r_speed != C5R_SPD_LEGACY &&
-        c5r_port_ms() - time_at >= time_gap) {
-        if (c5r_port_ms() - peer_at >= TIME_PEER_MS)
-            peers = 0;
-        else if (c5r_port_time_ok())
-            send_time();
+    if (c5r_port_ms() - time_at >= time_gap && !resp.pending && out.state == O_IDLE) {
+        time_unasked();
+        if (!resp.pending)
+            time_seen();                /* not allowed now: this one is left out */
     }
 #endif
     /* via a repeater a broadcast answer's window pauses while the channel is busy */
@@ -745,9 +743,16 @@ static void answer_time(const c5r_hdr_t *h)
 }
 
 #ifdef C5R_STRD
-static void send_time(void)
+/* A TIME nobody on the air has asked for: every TIME_EVERY_MS and when our computer has set the time. Only where somebody
+ * is, and where the radio may send by itself; else it is left out, not kept for later. */
+static void time_unasked(void)
 {
     c5r_hdr_t h;
+    if (peers && c5r_port_ms() - peer_at >= TIME_PEER_MS)
+        peers = 0;
+    if (!peers || c5r_time_off || c5r_rpt || c5r_speed == C5R_SPD_LEGACY || out.state != O_IDLE || resp.pending ||
+        !c5r_port_time_ok())
+        return;
     memset(&h, 0, sizeof h);
     answer_time(&h);
 }
@@ -930,13 +935,12 @@ uint8_t c5r_tod_host(uint32_t tod)
     if (mine && !auth.hops && e <= FAR_MS && e >= -FAR_MS) {
         clock_set(t + (uint32_t)e, 1, 0);       /* a correction: of the shared clock, and its rate */
         /* the others have to learn this clock's rate as we do: at once in the first minutes */
-        if (peers && (e > 20 || e < -20 || c5r_rx_ref_ms - base_local < 200000u))
-            send_time();
+        if (e > 20 || e < -20 || c5r_rx_ref_ms - base_local < 200000u)
+            time_unasked();
     } else {
         c5r_tod_set(tod, t);
         clock_set(t, 1, 1);
-        if (peers)
-            send_time();
+        time_unasked();
     }
     auth.on = 1;
     auth.src = c5r_my_ssid;

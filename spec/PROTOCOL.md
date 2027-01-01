@@ -291,6 +291,8 @@ day and starts from no particular epoch; it gives every station the same time ba
   - only where it has heard another station since it was tuned to this channel, and less than 30 minutes ago; not in repeater
     mode, with LEGACY chosen, or where it may not transmit. No sound, light or message on either side. The UV-K1 does not do
     it while a program uses its USB and the power is above low, as the transmission can end that link; it still answers.
+    A TIME that is not allowed when it is due is left out, not sent later: the next one is due 3 minutes on. The same conditions hold for
+    the TIME a station sends because its computer has set the time (below), not for answers and for passing on.
   - a station whose shared clock just jumped by more than 2 s, or that begins to follow a computer's time (below), passes it on
     with a TIME, and drops it if another station says the same first.
 - TIME frames are not acknowledged, not retried and not passed through the duplicate filter.
@@ -326,7 +328,9 @@ it lies behind theirs. Only TIME in STRD says so (section 9); legacy and fast TI
 - A time of day more than an hour away from the station's own is taken only when it is heard twice within 60 s and the two agree
   within 1 s; after the first the station answers, so that the source says it again. 86,400,000 and above is no time of day.
 - The source sends its TIME 15 s sooner than others would, so that they hear it first hand. In the first 200 s, and whenever its computer corrects
-  it by more than 20 ms, it also sends one at once.
+  it by more than 20 ms, it also sends one at once, if it may send by itself (section 4.1). If not, the others get the computer's
+  time with its answers: to their TIME, at the latest every 3 minutes, and to header times more than 50 ms off. Its own header times
+  count only for stations that have had a TIME from it.
 
 **What the computer does**, over USB or the phone's cable:
 

@@ -48,7 +48,8 @@ void c5r_port_config_changed(void) {}
 uint8_t c5r_port_line_cmd(const char *c, const char *a) { (void)c; (void)a; return 0; }
 uint32_t c5r_port_ms(void) { return local_ms; }
 #ifdef C5R_STRD
-uint8_t c5r_port_time_ok(void) { return 1; }
+static uint8_t time_ok = 1;
+uint8_t c5r_port_time_ok(void) { return time_ok; }
 #endif
 
 /* Independent of the core's parser: 27-bit fields at header bit offset `at`, MSB first. */
@@ -1590,6 +1591,55 @@ static void test_strd_link(void)
     strd_from(C5R_TEXT, peer, 41, C5R_CALL_CQ, 0, "here", (uint16_t)c5r_clock_at(local_ms));
     ticks(1000000);
     CHECK(tx_count == 0, "not with LEGACY chosen: %d", tx_count);
+    ticks(7000);
+
+    /* No TIME nobody has asked for, periodic or after the computer has set the time, where one is not allowed; and it does
+     * not come later, when it is. 0: USB in use at high power (the port says so), 1: via a repeater, 2: LEGACY chosen,
+     * 3: switched off, 4: allowed */
+    for (k = 0; k < 5; k++) {
+        c5r_speed = k == 2 ? C5R_SPD_LEGACY : C5R_SPD_FAST;
+        time_ok = k != 0;
+        c5r_time_off = k == 3;
+        c5r_link_set_rpt(k == 1);
+        c5r_rx_ref_ms = local_ms;
+        strd_from(C5R_TEXT, peer, (uint8_t)(50 + k), C5R_CALL_CQ, 0, "here", (uint16_t)c5r_clock_at(local_ms));
+        ticks(7000);
+        tx_count = 0;
+        host("!CLOCK TOD 20000000\n");
+        CHECK(!strcmp(host_out, "!OK\r\n"), "case %d, set: %s", k, host_out);
+        ticks(7000);
+        CHECK(tx_count == (k == 4), "case %d, after !CLOCK TOD: %d", k, tx_count);
+        tx_count = 0;
+        host("!CLOCK BY 900\n");
+        CHECK(!strcmp(host_out, "!OK\r\n"), "case %d, corrected: %s", k, host_out);
+        ticks(7000);
+        CHECK(tx_count == (k == 4), "case %d, after !CLOCK BY: %d", k, tx_count);
+        if (k == 4)
+            break;
+        ticks(400000);
+        CHECK(tx_count == 0, "case %d, periodic: %d", k, tx_count);
+        /* somebody else's TIME is still answered, except with what a repeater or LEGACY would do with it */
+        if (k == 0) {
+            time_from(3, c5r_clock_at(local_ms) - 900u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+            ticks(7000);
+            CHECK(tx_count == 1 && last_speed == C5R_SPD_STRD, "answers are not affected: %d", tx_count);
+            tx_count = 0;
+        }
+        host("!CLOCK BY 900\n");
+        c5r_link_set_rpt(0);            /* allowed again at once */
+        c5r_speed = C5R_SPD_FAST;
+        time_ok = 1;
+        c5r_time_off = 0;
+        ticks(20000);
+        CHECK(tx_count == 0, "case %d, kept for later: %d", k, tx_count);
+    }
+    /* an ACK on its way is not replaced by it */
+    c5r_rx_ref_ms = local_ms;
+    strd_from(C5R_TEXT, peer, 60, me, 1, "to you", (uint16_t)c5r_clock_at(local_ms));
+    tx_count = 0;
+    host("!CLOCK BY 900\n");
+    ticks(300);
+    CHECK(tx_count == 1 && c5r_strd_unpack((memcpy(m, last_tx, last_tx_len), m), (uint8_t)last_tx_len, &h) && h.type == C5R_ACK, "ACK: %d, type %d", tx_count, h.type);
     c5r_time_off = 1;
     ticks(7000);
 
