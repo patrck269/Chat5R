@@ -283,12 +283,61 @@ day and starts from no particular epoch; it gives every station the same time ba
   once two have been heard.
 - **When to send TIME**: when the host asks (`!CLOCK SYNC`), once after power-on if no
   TIME frame has been heard within 30 s, and when not synchronized and a synchronized
-  frame is heard (above). Stations send no periodic TIME beacons: while they exchange any
-  frames, the header times keep them in step (spec/phy-measurements.md).
+  frame is heard (above). Without STRD stations send no periodic TIME: while they exchange any
+  frames, the header times keep them in step (spec/phy-measurements.md). With STRD (section 9):
+  - at the latest 3 minutes after the last time it sent or heard, TIME or header, a station sends a TIME in STRD: 162 to 172 s
+    after it, at random, and then timed like a broadcast PING answer. So chat takes its place, and in a group the first
+    one to send does it for all.
+  - only where it has heard another station since it was tuned to this channel, and less than 30 minutes ago; not in repeater
+    mode, with LEGACY chosen, or where it may not transmit. No sound, light or message on either side. The UV-K1 does not do
+    it while a program uses its USB and the power is above low, as the transmission can end that link; it still answers.
+  - a station whose shared clock just jumped by more than 2 s, or that begins to follow a computer's time (below), passes it on
+    with a TIME, and drops it if another station says the same first.
 - TIME frames are not acknowledged, not retried and not passed through the duplicate filter.
+- A step of more than 2 s is never drift: the station keeps its rate and measures from there, however long ago it
+  heard the last time.
 - Through a repeater (section 4.2) every receiver hears a frame D ms after the sender sent
   it. The sender therefore adds D to the time it puts in a TIME frame and in every header,
   so that it matches the receivers' reference instant.
+
+#### A computer's time (STRD)
+
+The time of day a computer or phone gives its station (`!CLOCK TOD`, `!CLOCK BY`, section 5) counts for every station, also where
+it lies behind theirs. Only TIME in STRD says so (section 9); legacy and fast TIME frames stay as they are.
+
+- A TIME carries the **source**, the SSID of the station with the computer, the **age** of its setting in steps of 90 s, rounded up, and the
+  number of **stations between** (0: the source itself sends; 3: three or more). Age 7 means nobody's computer, or one that
+  last set the time more than 10.5 minutes ago: then everything works as above. Because every station rounds up, an old
+  setting ends, however often it is passed on.
+- **Whose counts**: the lower SSID; of the same source the later setting (by more than 135 s, as the ages are rounded); of the
+  same setting the one with fewer stations between. A station whose own computer sets the time is the source, unless
+  it follows a lower SSID: then its computer's settings have no effect.
+- **A TIME that counts more** is followed: shared time and time of day are taken, forward or back, and source, setting and stations
+  between + 1 are kept. The rate is measured anew when the source is a new one. Later, if the received time is off by more than 20 ms
+  and 1000 ppm of the time since the last one, the rate is corrected by what that interval shows, else measured from the
+  base as above, over no shorter a span than before (up to 10 minutes).
+- **The shared clock never goes back by more than 2 s.** Its value has no meaning, only that it is the same everywhere. A station
+  whose shared time is further ahead takes the time of day, keeps its shared clock and answers; every station, the source too, that hears a shared time more
+  than 2 s ahead takes it and keeps its time of day.
+- **A TIME that counts less**, or a header time from another station, does not move the clock. The station answers with its
+  own if the sender is off by more than 5 ms (header time: 50 ms, either way), or follows nobody, another source or an older setting. Header
+  times of the source itself, heard directly, are followed.
+- Same source, same setting, same number between: as without a computer, the faster clock leads.
+- A time of day more than an hour away from the station's own is taken only when it is heard twice within 60 s and the two agree
+  within 1 s; after the first the station answers, so that the source says it again. 86,400,000 and above is no time of day.
+- The source sends its TIME 15 s sooner than others would, so that they hear it first hand. In the first 200 s, and whenever its computer corrects
+  it by more than 20 ms, it also sends one at once.
+
+**What the computer does**, over USB or the phone's cable:
+
+1. `!CLOCK TOD`. `!ERR BADCMD`: an older radio, send `!CLOCK TOD <ms>` once and stop here. An answer without a time of day, or the first
+   time after connecting: `!CLOCK TOD <ms since local midnight>`.
+2. Measure: eight times note t0, send `!CLOCK TOD`, note t1 when the answer is there. Use the one with the smallest t1 - t0: the radio is off by
+   (t0 + t1) / 2 - answer, modulo a day, in -43,200,000 to 43,200,000.
+3. `!CLOCK BY <that, in ms>`, also when it is 0: this also renews the setting. It is a difference, so its own way over USB does not matter. What is left is half
+   the difference between the two ways of the best try, a few ms with a round trip of 11 ms.
+4. Steps 2 and 3 again after 30 s, 1, 2 and 3 minutes (the station learns how fast its clock runs), then every 5 minutes while
+   connected. After 10 minutes without one the time counts as nobody's.
 
 ### 4.2 Repeater mode
 
@@ -349,7 +398,9 @@ section 2.1.1 (a name of up to 10 characters).
 | `!SPEED [STRD\|FAST\|LR\|LEGACY]` | `!SPEED <speed>`: the speed in use, after choosing one if given (until power-off, sections 7 to 9). `LEGACY` in repeater mode whatever was chosen. Radios with one speed answer `!SPEED LEGACY` and refuse to choose another (`!ERR BADCMD`) | |
 | `!CLOCK` | `!CLOCK <shared ms> <synced 0\|1> [<minute of day, 0–1439>]` (the last field when the time of day is known, section 4.1) | |
 | `!CLOCK SYNC` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
-| `!CLOCK TOD <ms>` | `!OK`; `!ERR BADCMD` if missing, malformed or above 86399999. Sets the time of day, ms since local midnight, as of now; transmits nothing | |
+| `!CLOCK TOD <ms>` | `!OK`; `!ERR BADCMD` if malformed or above 86399999. Sets the time of day, ms since local midnight, as of now. With STRD other stations follow it (section 4.1), and the station may send a TIME | |
+| `!CLOCK TOD` (STRD) | `!CLOCK TOD <ms, or -> <age in steps of 90 s> <SSID of the source> <stations between>`, or `!CLOCK TOD <ms, or -> -` when no computer's time is followed. Without STRD `!ERR BADCMD` | |
+| `!CLOCK BY <ms>` (STRD) | `!OK`; `!ERR BADCMD` while the time of day is not known. Puts the time of day forward, or back with a minus sign, by up to 43200000 ms; counts as a setting, also with 0 | |
 | `!CLOCK TRACE <0\|1>` | `!OK` | |
 | `!RPT` | `!RPT <0\|1> <D ms>` (repeater mode, delay) | |
 | `!RPT <0\|1>` | `!OK`; on radios the channel decides, so `!ERR BADCMD` | |
@@ -471,16 +522,16 @@ channel's centre: a receiver whose output is the distance from the tuned frequen
 long range and from its own mirror image, 2000 to 4400 Hz. Lead-in: 15 ms of plain carrier at that middle or longer. Then any bits (the
 UV-K1's modem sends 8) and at once the message. Receivers accept a carrier error of 300 Hz and a bit clock error of 0.5 %.
 
-**Message bytes** (n = 10 to 105; 8 is the short TIME below): those of section 8, with one addition. In a TEXT or PING of a synchronized station
+**Message bytes** (n = 10 to 105; 9 is the short TIME below): those of section 8, with one addition. In a TEXT or PING of a synchronized station
 (section 4.1) bit 0 of byte 0 is set and the header time follows the payload as 2 more bytes, high byte first,
 if n stays within 105. The reference instant is the end of the sync. ACK, PONG and TIME never carry it.
-TIME frames are sent, with the payload of section 4.1.
 
-**Short TIME**, n = 8, without a callsign: 4 bytes shared time at the reference instant, then 4 bytes: the time of day in ms in
-the top 28 bits (all ones: not known) and the source SSID in the low 4. It means exactly what a TIME frame of section 4.1
-means. A station answers in it (section 4.1: a sender behind, or one without the time of day) if it ended a transmission
-with its callsign less than 10 minutes ago; otherwise, and for every other TIME, it sends the long one. It lasts 0.11 s
-instead of 0.18 s. Hosts see it as from `CQ-ssid`, id 0.
+**TIME** has a payload of its own in STRD, 9 bytes: shared time at the reference instant, 32 bits; time of day in ms, 27 bits (all ones: not
+known); stations between, 2 bits; age, 3 bits; SSID of the source, 4 bits; SSID of the sender, 4 bits (section 4.1). Top bit first.
+
+**Short TIME**, n = 9: these 9 bytes alone, without a callsign. It means the same. A station uses it for every TIME it sends by itself
+or as an answer if it ended a transmission with its callsign less than 10 minutes ago; otherwise, and when the host asks, it
+sends the long one. 0.13 s on air with the lead-in instead of 0.20 s. Hosts see it as from `CQ-ssid`, id 0.
 
 **Bits on air**, in this order:
 

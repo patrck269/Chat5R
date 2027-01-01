@@ -765,8 +765,8 @@ strongest tone does not stand out (1.84 times the mean in noise, at least 2.08 a
 
 ### STRD, 2400 baud decoded by the processor: simulation, 2026-12-31
 
-`core/c5r_strd.c` on simulated ADC samples (`tools/strd_sim.py`), with the pulse shape measured on the chip's modem. Not
-tried on the air. 2-FSK of the carrier, tone spacing 1200 Hz (a quarter turn per bit), 3200 Hz above the channel's
+`core/c5r_strd.c` on simulated ADC samples (`tools/strd_sim.py`), with the pulse shape measured on the chip's modem; on
+the air: next section. 2-FSK of the carrier, tone spacing 1200 Hz (a quarter turn per bit), 3200 Hz above the channel's
 centre; K = 7 rate 1/2 code of long range. C/N0 of the real signal on PA4; on that scale LEGACY gets 95 % at about 47
 (45 to 49, between two K1s on the air).
 
