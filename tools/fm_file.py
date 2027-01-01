@@ -62,7 +62,7 @@ class Burst:
         turn = [round(v / 360 / 0.016 * 10.32444) for v in TURN]
         self.n, self.sym = K.symbols(lib, levels, blocks)
         self.par = gain.tobytes() + F.table(0.5)[:, 1:7].astype(np.int8).tobytes() + level.tobytes() + \
-            struct.pack("<IIHHHH", self.n, round(BAUD * 2 ** 32 * 1024 / 78e6), 0x3000 | r40, *turn, lead)
+            struct.pack("<IHHHH", self.n, 0x3000 | r40, *turn, lead)
         self.r, self.why, self.volts, self.seconds = r, None, (0, 0), {}
         self.thread = threading.Thread(target=self.run)
         self.thread.start()
@@ -186,7 +186,7 @@ class Pair:
             at["burst"] = time.monotonic() - t0
             D.doing[0] = "nothing"
             self.volts.append(s.volts)
-            if s.why == 3:
+            if s.why in (3, 5, 6):              # EXIT; a burst that is too long is a fault of this program
                 self.user_stops = True
             ok = [g for g in got if g[0]]
             if len(ok) > 4:                     # the last block's figure takes in what follows the signal
@@ -214,7 +214,7 @@ class Pair:
                 x = np.frombuffer(b, "<u2", BLOCK, i * 2 * BLOCK)
                 at += 2 * BLOCK
                 if x[0] == 0x4557 and x[1] == 0xFFFF:
-                    self.receiver.stopped |= not asked
+                    self.receiver.stopped |= x[2] == 3              # EXIT; 4, 6: the radio gave up, the next HEAD starts it again
                     rx.raw = None
                     if self.record:
                         np.savez_compressed(self.record.format(len(self.log)), y=np.concatenate(keep) if keep else 0)
