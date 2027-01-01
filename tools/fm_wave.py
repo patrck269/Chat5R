@@ -122,15 +122,14 @@ class Radio(S.Radio):
         c, f = [int(v) for v in self.wv("!WVK 400")[-1].split()[1:]]
         return c / f * 1000
 
-    def go(self, baud, n, size=None, back=0, lead=350, turn=(115.3, 295.4), per=3, regs=""):
+    def go(self, baud, n, size=None, back=0, lead=350, turn=(87, 357), per=3, regs=""):
         """send n symbols: the first `size` loaded, then again from `back` on; a new gain `per` times for each the chip takes;
         turn: where the two generators stand, degrees"""
-        period = self.clock() / (CHIP * per)
         t = [round(v / 360 / 0.016 * 10.32444) for v in turn]
-        r = self.wv(f"!WVT {round(period * 65536)} {round(baud / (CHIP * per) * 2 ** 32)} {n} {size or n} {back} {lead} {t[0]} {t[1]} 16000 {regs}".rstrip(), 35)
-        longest, late = [int(v) for v in r[-1].split()[1:]]
-        if late or longest > period:
-            print(f"   {self.name}: interrupt took up to {longest} of {period:.0f} cycles, {late} late", flush=True)
+        r = self.wv(f"!WVT {per} {baud:.0f} {n} {size or n} {back} {lead} {t[0]} {t[1]} 16000 {regs}".rstrip(), 35)
+        longest, late, self.khz = [int(v) for v in r[-1].split()[1:]]
+        if late:
+            print(f"   {self.name}: interrupt took up to {longest} cycles, {late} late", flush=True)
         return longest
 
     def ident(self, every=480):
@@ -210,19 +209,19 @@ def freq(x):
 def curve(r, sdr, r40):
     """distance from the carrier for each gain of the two generators"""
     pts = {}
-    sp = S.FS / 500
+    sp = S.FS / 1000
     for g in [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 26, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 127]:
         m = np.full(256, g)
         m[0] = m[255] = 90
         r.shape(m, steps(), [-64, 64, 127, -128])
         r.symbols([2, 3] * 3 + [0, 1] * 11)
         sdr.mark()
-        r.go(500, 28, regs=f"40={0x3000 | r40:04X}")
+        r.go(1000, 28, regs=f"40={0x3000 | r40:04X}")
         time.sleep(0.12)
-        f = oaconvolve(freq(burst(sdr.take())), np.ones(48) / 48, mode="same")
-        rest = np.median(f[int(0.1 * S.FS):int(0.25 * S.FS)])
-        k = int(0.25 * S.FS) + np.argmax(np.abs(f[int(0.25 * S.FS):] - rest) > 300)       # the first symbol begins
-        q = np.array([f[int(k + (j + 0.55) * sp) - 90:int(k + (j + 0.55) * sp) + 90].mean() for j in range(6, 28)]).reshape(-1, 2) - rest
+        f = oaconvolve(freq(burst(sdr.take())), np.ones(24) / 24, mode="same")
+        rest = np.median(f[int(0.1 * S.FS):int(0.3 * S.FS)])
+        k = int(0.3 * S.FS) + np.argmax(np.abs(f[int(0.3 * S.FS):] - rest) > 1500)       # the first symbol begins
+        q = np.array([f[int(k + (j + 0.55) * sp) - 50:int(k + (j + 0.55) * sp) + 50].mean() for j in range(6, 28)]).reshape(-1, 2) - rest
         v = np.median(q, axis=0)
         if v[0] < 0:                    # began a symbol off
             v = v[::-1]

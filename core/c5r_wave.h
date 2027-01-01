@@ -31,13 +31,13 @@ uint8_t c5r_wv_group_symbols(uint8_t m);
 void c5r_wv_scramble(uint8_t *p, uint16_t n);
 
 /* ---- Reed-Solomon, GF(256), x^8 + x^4 + x^3 + x^2 + 1, roots a^0 .. a^(parity - 1) ---- */
-void c5r_rs_init(void);                                 /* before the others: fills the tables */
+void c5r_rs_init(uint8_t sending);                      /* before the others: the tables to encode, or those to decode */
 void c5r_rs_encode(uint8_t *p, uint8_t n);              /* n data bytes, room for C5R_WV_PARITY more */
 int8_t c5r_rs_decode(uint8_t *p, uint8_t n);            /* n with the check bytes -> wrong bytes put right, -1: too many */
 
 /* ---- receiver ---- */
 #define C5R_WV_SPS 4                /* samples per symbol */
-#define C5R_WV_RING 512             /* a power of 2 */
+#define C5R_WV_RING 1024            /* a power of 2 */
 #define C5R_WV_PRE 3                /* the filter begins so many symbols before the one it decides, */
 #define C5R_WV_POST 3               /* and ends so many after it; two values a symbol */
 #define C5R_WV_FF (2 * (C5R_WV_PRE + C5R_WV_POST) + 1)

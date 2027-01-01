@@ -17,6 +17,7 @@ import shift_lib as S
 
 FRAME, PARITY, MARK, HEAD = 255, 16, 16, 352
 DATA = FRAME - PARITY
+KEY, ANSWER = 0.43, 0.5     # s: keying and lead-in; an answer that names missing frames, in this mode
 SYMBOLS = {2: 2040, 4: 1020, 6: 816, 8: 680}
 
 
@@ -39,8 +40,30 @@ def unpack(p):
     return struct.unpack(">H", p[:2])[0] if struct.unpack(">H", p[2:4])[0] == crc(p[:2] + p[4:]) else None
 
 
+doing = ["nothing"]
+
+
+def watch_usb(log=F.OUT / "usb.txt"):
+    """every port that goes or comes back, with what was being sent"""
+    from serial.tools import list_ports
+    seen = {p.device for p in list_ports.comports() if p.vid == 0x36B7}
+
+    def run():
+        nonlocal seen
+        while True:
+            time.sleep(0.3)
+            now = {p.device for p in list_ports.comports() if p.vid == 0x36B7}
+            for d in seen ^ now:
+                t = f"{time.strftime('%H:%M:%S')} USB {d} {'back' if d in now else 'GONE'} while {doing[0]}"
+                print("   " + t, flush=True)
+                with log.open("a") as h:
+                    h.write(t + "\n")
+            seen = now
+    threading.Thread(target=run, daemon=True).start()
+
+
 class Sender:
-    def __init__(self, r, m, baud=9600, dev=None, a=0.5, turn=(115.3, 295.4)):
+    def __init__(self, r, m, baud=9600, dev=None, a=0.5, turn=(87, 357)):
         self.r, self.m, self.baud = r, m, baud
         g, r40 = F.dev_gains(r.name, dev or {2: 4000, 4: 4800, 6: 4800, 8: 4800}[m])
         r.shape(g, F.table(a), F.LEVELS[m])
@@ -53,13 +76,13 @@ class Sender:
     def send(self, packets, lead=350):
         """one transmission -> (seconds from the command to its end, longest interrupt, late ones); feeds the radio as it asks"""
         r = self.r
-        period = r.clock() / (F.CHIP * 3)
         F.hold()
         r.drain("!")
         r.raw = bytearray()
         time.sleep(0.06)
         t0 = time.monotonic()
-        r.ser.write(f"!WVS {round(period * 65536)} {round(self.baud / (F.CHIP * 3) * 2 ** 32)} {self.m} {len(packets)} {lead} {self.turn[0]} {self.turn[1]} 16000 40={0x3000 | self.r40:04X}\n".encode())
+        doing[0] = f"{r.name} sent {len(packets)} frames, {self.m} levels"
+        r.ser.write(f"!WVS 3 {self.baud} {self.m} {len(packets)} {lead} {self.turn[0]} {self.turn[1]} 16000 40={0x3000 | self.r40:04X}\n".encode())
         fed, end = 0, t0 + self.seconds(len(packets)) + 4
         while time.monotonic() < end:
             b = bytes(r.raw)
@@ -71,9 +94,12 @@ class Sender:
             time.sleep(0.001)
         b, r.raw = bytes(r.raw), None
         t = time.monotonic() - t0
+        doing[0] = "nothing"
+        m = [x for x in b.split(b"\r\n") if b"!WVS " in x]
+        self.stats = [int(v) for v in m[-1][m[-1].index(b"!WVS "):].split()[1:]] if m else None     # see the firmware
         r.loaded = {k: v for k, v in r.loaded.items() if k < 528}
         if b"!OK WV" not in b:
-            raise RuntimeError(f"{r.name}: sending failed after {fed} frames: {b[-60:]!r}")
+            raise RuntimeError(f"{r.name}: sending failed after {fed} frames: {self.stats} {b[-60:]!r}")
         return t
 
 
@@ -84,12 +110,11 @@ class Receiver:
 
     def start(self):
         r = self.r
-        period = r.clock() / (4 * self.baud)
         r.loaded = {}
         r.drain("!")
         r.raw = bytearray()
         time.sleep(0.06)
-        r.ser.write(f"!WVR {round(period * 65536)} {self.m} {self.idle} {self.regs}".rstrip().encode() + b"\n")
+        r.ser.write(f"!WVR {self.baud} {self.m} {self.idle} {self.regs}".rstrip().encode() + b"\n")
         end = time.monotonic() + 2
         while b"WR" not in r.raw:
             if time.monotonic() > end:
@@ -170,7 +195,7 @@ def frames(tx, rx, m, count, kind, o, rng):
         err += [g[2] for g in q.got]
         slips += sum(g[1] for g in q.got)
         print(f"   {time.strftime('%H:%M:%S')} {len(ok)}/{n}, missing {[i for i in range(n) if at + i not in ok][:12]}, {t:.2f} s, error {np.median(err) if err else 0:.3f}, "
-              f"wrong bytes {[g[0] for g in q.got if g[0] != 0][:12]}, buffer {max([g[3] for g in q.got] or [0]):.2f}", flush=True)
+              f"sender {s.stats}, wrong bytes {[g[0] for g in q.got if g[0] != 0][:12]}, buffer {max([g[3] for g in q.got] or [0]):.2f}", flush=True)
         time.sleep(s.seconds(n) + 0.3)              # as long a pause
         tx.ident()
     f = np.array([99 if v is None else v for v in fixed])
@@ -179,20 +204,60 @@ def frames(tx, rx, m, count, kind, o, rng):
     return good
 
 
+def file(tx, rx, m, size, o, rng, kind="random"):
+    """size bytes from tx to rx: all in one transmission, then what is missing, until nothing is; the answer goes over the PC here, its time is added by
+    calculation -> (equal, seconds, transmissions, frames sent)"""
+    s = Sender(tx, m, int(o.get("baud", 9600)), float(o["dev"]) if "dev" in o else None, float(o.get("a", 0.5)))
+    q = Receiver(rx, m, s.baud, rx_regs(o))
+    data = body(kind, size, rng)
+    n = DATA - 4
+    parts = [data[i:i + n].ljust(n, b"\0") for i in range(0, size, n)]
+    have, want, sec, sent, turns = {}, list(range(len(parts))), 0.0, 0, 0
+    most = int((29 - HEAD / s.baud) * s.baud / (SYMBOLS[m] + MARK))
+    while want and turns < 10:
+        now = want[:most]
+        q.start()
+        q.got = []
+        s.send([packet(i, parts[i]) for i in now])
+        time.sleep(0.25)
+        q.stop()
+        for g in q.got:
+            i = unpack(g[4])
+            if i is not None:
+                have[i] = g[4][4:]
+        sec += KEY + s.seconds(len(now))
+        sent += len(now)
+        turns += 1
+        want = [i for i in want if i not in have]
+        time.sleep(s.seconds(len(now)) + 0.3)
+        tx.ident()
+    got = b"".join(have.get(i, b"?" * n) for i in range(len(parts)))[:size]
+    print(f"{tx.name}>{rx.name} {m} levels {kind}: {size} bytes, equal {got == data}, {turns} transmissions, {sent} frames for {len(parts)}, {sec:.2f} s on the air with lead-in: "
+          f"{size * 8 / sec:.0f} bit/s, with {ANSWER} s for each answer {size * 8 / (sec + turns * ANSWER):.0f}", flush=True)
+    return got == data
+
+
 def main():
     o, a = options(sys.argv[1:])
     rng = np.random.default_rng(int(o.get("seed", time.time())))
+    watch_usb()
     tx, rx = radios(a[1], o)
     try:
         if a[0] == "frames":
             for m in a[2].split(","):
                 for kind in (a[4] if len(a) > 4 else "random").split(","):
                     frames(tx, rx, int(m), int(a[3]), kind, o, rng)
+        if a[0] == "file":
+            for m in a[2].split(","):
+                for _ in range(int(a[4]) if len(a) > 4 else 1):
+                    file(tx, rx, int(m), int(a[3]), o, rng)
     finally:
-        tx.power()
-        rx.cs("!CSLNA 3")
         for r in (tx, rx):
             r.raw = None
+            r.ser.write(b"\n")          # ends !WVR
+        time.sleep(0.5)
+        tx.power()
+        rx.cs("!CSLNA 3")
         S.ident(tx)
         tx.close()
         rx.close()

@@ -137,18 +137,36 @@ uint8_t c5r_wv_ungroup(uint8_t m, const uint8_t *sym, uint8_t *out)
 void c5r_wv_scramble(uint8_t *p, uint16_t n)
 {
     uint16_t s = 0x1D0F;
-    while (n--) {
-        uint8_t k, v = 0;
-        for (k = 0; k < 8; k++)
-            v = (uint8_t)(v << 1 | pn_bit(&s));
-        *p++ ^= v;
+    while (n--) {                       /* x^15 + x^14 + 1, 8 steps at once */
+        s = (uint16_t)(s << 8 | ((s >> 7 ^ s >> 6) & 0xFFu));
+        *p++ ^= (uint8_t)s;
     }
 }
 
 /* ---- Reed-Solomon ---- */
 
 #define P C5R_WV_PARITY
-static uint8_t ex[256], lg[256], gen[P];            /* gen: logarithms of the generator, highest power left out */
+_Static_assert(P % 4 == 0, "whole words");
+/* One or the other: a station sends or receives */
+static union {
+    struct {
+        uint8_t ex[256], lg[256];
+    } d;
+    uint32_t e[2][16][P / 4];           /* generator x the lower and the upper half of a byte */
+} tab;
+#define ex tab.d.ex
+#define lg tab.d.lg
+
+static uint8_t times(uint8_t a, uint8_t b)          /* without tables */
+{
+    uint8_t r = 0;
+    for (; b; b >>= 1) {
+        if (b & 1u)
+            r ^= a;
+        a = (uint8_t)(a << 1 ^ (a & 0x80u ? 0x1Du : 0));
+    }
+    return r;
+}
 
 static uint8_t mul(uint8_t a, uint8_t b)
 {
@@ -159,42 +177,43 @@ static uint8_t mul(uint8_t a, uint8_t b)
     return ex[s >= 255u ? s - 255u : s];
 }
 
-void c5r_rs_init(void)
+void c5r_rs_init(uint8_t sending)
 {
-    uint16_t v = 1, i;
-    uint8_t g[P + 1] = {1};
+    uint8_t v = 1;
+    uint16_t i;
+    if (sending) {
+        uint8_t g[P + 1] = {1}, k;                  /* g[0] is the highest power */
+        for (i = 0; i < P; i++) {                   /* times (x + a^i) */
+            for (k = (uint8_t)(i + 1u); k; k--)
+                g[k] ^= times(g[k - 1u], v);
+            v = times(v, 2);
+        }
+        for (i = 0; i < 16; i++)
+            for (k = 0; k < P; k++) {
+                ((uint8_t *)tab.e[0][i])[k] = times(g[k + 1u], (uint8_t)i);
+                ((uint8_t *)tab.e[1][i])[k] = times(g[k + 1u], (uint8_t)(i << 4));
+            }
+        return;
+    }
     for (i = 0; i < 255; i++) {
-        ex[i] = (uint8_t)v;
+        ex[i] = v;
         lg[v] = (uint8_t)i;
-        v <<= 1;
-        if (v & 0x100u)
-            v ^= 0x11D;
+        v = times(v, 2);
     }
-    for (i = 0; i < P; i++) {                       /* times (x + a^i); g[0] is the highest power */
-        uint8_t k;
-        for (k = (uint8_t)(i + 1u); k; k--)
-            g[k] ^= mul(g[k - 1u], ex[i]);
-    }
-    for (i = 0; i < P; i++)
-        gen[i] = lg[g[i + 1u]];
 }
 
 void c5r_rs_encode(uint8_t *p, uint8_t n)
 {
-    uint8_t *const c = p + n;
+    uint32_t c[P / 4] = {0};                        /* the remainder, its highest power first, in the processor's (little-endian) order */
     uint8_t i, k;
-    memset(c, 0, P);
     for (i = 0; i < n; i++) {
-        const uint8_t f = p[i] ^ c[0];
-        for (k = 0; k < P - 1u; k++)
-            c[k] = c[k + 1u];
-        c[P - 1u] = 0;
-        if (f)
-            for (k = 0; k < P; k++) {
-                const uint16_t s = (uint16_t)(lg[f] + gen[k]);
-                c[k] ^= ex[s >= 255u ? s - 255u : s];
-            }
+        const uint8_t f = p[i] ^ (uint8_t)c[0];
+        const uint32_t *const l = tab.e[0][f & 15u], *const h = tab.e[1][f >> 4];
+        for (k = 0; k < P / 4 - 1u; k++)
+            c[k] = (c[k] >> 8 | c[k + 1u] << 24) ^ l[k] ^ h[k];
+        c[k] = c[k] >> 8 ^ l[k] ^ h[k];
     }
+    memcpy(p + n, c, P);
 }
 
 int8_t c5r_rs_decode(uint8_t *p, uint8_t n)
@@ -202,8 +221,13 @@ int8_t c5r_rs_decode(uint8_t *p, uint8_t n)
     uint8_t syn[P], lam[P / 2 + 2] = {1}, old[P / 2 + 2] = {1}, om[P], any = 0, len = 0, gap = 1, last = 1, i, k, found = 0;
     for (i = 0; i < P; i++) {
         uint8_t s = 0;
-        for (k = 0; k < n; k++)
-            s = (uint8_t)((s ? ex[(lg[s] + i) % 255u] : 0) ^ p[k]);
+        for (k = 0; k < n; k++) {                   /* s x a^i + the next byte */
+            if (s) {
+                const uint16_t e = (uint16_t)(lg[s] + i);
+                s = ex[e >= 255u ? e - 255u : e];
+            }
+            s ^= p[k];
+        }
         syn[i] = s;
         any |= s;
     }
@@ -238,18 +262,29 @@ int8_t c5r_rs_decode(uint8_t *p, uint8_t n)
         for (k = 0; k <= i; k++)
             om[i] ^= mul(syn[i - k], lam[k]);
     }
+    for (i = 0; i <= len; i++)                      /* from here on logarithms, 255: zero */
+        lam[i] = lam[i] ? lg[lam[i]] : 255u;
+    for (i = 0; i < len; i++)
+        om[i] = om[i] ? lg[om[i]] : 255u;
     for (i = 0; i < n; i++) {                       /* byte i has the power n - 1 - i: x^-1 = a^-(n - 1 - i) */
         const uint8_t inv = (uint8_t)((255u - (n - 1u - i)) % 255u);
         uint8_t v = 0, dv = 0, o = 0;
-        uint16_t e = 0;
+        uint16_t e = 0, q;
         for (k = 0; k <= len; k++) {
-            const uint8_t t = lam[k] ? ex[(lg[lam[k]] + e) % 255u] : 0;
-            v ^= t;
-            if (k & 1u)
-                dv ^= t;
-            if (k < len && om[k])
-                o ^= ex[(lg[om[k]] + e) % 255u];
-            e = (uint16_t)((e + inv) % 255u);
+            if (lam[k] != 255u) {
+                q = (uint16_t)(lam[k] + e);
+                q = ex[q >= 255u ? q - 255u : q];
+                v ^= (uint8_t)q;
+                if (k & 1u)
+                    dv ^= (uint8_t)q;
+            }
+            if (k < len && om[k] != 255u) {
+                q = (uint16_t)(om[k] + e);
+                o ^= ex[q >= 255u ? q - 255u : q];
+            }
+            e = (uint16_t)(e + inv);
+            if (e >= 255u)
+                e = (uint16_t)(e - 255u);
         }
         if (v)
             continue;
@@ -271,6 +306,13 @@ enum { SEARCH, PEAK, TRAIN, DATA, MARKS };
 #define SPAN (C5R_WV_SPS * (C5R_WV_SYNC - 1))
 /* To begin with: what the two radios of the measurements learned, x 4096 */
 #include "c5r_wave_taps.h"
+/* following the sender's clock: how much of (error x slope) moves the instant, / 256, and the rate, / 1024 */
+#ifndef TAU_TRAIN
+#define TAU_TRAIN 20
+#define RATE_TRAIN 16
+#define TAU_DATA 28
+#define RATE_DATA 12
+#endif
 
 void c5r_wv_rx_init(c5r_wv_rx_t *r, uint8_t m, uint16_t need)
 {
@@ -346,8 +388,8 @@ static uint8_t symbol(c5r_wv_rx_t *r, uint16_t at, int8_t known)
         const int32_t slope = (g >> 8) * r->gain >> 8;                 /* x 4096 in two samples */
         const int32_t t = -((e * slope) >> 8);                      /* x 65536 */
         /* slow enough for the converter's answer, which comes 8 to 20 symbols later */
-        r->tau += sh == 6 ? (t >> 4) + (t >> 6) : (t + 16) >> 5;
-        r->rate += sh == 6 ? (t + 32) >> 6 : (t + 256) >> 9;
+        r->tau += (t * (sh == 6 ? TAU_TRAIN : TAU_DATA) + 128) >> 8;
+        r->rate += (t * (sh == 6 ? RATE_TRAIN : RATE_DATA) + 512) >> 10;
     }
     for (k = C5R_WV_FB - 1; k; k--)
         r->hist[k] = r->hist[k - 1u];
@@ -359,7 +401,7 @@ static uint8_t lose(c5r_wv_rx_t *r)
 {
     r->state = SEARCH;
     r->k = 0;
-    r->tau = r->rate = 0;
+    r->sum = r->tau = r->rate = 0;
     return C5R_WV_LOST;
 }
 
@@ -378,12 +420,11 @@ uint8_t c5r_wv_rx(c5r_wv_rx_t *r)
             r->rd = (uint16_t)(r->rd + 2u);
             {
                 const int16_t a = AT(r, r->rd), b = AT(r, r->rd - (SPAN + 2u));
-                r->sum += (a < 0 ? -a : a) - (b < 0 ? -b : b);
-            }
-            if (r->k < (SPAN + 2u) / 2u) {
-                if (++r->k == 1)
-                    r->sum = AT(r, r->rd) < 0 ? -AT(r, r->rd) : AT(r, r->rd);
-                continue;
+                r->sum += a < 0 ? -a : a;
+                if (++r->k <= (SPAN + 2u) / 2u)                 /* of the whole length first */
+                    continue;
+                r->k--;
+                r->sum -= b < 0 ? -b : b;
             }
             /* sum: 127 values, the correlation has 64 */
             if (r->sum < 127 * 20)
