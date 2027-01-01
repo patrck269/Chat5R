@@ -782,6 +782,39 @@ Choice of the signal, floating point, sync known: 90 % at about 33.5 (spacing 12
 compared by strength); the Golay frame of section 2 with soft decisions 1 to 1.5 dB worse in both. The phase has to be
 steady for that: carriers between two K1s on PA4 scatter by 4 to 6 degrees, the same over 20 and 100 ms.
 
+### STRD between two UV-K1s on the air, 2027-01-01
+
+Side by side on the bench, lowest power, receive amplifier on, the speeds taking turns. "Strong": 48.6 to 50 dB-Hz as shown, the top of the scale.
+
+| | STRD | FAST | LEGACY | LR |
+|---|---|---|---|---|
+| Strong, CQ of 21 characters received, both directions | 200 of 200 | | | |
+| Strong, to the other station, received and acknowledged | 100 of 100 | 100 of 100 | 100 of 100 | 10 of 10 |
+| median until the text is there / until the ACK, s | 0.59 / 0.85 | 0.41 / 0.62 | 1.5 / 2.6 | 7.6 / 11.3 |
+| 47 to 49 dB-Hz, received | 150 of 150 | 128 of 150 | 149 of 150 | 30 of 30 |
+| Same, this receiver's STRD decoder off | | 83 of 100 | 99 of 100 | |
+| and on | | 84 of 100 | 100 of 100 | |
+
+Times include waiting for the channel; on a quiet one the STRD text takes 0.46 s (CQ, 90 % within 0.51 s). Header times set by STRD, FAST and LEGACY
+agree within 1 ms. Weaker signals have to come from a distance: see the amplifier-off note above.
+
+The stations' sampling clocks were 0.3 to 0.5 % apart from nominal; replacing that by the exact rate changed nothing.
+
+### TIME every 3 minutes and a computer's time: simulation, 2027-01-01
+
+`core/test/time_sim.c`: the real link layer in two to six stations, oscillators up to 4100 ppm off (as the clocks of the
+radios above) and wandering by up to 15 ppm in an hour, stamping errors, transmissions that collide or find the channel busy. Three hours each, without a chat message; the largest difference between any two
+stations' clocks after the first 20 minutes.
+
+| Stations | 0 % lost: clocks apart, transmissions and seconds on air per hour, all together | 50 % lost |
+|---|---|---|
+| 2 | 10 ms, 23, 3.9 s | 12 ms, 37, 5.7 s |
+| 4 | 16 ms, 31, 5.5 s | 38 ms, 58, 9.3 s |
+| 6 | 31 ms, 35, 6.5 s | 79 ms, 76, 12.4 s |
+
+With a computer at one station, up to 30 % lost: all within 23 ms of each other and 20 ms of the computer. A computer 30 s behind everybody is followed after
+its first TIME. Until the oscillator of its station is known, the first 2 minutes, up to 125 ms.
+
 ### Strong long-range signal or voice?
 
 A signal opens the squelch before the start of a long-range message is recognized (0.35 s). The speaker waits as long as the signal
