@@ -17,16 +17,21 @@ UNDERRUN = 0.6                  # s of blocks the sending radio still has when i
 class Air:
     """One sender, one receiver, one channel; time goes on with what they do"""
 
-    def __init__(self, rng, block=0.0, damage=0.0, message=0.0, lock=0.0, two=None, down_tx=(), down_rx=(), others=0.0, undetected=()):
-        self.t, self.rng, self.rx = 0.0, rng, T.Receiver()
+    def __init__(self, rng, block=0.0, damage=0.0, message=0.0, lock=0.0, two=None, down_tx=(), down_rx=(), others=0.0, undetected=(), think=0.0, agree=True, stop_tx=1e9, stop_rx=1e9):
+        self.t, self.rng = 0.0, rng
+        self.rx = T.Receiver(lambda *a: None if self.t < think else agree)
         self.p, self.damage, self.pm, self.lock, self.two = block, damage, message, lock, block if two is None else two
         self.down = {"tx": list(down_tx), "rx": list(down_rx)}
         self.others, self.queue, self.waits = others, [], []
         self.next = rng.exponential(1 / others) if others else 1e18
+        self.stop_at = stop_tx, stop_rx
         self.undetected, self.blocks, self.keyed, self.longest, self.ids = set(undetected), 0, 0.0, 0.0, 0.0
 
     def up(self, side, a, b=None):
         return not any(x < (a if b is None else b) and y > a for x, y in self.down[side])
+
+    def stop(self):
+        return self.t >= self.stop_at[0]
 
     def now(self):
         return self.t
@@ -63,12 +68,15 @@ class Air:
         t0 = self.t
         if not self.up("tx", t0):
             raise T.Gone
-        levels, n = T.read_head(head)[1:3]
+        levels, n = T.read_head(head[:10])[1:3]
+        if not levels:
+            levels = 4
         end = t0 + T.burst_seconds(levels, n)
         t = end - n * T.SYMBOLS[levels] / T.BAUD if n else end
         heard = self.rng.random() >= self.pm and self.up("rx", t0, t0 + 0.3)
         if heard:
-            self.rx.on_head(head, t0)
+            self.rx.stopped |= t0 >= self.stop_at[1]
+            heard = self.rx.on_head(head, t0, "A") is not None
         p = {4: self.p, 2: self.two}.get(levels, self.p)
         lost, short = False, False
         for b in blocks:
@@ -82,7 +90,7 @@ class Air:
                 continue
             if self.blocks in self.undetected:                  # a wrong byte that the block's own check does not see
                 i = int.from_bytes(b[:2], "big")
-                b = T.block(T.read_head(head)[0], i, b[4:-1] + bytes((b[-1] ^ 1,)))
+                b = T.block(head[0], i, b[4:-1] + bytes((b[-1] ^ 1,)))
             elif self.rng.random() < self.damage:
                 i = int(self.rng.integers(len(b)))
                 b = b[:i] + bytes((b[i] ^ int(self.rng.integers(1, 256)),)) + b[i + 1:]
@@ -108,7 +116,7 @@ def run(size, seed, levels=4, **kw):
     rng = np.random.default_rng(seed)
     data = rng.integers(0, 256, size).astype(np.uint8).tobytes()
     a = Air(rng, **kw)
-    what, turns, sent = T.send(a, data, seed % 256, levels)
+    what, turns, sent = T.send(a, data, seed % 256, levels, b"a name of some length.txt")
     right = a.rx.files == [data]
     assert all(f == data for f in a.rx.files), "a wrong file was called complete"
     assert what != "complete" or right, "complete, but it is not"
@@ -161,6 +169,11 @@ def cases():
                 line(f"{who} without USB for {s} s", size, **{"down_" + side: once(0.5, end, s)})
             line(f"{who} gone for good", size, **{"down_" + side: once(0.5, end, 1e6)})
         line("both without USB for 3 s, 2 % blocks, 2 % messages lost", size, block=0.02, message=0.02, down_tx=once(0.5, end, 3), down_rx=once(0.5, end, 3))
+        line("the user thinks for 20 s first", size, 50, think=20)
+        line("the user does not answer", size, 50, think=1e9)
+        line("the user says no after 20 s", size, 50, think=20, agree=False)
+        line("the sender's user stops after 5 s", size, 50, stop_tx=5)
+        line("the receiver's user stops after 5 s", size, 50, stop_rx=5)
         line("nothing comes through but the messages", size, 50, block=1.0)
         line("4 levels do not come through, 2 do", size, 50, block=1.0, two=0.02)
         for m in (2, 6, 20):

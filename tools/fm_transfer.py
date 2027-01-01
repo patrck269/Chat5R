@@ -3,13 +3,16 @@
 
 Three things go over the air:
   HEAD    an STRD message to the station, so with both callsigns. "So many blocks follow at once in fast data, of this file." It starts a transfer,
-          goes before every burst of blocks, and with 0 blocks it asks how things stand.
-  blocks  right after the HEAD in the same transmission: 2 bytes number, 2 bytes CRC-16 (begun with the transfer's id), 235 bytes of the file
+          goes before every burst of blocks, and with 0 blocks it asks how things stand; then it also carries the file's name.
+  blocks  right after the HEAD, in fast data: 2 bytes number, 2 bytes CRC-16 (begun with the transfer's id), 235 bytes of the file
   REPORT  an STRD message back after every HEAD and its blocks: all blocks below this one are here, and which of those after it
 Every REPORT tells the whole state, so it does not matter which one is lost. The sender leads; the receiver speaks only when spoken to.
+Nothing is received before the receiving computer's user has agreed to this file from this station. Name and size come from the air and are not trusted.
 SPDX-License-Identifier: Apache-2.0 """
 import binascii
+import re
 import struct
+import unicodedata
 import zlib
 
 DATA = 235                      # bytes of the file in a block
@@ -19,7 +22,12 @@ WINDOW = 128                    # blocks from the first missing one on that may 
 SYMBOLS = {2: 2056, 4: 1036}    # of a block, with the mark after it
 BAUD, TRAIN, LEAD = 9600, 352, 0.45
 ASK, ASK_LATER, GIVE_UP, FORGET = 3, 5.0, 60.0, 90.0        # questions at once; s between later ones; sender without an answer; receiver without a HEAD
+ASK_USER = 120.0                # s the sender waits for the other user's answer
+MOST_BYTES = 1 << 20            # larger files are refused without asking
 GOING, COMPLETE, WRONG, REFUSED = range(4)
+ASKING = 0x3FFF                 # first missing block of a REPORT: its user has not answered yet
+ANSWER = 0x80                   # in a REPORT's first byte: the radio sends it at once
+NAME = 60                       # bytes
 
 HEAD = ">BBBIHB"                # id, levels (0: stop), blocks that follow, CRC-32, size
 
@@ -38,6 +46,15 @@ def read_head(b):
     return no, levels, n, hi << 8 | lo, crc
 
 
+def safe_name(raw):
+    """a name from the air -> one that is harmless as a file's name in a folder of its own"""
+    s = unicodedata.normalize("NFC", raw.decode("utf-8", "replace")).replace("\\", "/").rsplit("/", 1)[-1]
+    s = "".join("_" if c in '<>:"|?*\ufffd' else c for c in s if unicodedata.category(c)[0] != "C").strip(" .")
+    if re.match(r"(?i)(con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)\s*(\.|$)", s):
+        s = "_" + s
+    return s[:80].strip(" .") or "file"
+
+
 def block(no, i, data):
     h = struct.pack(">H", i)
     return h + struct.pack(">H", binascii.crc_hqx(h + data, 0xFFFF ^ no)) + data
@@ -52,26 +69,50 @@ def most(levels):
 
 
 class Receiver:
-    def __init__(self):
+    """ask(station, name, size) -> True, False, or None while the user has not answered; asked again at every HEAD, so it must return at once"""
+
+    def __init__(self, ask=lambda station, name, size: True):
+        self.ask, self.stopped = ask, False
         self.key = self.have = None
         self.last = -1e9
         self.files = []
 
-    def on_head(self, b, now):
-        """-> True: blocks follow. The answer is due at their end"""
-        no, levels, n, size, crc = read_head(b)
-        if self.key != (size, crc):
-            if self.have is not None and now - self.last < FORGET and levels:
-                self.answer = bytes((no, REFUSED << 6, 0))      # busy with another file
-                return False
-            self.key, self.have, self.state = (size, crc), {}, GOING
+    def refuse(self, no):
+        self.answer = struct.pack(">BH", no | ANSWER, REFUSED << 14)
+        return False
+
+    def on_head(self, b, now, station="?"):
+        """-> how many blocks follow. The answer is due at their end"""
+        if len(b) < struct.calcsize(HEAD) or b[0] & ANSWER:
+            return None                                         # not a HEAD: no answer either
+        no, levels, n, size, crc = read_head(b[:struct.calcsize(HEAD)])
+        key = station, size, crc
+        if self.key != key:
+            if not levels:
+                return None                                     # the end of something unknown
+            if self.have is not None and now - self.last < FORGET or levels not in SYMBOLS or not 0 < size <= MOST_BYTES:
+                return self.refuse(no)                          # busy with another file, or not possible
+            self.key, self.have, self.state, self.stopped, self.agreed = key, {}, GOING, False, None
+            self.name = safe_name(b[struct.calcsize(HEAD):])
         elif self.state == WRONG:
             self.state = GOING                                  # from the beginning
         self.no, self.last, self.count = no, now, -(-size // DATA)
         if not levels:
-            self.have = None                                    # the sender stops
+            self.have = self.key = None                         # the sender stops
+            return None
         self.answer = None
-        return n > 0
+        if self.state == GOING and not self.agreed:
+            self.agreed = self.ask(station, self.name, size)
+            if self.agreed is None:
+                self.answer = struct.pack(">BH", no | ANSWER, ASKING)
+                return 0
+        if self.stopped or self.state == GOING and not self.agreed:
+            self.have = None                                    # stays refused: the same file is not asked about again and again
+            self.agreed = False
+            return self.refuse(no)
+        if self.state == GOING and self.have is None:
+            self.have = {}
+        return n
 
     def on_block(self, b):
         i = struct.unpack(">H", b[:2])[0]
@@ -82,8 +123,8 @@ class Receiver:
         if self.answer:
             return self.answer
         if self.state == GOING and self.have is not None and len(self.have) == self.count:
-            f = b"".join(self.have[i] for i in range(self.count))[:self.key[0]]
-            if zlib.crc32(f) == self.key[1]:
+            f = b"".join(self.have[i] for i in range(self.count))[:self.key[1]]
+            if zlib.crc32(f) == self.key[2]:
                 self.files.append(f)
                 self.state = COMPLETE
             else:
@@ -95,7 +136,7 @@ class Receiver:
         for i in have:
             if i > base:
                 bits[(i - base - 1) >> 3] |= 1 << (i - base - 1 & 7)
-        return struct.pack(">BH", self.no, self.state << 14 | base) + bytes(bits).rstrip(b"\0")
+        return struct.pack(">BH", self.no | ANSWER, self.state << 14 | base) + bytes(bits).rstrip(b"\0")
 
     def closed(self, now):
         """nothing open: the file is complete, or the sender was not heard for so long"""
@@ -106,27 +147,33 @@ class Gone(Exception):
     """the computer has lost its radio"""
 
 
-def send(io, data, no, levels=4):
-    """io: now(), air(head, blocks) -> report or None, wait(s), clear(s) waits for a clear channel, port(s) waits for the radio to come back -> bool.
+def send(io, data, no, levels=4, name=b""):
+    """io: now(), air(head, blocks) -> report or None, wait(s), clear(s) waits for a clear channel, port(s) waits for the radio to come back -> bool,
+    stop() -> True: the user does not want any more.
     -> (what happened, transmissions, blocks sent)"""
     size, crc = len(data), zlib.crc32(data)
     count = -(-size // DATA)
     missing, now = list(range(count)), []                       # the first HEAD only asks whether anybody is there and wants it
-    heard, met, quick = io.now(), False, True
+    no &= 127
+    start = heard = io.now()
+    met, quick = False, True
     asked = sent = turns = wrong = empty = 0
     while True:
         r = None
         try:
+            if io.stop():
+                io.air(head(no, 0, 0, size, crc), [])
+                return "stopped", turns, sent
             if not quick:
                 io.clear(GAP)
             turns += 1
             sent += len(now)
-            r = io.air(head(no, levels, len(now), size, crc), [block(no, i, data[i * DATA:(i + 1) * DATA].ljust(DATA, b"\0")) for i in now])
+            r = io.air(head(no, levels, len(now), size, crc) + (b"" if now else name[:NAME]), [block(no, i, data[i * DATA:(i + 1) * DATA].ljust(DATA, b"\0")) for i in now])
         except Gone:
             if not io.port(GIVE_UP):
                 return "the radio is gone", turns, sent
         quick = False
-        if r is None or r[0] != no:
+        if r is None or len(r) < 3 or r[0] != no | ANSWER:
             if io.now() - heard > GIVE_UP:
                 return "no answer", turns, sent
             if asked >= ASK:
@@ -140,6 +187,13 @@ def send(io, data, no, levels=4):
             return "complete", turns, sent
         if state == REFUSED:
             return "refused", turns, sent
+        if state == GOING and base == ASKING:
+            if io.now() - start > ASK_USER:
+                return "the other user did not answer", turns, sent
+            heard, asked = io.now(), 0
+            io.wait(ASK_LATER)
+            now = []
+            continue
         if state == WRONG:
             wrong += 1
             if wrong == 2:

@@ -40,7 +40,8 @@ K5_FLAGS=(ENABLE_CHAT5R=1
 
 build_core() {
   make -C "$DST/core/test" -s && "$DST/core/test/test_vectors" && "$DST/core/test/test_vectors_combine" &&
-    "$DST/core/test/test_vectors_strd" && "$DST/core/test/test_xtal"
+    "$DST/core/test/test_vectors_strd" && "$DST/core/test/test_xtal" &&
+    "$DST/core/test/test_data"
 }
 
 build_k5() {

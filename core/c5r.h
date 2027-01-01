@@ -24,7 +24,7 @@
 #define C5R_MAX_WORDS 68             /* payload Golay words, max */
 #define C5R_SSID_ANY 15
 
-enum { C5R_TEXT = 0, C5R_ACK = 1, C5R_PING = 2, C5R_PONG = 3, C5R_TIME = 4 };
+enum { C5R_TEXT = 0, C5R_ACK = 1, C5R_PING = 2, C5R_PONG = 3, C5R_TIME = 4, C5R_FILE = 5 /* about a file, between two computers */ };
 enum { C5R_ENC_RAW = 0, C5R_ENC_PACK7 = 1, C5R_ENC_HUFF = 2 };
 
 /* Station name as two base-40 halves: hi = characters 0-4, lo = characters 5-9 (each
@@ -212,6 +212,13 @@ void c5r_link_set_rpt(uint8_t on);
 /* ---- host line protocol ---- */
 void c5r_line_rx(uint8_t byte);
 void c5r_line_msg(const c5r_hdr_t *h, const char *text);
+#ifdef C5R_DATA
+/* Messages about a file (C5R_FILE), made and read by the computers: hex from and to the host, STRD only, no ACK.
+ * Top bit of the first byte: an answer, goes out at once on a clear channel. */
+#define C5R_MAX_DATA 72
+int c5r_link_data(c5r_call_t dst, uint8_t dst_ssid, const char *hex);
+void c5r_line_data(const c5r_hdr_t *h, const uint8_t *payload);
+#endif
 void c5r_line_status(uint8_t status, uint8_t id, c5r_call_t call, uint8_t ssid);
 void c5r_line_synct(const c5r_hdr_t *h);
 /* Build a reply line for the host: begin with a prefix, add text and decimal numbers, end

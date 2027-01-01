@@ -295,6 +295,10 @@ static int queue(const c5r_hdr_t *h, const uint8_t *payload)
     out.speed = c5r_speed_now();
     if (h->type == C5R_TIME && !c5r_rpt)
         out.speed = SPD_FIRST;          /* whatever the user's choice */
+#ifdef C5R_DATA
+    if (h->type == C5R_FILE)
+        out.speed = C5R_SPD_STRD;
+#endif
 #endif
     start_access();
     return out.h.id;
@@ -326,6 +330,29 @@ int c5r_link_send(c5r_call_t dst, uint8_t dst_ssid, const char *text)
     fill_src(&h, dst, dst_ssid);
     return queue(&h, 0);
 }
+
+#ifdef C5R_DATA
+static uint8_t nibble(char c)
+{
+    return (uint8_t)(c > '9' ? c - 'A' + 10 : c - '0') & 15u;
+}
+
+int c5r_link_data(c5r_call_t dst, uint8_t dst_ssid, const char *hex)
+{
+    c5r_hdr_t h;
+    if (out.state != O_IDLE || c5r_rpt)
+        return C5R_ERR_QFULL;
+    memset(&h, 0, sizeof h);
+    for (; hex[0] && hex[1]; hex += 2) {
+        if (h.len == C5R_MAX_DATA)
+            return C5R_ERR_TOOLONG;
+        out.payload[h.len++] = (uint8_t)(nibble(hex[0]) << 4 | nibble(hex[1]));
+    }
+    h.type = C5R_FILE;
+    fill_src(&h, dst, dst_ssid);
+    return queue(&h, 0);
+}
+#endif
 
 int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid)
 {
@@ -605,6 +632,10 @@ static uint32_t busylim_ms(void)
  * on together send it together. Legacy keeps the waits of section 4, for repeaters. */
 static uint8_t at_once(void)
 {
+#ifdef C5R_DATA
+    if (out.h.type == C5R_FILE && out.payload[0] & 0x80u)
+        return !c5r_port_channel_busy();
+#endif
 #ifdef C5R_FAST
     return c5r_trim && out.speed != C5R_SPD_LEGACY && out.h.type != C5R_TIME && quiet_ms >= QUIET_MS;
 #else
@@ -1155,6 +1186,12 @@ void c5r_link_on_frame(uint8_t *frame, uint16_t len)
     case C5R_TEXT:
     case C5R_TIME:
         break;
+#ifdef C5R_DATA
+    case C5R_FILE:
+        if (directed && lr_msg && h.len <= C5R_MAX_DATA)
+            c5r_line_data(&h, payload);
+        return;
+#endif
     default:
         return;
     }

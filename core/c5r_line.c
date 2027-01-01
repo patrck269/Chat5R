@@ -220,6 +220,14 @@ static void dispatch(char *line)
             return;
         }
         reply_queued(c5r_link_ping(call, ssid));
+#ifdef C5R_DATA
+    } else if (cmd_is(line, "DATA")) {
+        if (c5r_addr_parse(args, &call, &ssid, &used) || args[used] != ' ') {
+            reply_err("BADCALL");
+            return;
+        }
+        reply_queued(c5r_link_data(call, ssid, args + used + 1));
+#endif
     } else if (cmd_is(line, "CLOCK")) {
         char *v = args;
         while (*v && *v != ' ')
@@ -339,6 +347,22 @@ void c5r_line_msg(const c5r_hdr_t *h, const char *text)
     c5r_o_str(text);
     c5r_o_end();
 }
+
+#ifdef C5R_DATA
+void c5r_line_data(const c5r_hdr_t *h, const uint8_t *p)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    uint8_t i;
+    c5r_o_begin("!DATA ");
+    o_addr(h->src, h->src_ssid);
+    c5r_o_str(" ");
+    for (i = 0; i < h->len; i++) {
+        obuf[olen++] = hx[p[i] >> 4];
+        obuf[olen++] = hx[p[i] & 15];
+    }
+    c5r_o_end();
+}
+#endif
 
 #ifndef C5R_NO_TRACE
 void c5r_line_synct(const c5r_hdr_t *h)

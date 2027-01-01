@@ -308,10 +308,10 @@ enum { SEARCH, PEAK, TRAIN, DATA, MARKS };
 #include "c5r_wave_taps.h"
 /* learning: error x sample / 2^.. */
 #ifndef MU_TRAIN
-#define MU_TRAIN 6
+#define MU_TRAIN 5
 #endif
 #ifndef MU_DATA
-#define MU_DATA 8
+#define MU_DATA 7
 #endif
 /* following the sender's clock: how much of (error x slope) moves the instant, / 256, and the rate, / 1024 */
 #ifndef TAU_TRAIN
