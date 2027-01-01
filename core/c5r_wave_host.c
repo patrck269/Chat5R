@@ -4,37 +4,58 @@
 
 void c5r_wvh_init(c5r_wvh_t *h, uint8_t levels, uint32_t clock, uint16_t cycles)
 {
-    memset(h, 0, sizeof *h);
-    c5r_rs_init(0);
-    c5r_wv_rx_init(&h->rx, levels, C5R_WV_FRAME);
     /* the radio's samples a second / ours = clock x 1000 / 65536 / cycles / 38400 */
-    h->step = h->inc = (uint32_t)((uint64_t)clock * 256000u / ((uint64_t)cycles * C5R_WVH_RATE));
+    const int32_t step = (int32_t)((uint64_t)clock * 256000u / ((uint64_t)cycles * C5R_WVH_RATE));
+    int8_t i;
+    memset(h, 0, sizeof *h);
+    h->end = C5R_WVH_LANES;
+    c5r_rs_init(0);
+    for (i = 0; i < C5R_WVH_LANES; i++) {
+        c5r_wvh_lane_t *const l = &h->lane[i];
+        c5r_wv_rx_init(&l->rx, levels, C5R_WV_FRAME);
+        l->step = l->inc = (uint32_t)(step + step / (1000000 / C5R_WVH_LANE) * (i - C5R_WVH_LANES / 2));
+    }
+}
+
+/* 32 of our samples are ready; 1: this lane has read its first block */
+static uint8_t work(c5r_wvh_lane_t *l, uint8_t alone, c5r_wvh_got got, void *ctx)
+{
+    uint8_t good = 0;
+    l->n = 0;
+    c5r_wv_in(&l->rx, l->out, 32);
+    for (;;) {
+        const uint8_t e = c5r_wv_rx(&l->rx);
+        if (e == C5R_WV_NONE)
+            break;
+        if (e == C5R_WV_GOT) {
+            const int8_t fixed = c5r_rs_decode(l->rx.buf, C5R_WV_FRAME);
+            good |= fixed >= 0;
+            if (alone || good)
+                got(ctx, l->rx.buf, fixed, l->rx.slips, (uint16_t)(l->rx.err >> 10));
+        }
+    }
+    l->inc = l->step + (uint32_t)(c5r_wv_trim(&l->rx, 32) * 8);     /* 1/65536 sample spread over the next 32 */
+    return good;
 }
 
 void c5r_wvh_in(c5r_wvh_t *h, const uint16_t *s, uint32_t n, c5r_wvh_got got, void *ctx)
 {
-    h->in += n;
     for (; n; n--, s++) {
-        const int32_t x = *s & 0xFFFu, d = x - h->last;
-        for (; h->pos < 1u << 24; h->pos += h->inc) {
-            h->out[h->n++] = (uint16_t)(h->last + ((d * (int32_t)(h->pos >> 12) + 2048) >> 12));
-            if (h->n < 32u)
-                continue;
-            h->n = 0;
-            c5r_wv_in(&h->rx, h->out, 32);
-            for (;;) {
-                const uint8_t e = c5r_wv_rx(&h->rx);
-                if (e == C5R_WV_NONE)
-                    break;
-                if (e == C5R_WV_GOT) {
-                    const int8_t fixed = c5r_rs_decode(h->rx.buf, C5R_WV_FRAME);
-                    got(ctx, h->rx.buf, fixed, h->rx.slips, (uint16_t)(h->rx.err >> 10));
+        const int32_t x = *s & 0xFFFu;
+        uint8_t i;
+        for (i = h->first; i < h->end; i++) {
+            c5r_wvh_lane_t *const l = &h->lane[i];
+            const int32_t d = x - l->last;
+            for (; l->pos < 1u << 24; l->pos += l->inc) {
+                l->out[l->n++] = (uint16_t)(l->last + ((d * (int32_t)(l->pos >> 12) + 2048) >> 12));
+                if (l->n == 32u && work(l, h->end - h->first == 1, got, ctx)) {
+                    h->first = i;
+                    h->end = (uint8_t)(i + 1u);
                 }
             }
-            h->inc = h->step + (uint32_t)(c5r_wv_trim(&h->rx, 32) * 8);     /* 1/65536 sample spread over the next 32 */
+            l->pos -= 1u << 24;
+            l->last = (uint16_t)x;
         }
-        h->pos -= 1u << 24;
-        h->last = (uint16_t)x;
     }
 }
 
@@ -46,9 +67,9 @@ static uint32_t put(uint8_t *out, uint32_t at, uint8_t v)
 
 uint32_t c5r_wvh_head(uint8_t levels, uint8_t *out, uint32_t at)
 {
-    uint16_t i;
+    uint16_t i, s;
     for (i = 0; i < C5R_WV_HEAD; i++)
-        at = put(out, at, c5r_wv_head(levels, i));
+        at = put(out, at, c5r_wv_head(levels, i, &s));
     return at;
 }
 

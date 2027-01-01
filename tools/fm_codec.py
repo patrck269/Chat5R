@@ -30,7 +30,7 @@ class Decoder:
     def __init__(self, lib, levels, clock, cycles=CYCLES):
         self.levels = levels
         self.lib, self.got = lib, []            # (data or None, wrong bytes put right, wrong symbols in the mark, error)
-        self.state = C.create_string_buffer(8192)
+        self.state = C.create_string_buffer(16384)
         lib.c5r_wvh_init(self.state, levels, clock, cycles)
         self.call = GOT(lambda _, d, fixed, slips, err: self.got.append((C.string_at(d, DATA) if fixed >= 0 else None, fixed, slips, err / 1024)))
 

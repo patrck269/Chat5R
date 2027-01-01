@@ -174,6 +174,7 @@ def cases():
         line("the user says no after 20 s", size, 50, think=20, agree=False)
         line("the sender's user stops after 5 s", size, 50, stop_tx=5)
         line("the receiver's user stops after 5 s", size, 50, stop_rx=5)
+        line("nobody there, or a radio without this", size, 50, message=1.0)
         line("nothing comes through but the messages", size, 50, block=1.0)
         line("4 levels do not come through, 2 do", size, 50, block=1.0, two=0.02)
         for m in (2, 6, 20):

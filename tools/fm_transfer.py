@@ -24,6 +24,7 @@ BAUD, TRAIN, LEAD = 9600, 352, 0.45
 ASK, ASK_LATER, GIVE_UP, FORGET = 3, 5.0, 60.0, 90.0        # questions at once; s between later ones; sender without an answer; receiver without a HEAD
 ASK_USER = 120.0                # s the sender waits for the other user's answer
 MOST_BYTES = 1 << 20            # larger files are refused without asking
+NOBODY = 12.0                   # s of questions if that station has never answered: it has no such firmware, no app or no computer
 GOING, COMPLETE, WRONG, REFUSED = range(4)
 ASKING = 0x3FFF                 # first missing block of a REPORT: its user has not answered yet
 ANSWER = 0x80                   # in a REPORT's first byte: the radio sends it at once
@@ -172,9 +173,10 @@ def send(io, data, no, levels=4, name=b""):
         except Gone:
             if not io.port(GIVE_UP):
                 return "the radio is gone", turns, sent
+            heard = io.now()                                    # nobody could have been heard meanwhile
         quick = False
         if r is None or len(r) < 3 or r[0] != no | ANSWER:
-            if io.now() - heard > GIVE_UP:
+            if io.now() - heard > (GIVE_UP if met else NOBODY):
                 return "no answer", turns, sent
             if asked >= ASK:
                 io.wait(ASK_LATER)

@@ -19,7 +19,7 @@
 #endif
 
 /* Level (0 to m - 1) of symbol i of the head (from the training part's first one on in their order), and of a mark */
-uint8_t c5r_wv_head(uint8_t m, uint16_t i);
+uint8_t c5r_wv_head(uint8_t m, uint16_t i, uint16_t *s);      /* s: kept by the caller from one to the next */
 uint8_t c5r_wv_mark(uint8_t m, uint16_t i);
 /* Symbols that carry n bytes: n must fill whole groups (m = 2, 4: 1, 6: 5, 8: 3 bytes) */
 uint16_t c5r_wv_symbols(uint8_t m, uint16_t n);
@@ -48,6 +48,7 @@ typedef struct {
     uint16_t rd;
     uint8_t m, state, raw;
     uint16_t k;                     /* symbols of this state done */
+    uint16_t pn;                    /* for c5r_wv_head */
     uint16_t need;                  /* bytes a frame has */
     uint16_t bytes;                 /* of this frame */
     int32_t sum;                    /* of |x| over the sync's length */

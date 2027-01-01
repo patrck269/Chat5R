@@ -21,9 +21,8 @@ static const uint8_t SYNC[8] = {0xF6, 0x0C, 0xD2, 0x4E, 0x8F, 0x8A, 0xD6, 0x70};
 #define SYNC_BIT(k) (SYNC[(k) >> 3] >> (7u - ((k) & 7u)) & 1u)
 static const uint16_t MARK = 0xD28B;
 
-uint8_t c5r_wv_head(uint8_t m, uint16_t i)
+uint8_t c5r_wv_head(uint8_t m, uint16_t i, uint16_t *s)
 {
-    static uint16_t s;
     if (i < C5R_WV_LEAD)
         return i & 1u ? (uint8_t)(m - 1u) : 0;
     i = (uint16_t)(i - C5R_WV_LEAD);
@@ -31,11 +30,11 @@ uint8_t c5r_wv_head(uint8_t m, uint16_t i)
         return SYNC_BIT(i) ? (uint8_t)(m - 1u) : 0;
     i = (uint16_t)(i - C5R_WV_SYNC);
     if (i == 0)
-        s = 0x2A5B;
+        *s = 0x2A5B;
     {
         uint8_t v = 0, k;
         for (k = 0; k < 5; k++)
-            v = (uint8_t)(v << 1 | pn_bit(&s));
+            v = (uint8_t)(v << 1 | pn_bit(s));
         return (uint8_t)(v * m >> 5);
     }
 }
@@ -479,7 +478,7 @@ uint8_t c5r_wv_rx(c5r_wv_rx_t *r)
             r->rd = at;
             if (r->state == TRAIN) {
                 {
-                    const int8_t v = (int8_t)c5r_wv_head(r->m, (uint16_t)(C5R_WV_LEAD + C5R_WV_SYNC + r->k));
+                    const int8_t v = (int8_t)c5r_wv_head(r->m, (uint16_t)(C5R_WV_LEAD + C5R_WV_SYNC + r->k), &r->pn);
 #ifdef TRAIN_KNOWN                                              /* test: would fewer do? */
                     symbol(r, at, r->k < TRAIN_KNOWN ? v : -1);
 #else
