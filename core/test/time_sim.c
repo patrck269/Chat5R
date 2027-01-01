@@ -20,6 +20,7 @@ typedef struct {
     const char *(*cmd)(uint32_t, const char *);
     uint32_t (*get)(uint32_t, int);
     void (*allow)(uint8_t);
+    void (*crystal)(uint32_t);
     void (*retune)(void);
     /* the world's view */
     double ppm, wander, boot;       /* oscillator; slow change of it over an hour; local ms at 0 */
@@ -35,6 +36,7 @@ typedef struct {
 static st_t S[MAX];
 static int N, link_ok[MAX][MAX], failures;
 static double now, loss;
+static double crystal;               /* CRYSTAL=ppm: clocks from crystals, up to so far off; 0: processors' oscillators */
 static int watch;                   /* look at the first so many stations only; 0: all */
 
 static double frand(void) { return rand() / (RAND_MAX + 1.0); }
@@ -59,7 +61,7 @@ static void load(st_t *s, int i)
     }
     remove(so);
 #define GET(x) *(void **)&s->x = dlsym(h, "st_" #x)
-    GET(init); GET(tick); GET(frame); GET(done); GET(rx); GET(cmd); GET(get); GET(allow); GET(retune);
+    GET(init); GET(tick); GET(frame); GET(done); GET(rx); GET(cmd); GET(get); GET(allow); GET(crystal); GET(retune);
 }
 
 static void begin(int n, const double *ppm, double lost)
@@ -70,8 +72,8 @@ static void begin(int n, const double *ppm, double lost)
     loss = lost;
     for (i = 0; i < n; i++) {
         st_t *s = &S[i];
-        s->ppm = ppm[i];
-        s->wander = 30 * (frand() - .5);
+        s->ppm = crystal > 0 ? (ppm[i] > 0 ? 1 : -1) * crystal * (1 - .3 * frand()) : ppm[i];
+        s->wander = crystal > 0 ? 0 : 30 * (frand() - .5);
         s->boot = floor(frand() * 20000);
         s->ssid = (uint8_t)(i + 1);
         s->on = 1;
@@ -83,6 +85,8 @@ static void begin(int n, const double *ppm, double lost)
         s->sent = s->sent_time = 0;
         s->air = 0;
         s->init(s->ssid, local(s, 0), (uint16_t)rand());
+        if (crystal > 0)
+            s->crystal(local(s, 0));
         s->allow(1);
         for (j = 0; j < n; j++)
             link_ok[i][j] = i != j;
@@ -205,6 +209,40 @@ static void expect(int ok, const char *what)
         printf("    *** FAILED: %s\n", what);
     }
 }
+/* A computer connects `off` ms beside everybody's time of day, at the last of n stations, which may (`may`) or may not send a
+ * TIME nobody asked for; a CQ every `chat` minutes by turns (0: none). Seconds until all are within 100 ms of the computer for
+ * the first time, -1: not within an hour; *own: transmissions of its station in the hour; *out: % of the time after that in
+ * which somebody is further off, *far: by how much at most, ms. */
+static double settle(int n, const double *ppm, double lost, int may, double off, int chat, int *own, double *out, double *far)
+{
+    double good = -1, t0;
+    int bad = 0;
+    int i, k, first;
+    begin(n, ppm, lost);
+    for (i = 0; i < n; i++) S[i].cmd(local(&S[i], 0), "!CLOCK TOD 36000000");
+    run(1, 1); S[0].cmd(local(&S[0], now), "!CQ hello"); run(6, 6); S[0].cmd(local(&S[0], now), "!CQ hello");
+    run(10 + 3 * frand(), 1e9);
+    S[n - 1].allow((uint8_t)may);
+    S[n - 1].host_off = off; S[n - 1].host_next = now;
+    first = S[n - 1].sent;
+    t0 = now;
+    for (k = 1; k <= 3600; k++) {
+        double e = 0;
+        if (chat && k % (60 * chat) == 0) {
+            i = k / (60 * chat) % n;
+            S[i].cmd(local(&S[i], now), "!CQ hi");
+        }
+        run((t0 + k * 1e3) / 60e3, 1e9);
+        for (i = 0; i < n; i++) e = fmax(e, fabs(wrap(S[i].get(local(&S[i], now), 1) - tod_true(now) - off, DAY)));
+        if (good < 0 && e < 100) good = k, *far = 0;
+        else if (good >= 0) bad += e >= 100, *far = fmax(*far, e);
+    }
+    *own = S[n - 1].sent - first;
+    *out = good < 0 ? 100 : 100. * bad / (3601 - good);
+    return good;
+}
+static int up(const void *a, const void *b) { const double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
+
 static void greet(void) { S[0].cmd(local(&S[0], now), "!CQ hello"); }
 
 int main(int argc, char **argv)
@@ -213,6 +251,8 @@ int main(int argc, char **argv)
     int i, k, n;
     worst_t w;
     srand(5);
+    if (getenv("CRYSTAL"))
+        crystal = atof(getenv("CRYSTAL"));
     for (i = 0; i < MAX; i++)
         load(&S[i], i);
 
@@ -231,6 +271,51 @@ int main(int argc, char **argv)
             if (getenv("NOPC"))
                 for (i = 0; i < n; i++) printf(" %7d", (int)(S[i].get(local(&S[i], now), 0) - S[0].get(local(&S[0], now), 0)));
             printf("\n");
+        }
+        return 0;
+    }
+    if (argc == 2) {                                    /* time_sim <runs>: how soon the others have the computer's time */
+        static const double OFF[] = {-30000, 30000};
+        const int runs = atoi(argv[1]);
+        int may, chat, o, l, own;
+        for (l = 0; l < 2; l++) for (chat = 0; chat < 2; chat++) for (o = 0; o < 2; o++) for (may = 1; may >= 0; may--) for (n = 2; n <= 6; n += 2) {
+            double t[1000], f[1000], sum = 0, outs = 0, out, far = 0;
+            int never = 0, m = 0;
+            for (k = 0; k < runs && k < 1000; k++) {
+                const double x = settle(n, n == 2 ? P2 : n == 4 ? P4 : P6, l * .3, may, OFF[o], chat * 2, &own, &out, &far);
+                sum += own;
+                outs += out;
+                if (x < 0) never++; else { f[m] = far; t[m++] = x; }
+            }
+            qsort(t, (size_t)m, sizeof *t, up);
+            qsort(f, (size_t)m, sizeof *f, up);
+            printf("%2d %% lost, %s, 30 s %s, %s, %d stations: within 100 ms after %4.0f s (half), %4.0f (90 %%), %4.0f (all), never %d;"
+                   " later outside %4.1f %% of the time, at most %4.0f ms (half), %4.0f (90 %%); sends %.0f an hour\n", l * 30,
+                   chat ? "CQ every 2 min" : "no chat", o ? "ahead" : "behind", may ? "may send" : "only answers", n, t[m / 2], t[m * 9 / 10],
+                   t[m - 1], never, outs / runs, f[m / 2], f[m * 9 / 10], sum / runs);
+            fflush(stdout);
+        }
+        return 0;
+    }
+    if (getenv("BREAK")) {                              /* BREAK=ms: every 20 minutes one station has been busy and is up to so far off; TELL=1: it then says its time */
+        const double most = atof(getenv("BREAK"));
+        for (n = 2; n <= 6; n += 2) for (k = 0; k < 2; k++) {
+            double out = 0, far = 0, secs = 0;
+            int q;
+            for (q = 0; q < 10; q++) {
+                begin(n, n == 2 ? P2 : n == 4 ? P4 : P6, k * .3);
+                run(1, 1); greet(); run(6, 6); greet();
+                for (i = 0; i < 3 * 3600; i++) {
+                    if (i % 1200 == 600) {
+                        st_t *s = &S[rand() % n];
+                        s->boot += most * (2 * frand() - 1);
+                        if (getenv("TELL")) s->cmd(local(s, now), "!CLOCK SYNC");
+                    }
+                    w = run(now / 60e3 + 1 / 60., 0);
+                    far = fmax(far, w.shared); out += w.shared > 100; secs++;
+                }
+            }
+            printf("  %d stations, %2d %% lost, breaks: more than 100 ms apart %5.2f %% of the time, at most %4.0f ms; %4.1f transmissions an hour\n", n, k * 30, 100 * out / secs, far, sent() / 3.1);
         }
         return 0;
     }

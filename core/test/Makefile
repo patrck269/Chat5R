@@ -26,7 +26,7 @@ test_xtal: test_xtal.c ../c5r_xtal.c ../c5r_xtal.h ../c5r_strd.h $(CORE)
 
 # clocks of several stations, a few seconds for some days of simulated time
 time_sim: time_sim.c time_station.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_port.h
-	$(CC) $(CFLAGS) -DC5R_STRD -DC5R_TEST_BUILD -fPIC -shared -o time_station.so time_station.c $(CORE)
+	$(CC) $(CFLAGS) -DC5R_STRD -DC5R_XTAL -DC5R_TEST_BUILD $(TIME_SIM) -fPIC -shared -o time_station.so time_station.c $(CORE)
 	$(CC) -O2 -Wall -Wextra -Werror -o $@ time_sim.c -ldl -lm
 
 clean:

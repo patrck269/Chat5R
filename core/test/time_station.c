@@ -89,5 +89,6 @@ uint32_t st_get(uint32_t local, int what)
     t = c5r_tod_ms(&a, &s, &h);
     return what == 0 ? c5r_clock() : what == 1 ? t : what == 2 ? a : what == 3 ? s : h;
 }
+void st_crystal(uint32_t local) { ms = local; c5r_clock_crystal(); }
 void st_allow(uint8_t yes) { allowed = yes; }
 void st_retune(void) { c5r_link_retuned(); }

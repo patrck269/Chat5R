@@ -175,7 +175,7 @@ uint32_t c5r_clock_at(uint32_t local);
  * was measured over 5 minutes; set it after c5r_link_init. */
 int16_t c5r_rate_get(void);
 void c5r_rate_set(int16_t rate);
-/* c5r_port_ms() counts by a crystal from now on: other crystals are within 30 ppm of it */
+/* c5r_port_ms() counts by a crystal from now on: others set the offset, none teaches us a rate */
 void c5r_clock_crystal(void);
 /* Time of day (spec 4.1), learned from TIME frames: minute of the day 0-1439, or C5R_TOD_NONE */
 #define C5R_TOD_NONE 0xFFFFu

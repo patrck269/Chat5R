@@ -42,7 +42,9 @@
 #define HDR_TOL_MS 50               /* header time: answer a sender behind by more than this */
 #define HDR_WIN_MS 2000             /* header time: used within +-2 s (16 bits wrap at 65.536 s) */
 #define TIME_BOOT_MS 30000UL        /* send one TIME if none heard this long after power-on */
+#ifndef TIME_EVERY_MS
 #define TIME_EVERY_MS 180000UL      /* STRD: a TIME at least this often where others are (spec 4.1) */
+#endif
 #define TIME_PEER_MS 1800000UL      /* .. others: somebody heard on this channel within this */
 #define AUTH_STEP_MS 90000UL        /* unit of the age of a host's time; it ends at C5R_NO_AUTH of them */
 #define AUTH_SAME_MS 135000L        /* settings closer together than this count as one: ages are rounded */
@@ -51,7 +53,6 @@
 #define RATE_MIN_MS 20000           /* learn the clock rate over at least this span */
 #define RATE_SPAN_MAX (1UL << 25)   /* 9.3 h: measure from a new base beyond (32-bit math) */
 #define RATE_MAX 8389               /* +-8000 ppm, in units of 2^-20 */
-#define CRYSTAL_RATE_MAX 32         /* +-30 ppm */
 #define RATE_Q_MAX 255900           /* 256 ms steps: rate x q stays within 32 bits (18 h) */
 #define RATE_KEEP_MS 300000UL       /* a rate learned over this span is worth keeping */
 #define RPT_ANSWER_MS 30000UL       /* repeater mode: drop an ACK/PONG busy this long */
@@ -104,9 +105,7 @@ static uint32_t tx_ref;
 static uint32_t anchor;             /* local ms of the last TIME received */
 static uint32_t base_local, base_shared; /* local and shared ms the rate is measured from */
 #ifdef C5R_XTAL
-static int32_t rate_max = RATE_MAX;
-#else
-#define rate_max RATE_MAX
+static uint8_t crystal;             /* the port counts by a crystal: nobody teaches us a rate */
 #endif
 static int32_t rate;                /* clock rate correction, units of 2^-20 (0.95 ppm) */
 #ifdef C5R_STRD
@@ -198,7 +197,7 @@ void c5r_link_init(c5r_call_t call, uint8_t ssid)
     c5r_tod_valid = 0;
     rate = 0;
 #ifdef C5R_XTAL
-    rate_max = RATE_MAX;
+    crystal = 0;
 #endif
 #ifdef C5R_STRD
     memset(&auth, 0, sizeof auth);
@@ -369,7 +368,7 @@ void c5r_clock_crystal(void)
     anchor = base_local = local;
     base_shared = local + c5r_clock_ofs;
     rate = 0;
-    rate_max = CRYSTAL_RATE_MAX;
+    crystal = 1;
 }
 #endif
 
@@ -582,7 +581,7 @@ void c5r_link_tx_done(void)
 }
 
 #ifdef C5R_STRD
-static void send_time(void);
+static void time_unasked(void);
 #endif
 
 static uint32_t busylim_ms(void)
@@ -641,12 +640,10 @@ void c5r_link_tick(uint16_t ms)
     if (!time_done && now >= TIME_BOOT_MS && out.state == O_IDLE)
         c5r_link_time();
 #ifdef C5R_STRD
-    if (peers && !c5r_time_off && !resp.pending && out.state == O_IDLE && !c5r_rpt && c5r_speed != C5R_SPD_LEGACY &&
-        c5r_port_ms() - time_at >= time_gap) {
-        if (c5r_port_ms() - peer_at >= TIME_PEER_MS)
-            peers = 0;
-        else if (c5r_port_time_ok())
-            send_time();
+    if (c5r_port_ms() - time_at >= time_gap && !resp.pending && out.state == O_IDLE) {
+        time_unasked();
+        if (!resp.pending)
+            time_seen();                /* not allowed now: this one is left out */
     }
 #endif
     /* via a repeater a broadcast answer's window pauses while the channel is busy */
@@ -766,9 +763,16 @@ static void answer_time(const c5r_hdr_t *h)
 }
 
 #ifdef C5R_STRD
-static void send_time(void)
+/* A TIME nobody on the air has asked for: every TIME_EVERY_MS and when our computer has set the time. Only where somebody
+ * is, and where the radio may send by itself; else it is left out, not kept for later. */
+static void time_unasked(void)
 {
     c5r_hdr_t h;
+    if (peers && c5r_port_ms() - peer_at >= TIME_PEER_MS)
+        peers = 0;
+    if (!peers || c5r_time_off || c5r_rpt || c5r_speed == C5R_SPD_LEGACY || out.state != O_IDLE || resp.pending ||
+        !c5r_port_time_ok())
+        return;
     memset(&h, 0, sizeof h);
     answer_time(&h);
 }
@@ -778,9 +782,13 @@ static void send_time(void)
 static int32_t rate_of(int32_t err, uint32_t span)
 {
     const uint32_t e = (uint32_t)(err < 0 ? -err : err);
-    int32_t q = e > (span >> 7) ? rate_max : (int32_t)((e << 13) / (span >> 7));
-    if (q > rate_max)
-        q = rate_max;
+    int32_t q = e > (span >> 7) ? RATE_MAX : (int32_t)((e << 13) / (span >> 7));
+    if (q > RATE_MAX)
+        q = RATE_MAX;
+#ifdef C5R_XTAL
+    if (crystal)
+        q = 0;
+#endif
     return err < 0 ? -q : q;
 }
 
@@ -804,7 +812,7 @@ static int32_t clock_set(uint32_t t, uint8_t follow, uint8_t fresh)
     } else if (follow && !rebase && since >= RATE_MIN_MS && (uint32_t)(d < 0 ? -d : d) > 20u + (since >> 10)) {
         /* more than 1000 ppm off: our rate is not the one followed any more; the last interval shows by how much */
         rate += rate_of(d, since);
-        rate = rate > rate_max ? rate_max : rate < -rate_max ? -rate_max : rate;
+        rate = rate > RATE_MAX ? RATE_MAX : rate < -RATE_MAX ? -RATE_MAX : rate;
         rate_span = since;
         rebase = 1;
     }
@@ -951,13 +959,12 @@ uint8_t c5r_tod_host(uint32_t tod)
     if (mine && !auth.hops && e <= FAR_MS && e >= -FAR_MS) {
         clock_set(t + (uint32_t)e, 1, 0);       /* a correction: of the shared clock, and its rate */
         /* the others have to learn this clock's rate as we do: at once in the first minutes */
-        if (peers && (e > 20 || e < -20 || c5r_rx_ref_ms - base_local < 200000u))
-            send_time();
+        if (e > 20 || e < -20 || c5r_rx_ref_ms - base_local < 200000u)
+            time_unasked();
     } else {
         c5r_tod_set(tod, t);
         clock_set(t, 1, 1);
-        if (peers)
-            send_time();
+        time_unasked();
     }
     auth.on = 1;
     auth.src = c5r_my_ssid;
