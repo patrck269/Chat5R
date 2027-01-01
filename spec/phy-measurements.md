@@ -981,3 +981,6 @@ no longer wins, because a computer's setting expires after 10.5 minutes.
 | Two radios, an hour without chat, a TIME every 3 minutes | shared clocks at most 3 ms apart, median 1; 21 TIMEs in the hour (8 and 13) |
 | A computer sets the time of day of one radio 21.6 s back | the other one has it 3 s later, 1 ms apart; in the next 20 minutes at most 11 ms apart and 9 ms from the computer |
 | Two large apps (AF Spectro, APRS RX) started and left four times while the other radio sends in all speeds, twice with USB traffic | each time STRD, FAST, LEGACY 5/5, LR 2/2, 5/5 ACKs; callsign, channel and settings memory unchanged; clocks at most 27 ms apart |
+| An hour at power 7 with a program asking over USB 9 times a second, 20 short texts | all 20 texts received; each one ended the USB link once, which came back by itself (usable again within 12 s, once without a new link); none of the 23 TIMEs the SDR saw ended it, they went out at low power, 9 dB below the texts on the SDR; power 7 stayed set |
+| Receiver with CTCSS 100 Hz, with DCS 023 and without, voice carrier without a tone, with CTCSS, with DCS, four times each | speaker right 36/36, open 0.16–0.25 s (CTCSS), 0.28–0.38 s (DCS), 0.09–0.14 s (no tone) after the command to send |
+| Chat with each of the three squelch settings | STRD 10/10, FAST 10/10, LEGACY 10/10, LR 2/2 each time |
