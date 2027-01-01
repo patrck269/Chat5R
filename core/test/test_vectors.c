@@ -8,7 +8,7 @@
 #include "../c5r_lr.h"
 #include "../c5r_strd.h"
 #include "vectors.h"
-/* At power-on, and always for TIME */
+/* Always for TIME */
 #ifdef C5R_STRD
 #define FIRST C5R_SPD_STRD
 #define FIRST_NAME "STRD"
@@ -1790,7 +1790,7 @@ static void test_strd_link(void)
 int main(void)
 {
     int vok = test_vectors();
-    CHECK(c5r_speed == FIRST && !strcmp(C5R_SPD_NAMES[0], "LEGACY") && !strcmp(C5R_SPD_NAMES[1], FIRST_NAME), "speed at power-on");
+    CHECK(c5r_speed == C5R_SPD_FAST && !strcmp(C5R_SPD_NAMES[0], "LEGACY") && !strcmp(C5R_SPD_NAMES[1], FIRST_NAME), "speed at power-on");
     c5r_speed = C5R_SPD_LEGACY;         /* the tests of sections 4.1 and 4.2 are about legacy frames */
     test_golay();
     test_text();
