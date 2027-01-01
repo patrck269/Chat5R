@@ -1562,6 +1562,41 @@ static void test_strd_link(void)
         CHECK(t.tod >= 43200000u && t.tod < 43210000u && t.age == C5R_NO_AUTH, "its time of day %u", (unsigned)t.tod);
     }
 
+#ifdef C5R_XTAL
+    /* a computer's time is followed, then the local clock goes 117 ms wrong in 30 s (3900 ppm) before the crystal is heard: the
+     * step that the next TIME shows is no rate */
+    {
+        const uint16_t dice = rnd;
+        uint32_t t0;
+        int32_t err;
+        c5r_link_init(me, 1);
+        c5r_clock_ofs = 0;
+        time_from(7, local_ms + 90000u, 49000000u, 7, 1, 0);
+        t0 = c5r_clock_at(local_ms);
+        local_ms += 30000u;
+        c5r_clock_crystal(1);
+        local_ms += 30000u;
+        time_from(7, t0 + 60117u, 49060117u, 7, 1, 0);
+        CHECK(c5r_clock_at(local_ms) == t0 + 60117u, "late crystal: followed");
+        err = (int32_t)(c5r_clock_at(local_ms + 1000000u) - (t0 + 60117u + 1000000u));
+        CHECK(err == 0, "late crystal: taught %d ppm", (int)err);
+        /* and by our own computer */
+        c5r_link_init(me, 1);
+        c5r_clock_ofs = 0;
+        host("!CLOCK TOD 50000000\n");
+        local_ms += 30000u;
+        c5r_clock_crystal(1);
+        local_ms += 30000u;
+        t0 = c5r_clock_at(local_ms);
+        host("!CLOCK BY 117\n");
+        err = (int32_t)(c5r_clock_at(local_ms + 1000000u) - (t0 + 117u + 1000000u));
+        CHECK(err >= -1 && err <= 1, "late crystal, own computer: %d ms off after 1000 s", (int)err);
+        c5r_link_init(me, 1);
+        c5r_speed = C5R_SPD_STRD;
+        rnd = dice;
+    }
+#endif
+
     /* A computer's time at station 7. It is taken although it lies 30 s back; the shared clock moves by what it is off. */
     {
         uint32_t was = c5r_clock_at(local_ms);

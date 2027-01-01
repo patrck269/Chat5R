@@ -374,8 +374,7 @@ void c5r_clock_crystal(uint8_t on)
     rate = 0;
 #ifdef C5R_STRD
     rate_span = 0;
-    follow_at = local;
-    follow_t = base_shared;
+    follow_at = local - C5R_NO_AUTH * AUTH_STEP_MS;     /* the next one followed starts anew as well */
 #endif
 }
 #endif
@@ -820,6 +819,10 @@ static int32_t clock_set(uint32_t t, uint8_t follow, uint8_t fresh)
     const uint32_t ref = c5r_rx_ref_ms, since = ref - anchor, span = ref - base_local;
     const int32_t d = (int32_t)(t - c5r_clock_at(ref)), drift = (int32_t)(since >> (follow ? 6 : 7)) + 20;
     uint8_t rebase;
+#ifdef C5R_STRD
+    if (follow && ref - follow_at >= C5R_NO_AUTH * AUTH_STEP_MS)
+        fresh = 1;                              /* not followed for long: its rate anew */
+#endif
     /* measure from a new base at the first sync, after a step no drift explains (above
      * 7800 ppm since the last TIME, + 20 ms, and above 2 s however long ago that was; twice the 7800 where the clock followed may just have
      * been corrected), or past the 32-bit span */
@@ -946,7 +949,7 @@ static void time_rx(const c5r_time_t *m, const c5r_hdr_t *h)
             answer_time(h);
         } else {
             /* another clock to follow, or one not heard for long: its rate anew */
-            clock_set(m->t, 1, !auth.since || m->src != auth.src || ref - follow_at >= C5R_NO_AUTH * AUTH_STEP_MS);
+            clock_set(m->t, 1, !auth.since || m->src != auth.src);
             c5r_tod_set(m->tod, m->t);
             if (!mine || m->src != auth.src || d > FAR_MS)
                 answer_time(h);                 /* pass it on */
