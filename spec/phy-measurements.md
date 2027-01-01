@@ -969,3 +969,15 @@ up to 160 ms off): share of the time in which stations are more than 100 ms apar
 
 Without breaks 6 minutes are as good as 3 (19 and 22 ms apart at most, up to half of the frames lost). From 6 minutes at 10 ppm and from 8 minutes at 5 ppm on, the lower SSID of two computers
 no longer wins, because a computer's setting expires after 10.5 minutes.
+
+### Joint version on two UV-K1s, 2027-01-01
+
+145.570 MHz, power 1, test builds of the release candidate (probe functions in, some menus and scan extras out).
+
+| Test | Result |
+|---|---|
+| One radio, 59 minutes without traffic and TIMEs, against the USB frames | 12 ms off at the end, a steady 3.3 ppm, never more than 1.0 ms from that line |
+| Two radios side by side without traffic and TIMEs, 26 minutes, both against the same USB clock | never more than 1.6 ms apart |
+| Two radios, an hour without chat, a TIME every 3 minutes | shared clocks at most 3 ms apart, median 1; 21 TIMEs in the hour (8 and 13) |
+| A computer sets the time of day of one radio 21.6 s back | the other one has it 3 s later, 1 ms apart; in the next 20 minutes at most 11 ms apart and 9 ms from the computer |
+| Two large apps (AF Spectro, APRS RX) started and left four times while the other radio sends in all speeds, twice with USB traffic | each time STRD, FAST, LEGACY 5/5, LR 2/2, 5/5 ACKs; callsign, channel and settings memory unchanged; clocks at most 27 ms apart |
