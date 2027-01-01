@@ -349,7 +349,7 @@ class Link:
         since = (ref - self.anchor) & 0xFFFFFFFF
         span = (ref - self.base_local) & 0xFFFFFFFF
         # measure from a new base at the first sync, after a step no drift explains (above
-        # 3900 ppm since the last TIME, + 20 ms), or past the 32-bit span
+        # 7800 ppm since the last TIME, + 20 ms), or past the 32-bit span
         rebase = not self.clock_synced or span > RATE_SPAN_MAX or d > (since >> 7) + 20
         # re-anchor at this reference instant (spec 4.1)
         self.clock_ofs = (self.clock(ref) - ref) & 0xFFFFFFFF

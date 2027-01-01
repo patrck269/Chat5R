@@ -96,6 +96,8 @@ void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in);
 uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out);
 uint8_t c5r_lr_idle(const c5r_lr_rx_t *r);       /* 1 while there is no sign of a message */
 uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r);
+/* 1: much is waiting to be searched, after a screen for instance. Then no c5r_lr_hold: it takes time the search needs. */
+uint8_t c5r_lr_behind(const c5r_lr_rx_t *r, const c5r_lr_in_t *in);
 /* The squelch opened t x 10 ms ago: 1 = this may be a long-range message, wait; 0 = it is something else.
  * *tone: the part of the power in one tone within the long-range tones' range, in 1/200, for tests. */
 uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *tone);
