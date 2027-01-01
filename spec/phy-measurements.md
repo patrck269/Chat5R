@@ -1006,7 +1006,30 @@ With that fix and `BEEP` on: STRD 420/420 (30 each way at 0.2, 0.3, 0.4, 0.5, 0.
   Before the speaker decision waited 100 ms after a stopped beep it was 62/90: with nothing heard yet the signal passed for voice.
 - A voice carrier that begins during the beep opens the speaker after 0.17 s instead of 0.13 s (16 each).
 - Typing in the chat meanwhile: STRD 80/80, FAST 38/40, without keys 80/80 and 40/40. LR 35/60, without keys 60/60: a key pressed
-  0.1 to 0.45 s after the command to send, while the sync arrives, costs the message in 19 of 40 cases; before and after that none of 30. Cause not found
-  yet. Valid keys make no sound in the chat.
+  0.1 to 0.45 s after the command to send, while the sync arrives, costs the message in 19 of 40 cases; before and after that none of 30. Valid keys
+  make no sound in the chat.
 - Radios switched on apart kept shared clocks 230 s apart through chat (spec 4.1, known limit).
 
+### Why typing cost LR messages, 2027-01-01
+
+Calculated, not tried on a radio yet: the real decoder in an ARM emulator, in a model of the main loop (samples arriving, 20 ms for each screen).
+From the squelch's opening to the end of the length field (about 0.05 to 0.7 s after the carrier) the processor has three things to do at once: the
+search, which goes on because part of a strong sync matches before its end; the length field; and the decision between voice and message, which takes
+another six spectra each time. The ring holds 90 ms. With a key's screen on top the length field waits too long, the message is given up, and 0.4 s
+after the squelch opened the speaker gets the signal, as the radio showed (430 to 480 ms).
+
+- The length field was found with the same code word computed 48 times: 36 ms in one piece by the emulator's count, more on the radio. Computed once it
+  is 10 ms, with the same result in 300000 random cases.
+- While more than 110 samples wait, the decision is put off: the decoder first.
+
+Messages received in the model, 10 each, screens at 40, 130, 220, 310, 400 and 550 ms after the carrier; "load" scales the emulator's cycles and is not
+known exactly. 1.1 is where the old code behaves as on the radio (nothing lost without keys):
+
+| | load 1.1 | 1.2 | 1.3 |
+|---|---|---|---|
+| before, no key | 10/10 | 7/10 | 4/10 |
+| before, with a key | 43/60 | 36/60 | 8/60 |
+| now, no key | 10/10 | 10/10 | 10/10 |
+| now, with a key | 60/60 | 52/60 | 38/60 |
+
+Voice and carriers in the same model: the speaker opens as before without a key, and 0.01 to 0.05 s later (median) if a key is pressed just then.

@@ -101,10 +101,14 @@ uint16_t c5r_interleaver(uint16_t nbits)
 }
 
 /* 48 bits for the length: Golay twice, the second time inverted and other data in front */
+static uint32_t len_word(uint8_t n, uint8_t second)
+{
+    return second ? ~c5r_golay_enc((uint16_t)((n * 37u ^ 0x5A5u) & 0xFFFu)) : c5r_golay_enc((uint16_t)(n * 29u & 0xFFFu));
+}
+
 static uint8_t len_bit(uint8_t n, uint8_t i)
 {
-    const uint32_t cw = i < 24 ? c5r_golay_enc((uint16_t)(n * 29u & 0xFFFu)) : ~c5r_golay_enc((uint16_t)((n * 37u ^ 0x5A5u) & 0xFFFu));
-    return (uint8_t)(cw >> (23u - i % 24u) & 1u);
+    return (uint8_t)(len_word(n, i >= 24) >> (23u - i % 24u) & 1u);
 }
 
 uint16_t c5r_lr_prepare(uint8_t *data, uint8_t n)
@@ -287,6 +291,7 @@ static uint16_t amp(int16_t x[128][2], int8_t bin)
 
 enum { SEARCH, LENGTH, DATA };
 #define STEP (C5R_LR_N / 4)
+#define LATE 110u                   /* samples waiting for the search; C5R_LR_RING holds 256 */
 #define SCORE_MIN 380u              /* noise: 12 x 16, sigma about 30 */
 #define CLEAR_TONE 66u              /* 8.5 times the mean of the line; a steady carrier has 74 */
 /* Give up when 2 s of a message look like noise, or a false start would make the receiver deaf for up to
@@ -361,6 +366,11 @@ static uint8_t one_tone(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n, uint8_
     }
     *moved = (uint8_t)(hi - lo);
     return (uint8_t)(sum / windows);
+}
+
+uint8_t c5r_lr_behind(const c5r_lr_rx_t *r, const c5r_lr_in_t *in)
+{
+    return r->state != DATA && ((uint16_t)(in->wr - r->srd) > LATE || (r->state != SEARCH && (uint16_t)(in->wr - r->rd) > LATE + 48u));
 }
 
 /* A long-range message is one tone in that range, even where noise has most of the power, and its sync jumps by
@@ -524,9 +534,13 @@ static uint8_t find_len(const int8_t *soft)
     for (i = 0; i < 48; i++)
         all += soft[i] < 0 ? -soft[i] : soft[i];
     for (n = C5R_LR_MIN; n <= C5R_LR_MAX; n++) {
+        uint32_t cw = 0;
         int32_t s = 0;
-        for (i = 0; i < 48; i++)
-            s += len_bit(n, i) ? soft[i] : -soft[i];
+        for (i = 0; i < 48; i++) {
+            if (i % 24u == 0)
+                cw = len_word(n, i != 0);       /* once: computed for every bit this took 45 ms, half of what the ring holds */
+            s += cw >> (23u - i % 24u) & 1u ? soft[i] : -soft[i];
+        }
         if (s > best) {
             best = s;
             len = n;
