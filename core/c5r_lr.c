@@ -314,55 +314,69 @@ uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r)
     return r->state == DATA;
 }
 
-/* The last n x 12.5 ms: how much of the power lay between 1000 and 1880 Hz above the channel's centre,
- * 0-100, in the weakest of the n - 1 windows of 25 ms; and how far the strongest frequency moved, in 20 Hz.
- * n = 2 to 7. */
-static uint8_t share(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n, uint8_t *moved)
+/* How far the power of the last n x 12.5 ms stands in one tone within 440 Hz of the centre: the part of it that the
+ * strongest 20 Hz and their neighbours have, in 1/200, mean of the n - 1 windows of 25 ms. A window with the strongest one
+ * outside counts as 0; two of them, or the only one, make it 0 altogether. And how far it moved, in 20 Hz. n = 2 to 7. */
+static uint8_t one_tone(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n, uint8_t *moved)
 {
-    uint8_t low = 100;
+    const uint8_t windows = (uint8_t)(n - 1u);
+    uint8_t stray = windows > 1u;
+    uint16_t sum = 0, at = (uint16_t)(in->wr - n * (C5R_LR_N / 2u));
     int8_t lo = 127, hi = -128;
-    uint16_t at = (uint16_t)(in->wr - n * (C5R_LR_N / 2u));
     while (--n) {
-        uint32_t all = 0, mid = 0;
+        uint32_t all = 0, tone = 0, last = 0;
         uint16_t top = 0;
-        int8_t b, at_top = 0;
+        int8_t b, at_top = -128;
         spectrum(r->x, in, at, 0);
         for (b = -64; b < 63; b++) {
-            const uint32_t a = amp(r->x, b);        /* 13 bits at most: the sum of 127 squares fits */
-            all += a * a >> 2;
+            const uint32_t a = amp(r->x, b), sq = a * a >> 2;   /* 13 bits at most: the sum of 127 squares fits */
+            if (b >= 52 && b <= 60)
+                continue;                       /* 0 Hz (folded): what is left of the converter's mean */
+            all += sq;
             if (a > top) {
                 top = (uint16_t)a;
                 at_top = b;
+                tone = last + sq;
+            } else if (b == at_top + 1) {
+                tone += sq;
             }
-            if (b >= -22 && b <= 22)
-                mid += a * a >> 2;
+            last = sq;
         }
-        mid = mid / (all / 100u + 1u);
-        if (mid < low)
-            low = (uint8_t)mid;
+        at = (uint16_t)(at + C5R_LR_N / 2u);
+        if (at_top < -22 || at_top > 22) {
+            if (!stray--)
+                return 0;
+            continue;
+        }
+        sum = (uint16_t)(sum + tone / (all / 200u + 1u));
         if (at_top < lo)
             lo = at_top;
         if (at_top > hi)
             hi = at_top;
-        at = (uint16_t)(at + C5R_LR_N / 2u);
     }
     *moved = (uint8_t)(hi - lo);
-    return low;
+    return (uint8_t)(sum / windows);
 }
 
-/* A strong long-range message has nearly all its power in that range, and its sync jumps by 80 Hz or more
- * every 25 ms. Carriers with voice or data are centred on the channel; a carrier that is 1 to 1.8 kHz off
- * lies there too, but it stays where it is, and speech on it is wide. */
-uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *part)
+/* A long-range message is one tone in that range, even where noise has most of the power, and its sync jumps by
+ * 80 to 280 Hz every 25 ms. Carriers with voice or data are centred on the channel: what lies here is spread. A
+ * carrier that is 1 to 1.8 kHz off lies here too, but it stays where it is, and speech moves it further. */
+uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *tone)
 {
-    uint8_t moved, s;
+    uint8_t moved = 0;
     if (r->state == DATA)                       /* the length field fits: a message */
         return 1;
     if (t >= (r->state == SEARCH ? 40 : 75))    /* a start is recognized after 0.4 s at most, the length 0.3 s later */
         return 0;
-    s = share(r, in, t < 3 ? 2 : t < 9 ? 4 : 7, &moved);
-    *part = s;
-    return s >= (t < 3 ? 30 : 60) && (t < 9 || moved >= 5 || r->state != SEARCH);     /* the length field may repeat a tone */
+    *tone = one_tone(r, in, t < 3 ? 2 : t < 9 ? 4 : 7, &moved);
+    if (t < 9)
+        r->jumped = 200;
+    else if (moved >= 7)
+        r->jumped = t;
+    if (*tone < (t < 3 ? 24 : 30) || moved > 17)
+        return 0;
+    /* the last tones of the sync and the length field after it may lie close together */
+    return t < 9 || (uint8_t)(t - r->jumped) <= 4u || r->state != SEARCH;
 }
 
 /* offset of the peak between its neighbours a and c, in 1/64 of their distance */

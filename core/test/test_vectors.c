@@ -865,7 +865,7 @@ static void test_lr_hold(void)
 {
     static c5r_lr_in_t in;
     static c5r_lr_rx_t r;
-    int c, i, j;
+    int c, i, j, k;
     for (c = 0; c < 6; c++) {
         double ph = 0;
         uint16_t b[64];
@@ -883,10 +883,39 @@ static void test_lr_hold(void)
             c5r_lr_in(&in, b, 64);
         }
         CHECK(c5r_lr_hold(&r, &in, 5, &s) == (c < 2), "50 ms, signal %d: %u", c, s);
-        CHECK(c < 2 ? s >= 75 : s <= 47, "share, signal %d: %u", c, s);
+        CHECK(c < 2 ? s >= 60 : s < 24, "one tone, signal %d: %u", c, s);
         CHECK(c5r_lr_hold(&r, &in, 10, &s) == (c == 0), "100 ms, signal %d", c);
         CHECK(!c5r_lr_hold(&r, &in, 40, &s), "0.4 s without a start, signal %d", c);
     }
+    /* Just strong enough to open the squelch, 32 dB-Hz: noise has more power than the message. The speaker must wait
+     * at every tick until the message is recognized. */
+    for (c = 0, k = 0; c < 40; c++) {
+        double ph = 0;
+        uint16_t b[32];
+        uint8_t s, o[C5R_LR_MAX + 2], held = 1;
+        int next = 1024;                        /* the squelch opens after 50 ms */
+        c5r_lr_in_init(&in);
+        c5r_lr_rx_init(&r, &in);
+        for (i = -6144; i < 20480 && held && r.state != 2; i += 32) {      /* 0.3 s of noise first */
+            for (j = 0; j < 32; j++) {
+                double noise = -6;
+                int q;
+                for (q = 0; q < 12; q++)
+                    noise += rand() / (double)RAND_MAX;
+                if (i >= 0)
+                    ph += 6.283185307179586 * (C5R_LR_CENTER_HZ - 140 + 40 * (LR_VECTORS[1].tones[(i + j) / 512] - '0')) / C5R_LR_ADC_HZ;
+                b[j] = (uint16_t)(2060 + (i >= 0 ? 240 * cos(ph) : 0) + 432 * noise);
+            }
+            c5r_lr_in(&in, b, 32);
+            c5r_lr_rx(&r, &in, o);
+            if (i >= next) {
+                held = c5r_lr_hold(&r, &in, (uint8_t)((next - 1024) / 205), &s);
+                next += 205;
+            }
+        }
+        k += held && r.state == 2;
+    }
+    CHECK(k >= 37, "weak message held %d times of 40", k);
     /* a steady strong carrier is not a message, and where one would hold the speaker not even its start */
     for (c = 900; c < 2000; c += 20) {
         double ph = 0;

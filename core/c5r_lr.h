@@ -64,6 +64,7 @@ typedef struct {
 #define C5R_LR_SOFT (((C5R_LR_MAX + 3) * 16 + 2) / 3 * 3)
 typedef struct {
     uint8_t state, len;
+    uint8_t jumped;                 /* c5r_lr_hold: when the tone last moved like a message's, 10 ms */
     uint8_t slot, filled;           /* sync search: newest line of hist, lines filled */
     uint8_t best_age, best_off;
     uint16_t rd, srd;               /* first sample of the next symbol, of the next search window */
@@ -95,7 +96,7 @@ void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in);
 uint8_t c5r_lr_rx(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t *out);
 uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r);
 /* The squelch opened t x 10 ms ago: 1 = this may be a long-range message, wait; 0 = it is something else.
- * *share: the part of the power in the long-range tones' range, 0-100, for tests. */
-uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *share);
+ * *tone: the part of the power in one tone within the long-range tones' range, in 1/200, for tests. */
+uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *tone);
 
 #endif
