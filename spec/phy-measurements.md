@@ -1049,6 +1049,7 @@ What went wrong on the way, for whoever does this again:
 
 - The receiver follows the sender's clock by changing its sampling rate. When the main loop was busy for longer than some 60 symbols (Reed-Solomon, USB), these
   corrections came too late and the loop ran away. Faster tables and a larger buffer cured it.
-- The sender has 0.1 s for each frame. A Reed-Solomon encoder that took 80 ms of them, with the interrupt taking 70 % of the processor, ran dry after 10 frames.
+- The sender has 0.11 s for each frame, and the interrupt takes 70 % of the processor. The first Reed-Solomon encoder was too slow for that: the sender ran dry
+  after 10 frames. With a table for each half of a byte it keeps up.
 - Filling a buffer before the transmitter is on must stop when the buffer is full. With 2 levels it did not, and with the watchdog stopped for the time of the
   transfer the radio had to be switched off by hand. Since then every wait has a limit and the watchdog stays on.
