@@ -9,6 +9,7 @@ const val PROTOCOL_VERSION = 2
 const val MAX_TEXT = 100
 const val CQ = "CQ"
 const val DAY_MS = 86_400_000L
+const val LEGACY = "LEGACY"         // the speed every station understands (section 7)
 
 private const val MAX_LINE = 160
 private const val USB_PACKET = 64
@@ -59,6 +60,7 @@ sealed interface Line {
     data class Msg(val from: String, val to: String, val id: Int, val text: String) : Line
     data class Repeater(val on: Boolean) : Line
     data class Clock(val ms: Long, val synced: Boolean) : Line
+    data class Speed(val name: String) : Line
     data object Ok : Line
     data class Other(val text: String) : Line
 
@@ -76,6 +78,7 @@ sealed interface Line {
                 "!PONG" -> if (id != null && p.size >= 3) Pong(id, p[2]) else null
                 "!FAIL" -> if (id != null && p.size >= 3) Fail(id, p[2]) else null
                 "!ERR" -> Err(p.getOrElse(1) { "" })
+                "!SPEED" -> p.getOrNull(1)?.let(::Speed)
                 "!OK" -> Ok
                 "!MSG" -> p.getOrNull(3)?.toIntOrNull()?.let { Msg(p[1], p[2], it, p.getOrElse(4) { "" }) }
                 "!RPT" -> id?.let { Repeater(it != 0) }

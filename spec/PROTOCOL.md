@@ -395,8 +395,7 @@ fast mode. A station without fast mode needs nothing of this section.
   send it fast.
 - **Channel access**: a TEXT or PING goes out at once when the channel has been clear for 500 ms, without the
   wait and the random slot of section 4; otherwise as there. TIME always waits as in section 4.
-- **Answer to one station**: 10 ms after the frame ends, without listening first. Its lead-in may be as short as
-  15 ms, because the other station listens for fast frames then.
+- **Answer to one station**: 10 ms after the frame ends, without listening first.
 - **Repeats**: the sender of a TEXT to one station waits 400 ms after its transmission. Without an ACK it sends the
   same frame (same id) again after a random 200 to 1000 ms, twice at most, always fast. A PING is not repeated.
   There is no change to another speed. A receiver whose ACK was lost sees a duplicate and

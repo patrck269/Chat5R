@@ -79,6 +79,7 @@
     <string name="range_stopped">Range test stopped</string>
     <string name="range_radio_gone">The radio was disconnected for 60 seconds.</string>
     <string name="range_other_radio">A different radio was connected.</string>
+    <string name="range_no_legacy">The radio did not switch to LEGACY speed. The base station hears only that speed, so the app stopped sending.</string>
     <string name="range_no_permission">The app may no longer use the precise location.</string>
     <string name="range_location_off">Location was turned off on this phone.</string>
     <string name="range_not_allowed">Android did not let the app use GPS in the background.</string>

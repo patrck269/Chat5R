@@ -580,6 +580,27 @@ Every fast frame lost at 100 ms had been noticed 5 to 7 dB above the noise, at t
 power ramp, so the time ran out before the sync. With the message beep switched on 95/100, off 93/100.
 A release image with 140 ms and the beep of the DAC: 48/50.
 
+### Where the time goes in fast mode, and what was cut, 2026-12-31
+
+A directed text of 40 characters between two K1, stamped by both radios (test builds, `!TL`), medians in ms:
+
+| | before | now |
+|---|---|---|
+| command to channel free: 100 ms clear and a random slot of 0 to 350 ms, now none if clear for 500 ms | 349 | 7 |
+| to carrier on (18 of it for the screen) | 47 | 47 |
+| lead-in 40 ms, register writes | 48 | 48 |
+| preamble, sync, frame, fill | 219 | 219 |
+| text at the other computer, from the command | 682 | 337 |
+| decoding | 10 | 10 |
+| wait before the ACK | 30 | 10 |
+| ACK on the air, with the way to the carrier | 200 | 180 |
+| end of a transmission to receiving again | 26 | 10 |
+| ACK at the sender's computer, from the command | 914 | 521, 546 with the lead-in below |
+
+Lead-in of the text and of the ACK, 40 texts each in random turns, both ways, first try only: 40/40 ms: 40 texts and 40 ACKs of 40; 40/30: 40, 40;
+40/20: 39, 39 of 39; 40/10: 39, 38 of 39; 30/30: 40, 38 of 40; 25/25: 40, 39 of 40; 20/20: 39, 39 of 39; before the cuts: 40, 40. So 40 ms stays
+for both.
+
 ### Two units compared
 
 Fast frames of two other K1s, recorded with the RTL-SDR: tone spacing 4078 and 4076 Hz, carriers 27 Hz
