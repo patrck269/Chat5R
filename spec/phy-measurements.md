@@ -455,7 +455,8 @@ where normal frames need 47); chip modem 50 baud 2/2, 300 baud 3/3 at 31, 1200 b
   | 18-20 | | 0/2 | 1/2 |
 
   Normal frames stop at (S+N)/N = 7.5 dB, about 38 dB-Hz on this scale (converted through
-  the RSSI, which read 17 dB at 47-49.5 dB-Hz; +-2 dB). The gain of 50 baud between two K1s is
+  the RSSI, which read 17 dB at 47-49.5 dB-Hz; +-2 dB). **Doubtful**: that level was found with the receive amplifier off, where
+  PA4 is at a disadvantage (see "Weak signals with the receive amplifier off" below); 47 was measured twice without that. The gain of 50 baud between two K1s is
   therefore about 15 dB, of 25 baud about 17 dB. An on-radio decoder was not written.
 - `REG_67` (RSSI): the keyed carrier at 24-27 dB-Hz read between 0 and 4 dB above idle, while idle itself
   moved by 5 dB: no use below the level where normal frames work. `REG_63` (glitch) goes to 0 and
@@ -720,14 +721,35 @@ CQ texts of 40 characters, the receiver with and without the long-range decoder 
 | | LEGACY without, with | FAST without, with | LR |
 |---|---|---|---|
 | Strong | 20/20, 19/20 | 20/20, 20/20 | 2/2 |
-| Weakest level at which LEGACY still works (receive amplifier off, `REG_13` = 001F, drive 0C80) | 39/40, 38/40 | 26/40, 24/40 | 5/5 |
+| Weakest level at which LEGACY still works (receive amplifier off, `REG_13` = 001F, drive 0C80; LR is at a disadvantage there, see the next section) | 39/40, 38/40 | 26/40, 24/40 | 5/5 |
 
 So nothing has to give way. The decoder takes about 30 % of the processor.
+
+### Weak signals with the receive amplifier off
+
+Two radios inches apart are hard to make weak for each other. Switching off one's receive amplifier (`!CSLNA 0`) does it, but
+then the decoders on PA4 (LR, STRD) get less than the chip's own modem (LEGACY, FAST): what the ADC sees is mostly its own noise.
+
+| Receive amplifier, `REG_13` | Peak to peak in 3 ms of noise, ADC steps |
+|---|---|
+| on, automatic | 45 to 335 |
+| on, 01DF / 00DF / 005F / 001F / 0007 | 70 to 78 / 57 to 64 / 31 to 38 / 33 / 22 to 25 |
+| off, or only its supply on | 7 to 10, whatever the audio gain `REG_48` |
+
+LEGACY still got 48 of 50 through where LR measured 36 dB-Hz on PA4, though it needs about 47: the chip hears about 10 dB more then.
+So with the amplifier off LR and STRD may be compared with each other, and LEGACY with FAST, but not one pair with the other. What
+this means for the numbers in this file:
+
+- LEGACY and FAST need about 47, LR works at 25.4 to 29 ("Reach on the air"): measured with the amplifier on, not touched. So is 47 from the SDR.
+- "At least 20 dB" between LR and LEGACY: the same, not touched.
+- FAST against LEGACY at weak levels (amplifier off): both through the chip, not touched; the level itself is not known.
+- LR 5/5 at the weakest level of LEGACY (amplifier off): LR was at a disadvantage, its result can only get better.
+- LEGACY at "about 38 dB-Hz" on the PA4 scale: touched, too low. 47 is the number to use.
 
 ### Sensitivity in simulation
 
 The integer decoder on simulated ADC samples; 52 bytes are 40 characters to a station without compression, 8.0 s on air.
-C/N0 of the real signal on PA4, where both sides of the channel fold together (on that scale LEGACY needs about 38 dB-Hz):
+C/N0 of the real signal on PA4, where both sides of the channel fold together:
 
 | C/N0, dB-Hz | 22 | 23 | 24 | 25 and up |
 |---|---|---|---|---|
@@ -762,34 +784,44 @@ steady for that: carriers between two K1s on PA4 scatter by 4 to 6 degrees, the 
 
 ### Strong long-range signal or voice?
 
-A strong signal opens the squelch before the start of a long-range message is recognized (0.35 s). Share
-of the power between 1000 and 1880 Hz above the channel's centre in the last 50 ms (`c5r_lr_share`), smallest and
-largest value:
+A signal opens the squelch before the start of a long-range message is recognized (0.35 s). The speaker waits as long as the signal
+may be one (`c5r_lr_hold`): the strongest 20 Hz lie within 440 Hz of the tones' centre in every 25 ms window of the last 50 ms (87 ms
+after 90 ms), they and their neighbours have at least 15 % of the power on average (12 % in the first 30 ms), and they moved by 340 Hz at most.
+From 90 ms on they must also have moved by 140 Hz or more in the last 87 ms, at some moment of the last 40 ms.
 
-| Signal | Share, % |
-|---|---|
-| LR, carrier up to 300 Hz off, S/N 10 to 40 dB | 75 to 98 |
-| Carrier without modulation, up to 500 Hz off | 0 |
-| CTCSS 67 to 254 Hz, 0.4 to 1 kHz deviation | 0 to 33 |
-| DCS | 0 to 47 |
-| Synthetic speech, 2.5 and 4.5 kHz deviation, starting anywhere in a word | 0 to 46 |
-| Recorded fast frames of two K1 and a K5 | 0 |
-| Recorded legacy frames | 0 to 44 |
-| Carrier 1.2 to 1.8 kHz off, either side | 97 to 99: taken for LR |
+| Signal (simulation, decoder's own windows) | Strongest tone in the range, % of the windows | its part of the power there, % (5th, 50th, 95th percentile) |
+|---|---|---|
+| LR, 32 / 36 / 50 dB-Hz | 100 | 18, 34, 50 / 27, 48, 67 / 39, 67, 89 |
+| Speech on the channel, up to 300 Hz off | 9 to 33 | 6 to 7, 9 to 12, 17 to 21 |
+| CTCSS / DCS | 13 / 27 | 10, 16, 26 / 17, 41, 79 |
+| Plain carrier, fast, STRD | 1 to 20 | up to 15 |
+| Legacy | 96 | 8, 12, 20 |
+| Carrier 1 to 1.75 kHz off, with speech | 91 to 99 | 12 to 14, 62 to 73, 85 to 89 |
 
-The limit is 60. So that a carrier that is 1 to 1.8 kHz off is not muted, the strongest frequency must also have moved by
-100 Hz or more within 87 ms, which the sync of a long-range message does and a steady carrier does not (`c5r_lr_hold`).
-Offline, 30 dB S/N, both signs, 2.5 and 4.5 kHz deviation, two synthetic voices; delay of the speaker in ms, counted from the squelch:
+Until 2026-12-31 the share of the power between 1000 and 1880 Hz decided (limit 60 %). Below about 40 dB-Hz noise kept it under the limit
+in LR messages too, and near the end of the sync their tones jump too little for the old condition with some message lengths. Messages lost
+by the speaker opening, 768 of every length for each level: old rule 234 at 32 dB-Hz, 62 at 34, 40 at 36, 0 at 50; new rule 3, 0, 0, 0.
+A steady signal opens the squelch only from about 42 dB-Hz on, so this matters for signals that swing. Squelch taken as open all the time,
+random lengths, lost of 300, old and new: swings of 10 Hz at 42 dB-Hz 53 and 18 %, at 44 27 and 9 %, at 46 13 and 3 %; of 1 Hz 28 and 19, 22 and
+12, 18 and 13 %.
 
-| Carrier off by | speech, half of the cases | 90 % | 99 % | longest of 200 | plain carrier |
+Delay of the speaker for speech (two synthetic voices, 2.5 and 4.5 kHz deviation, 36 to 60 dB-Hz, 600 cases per offset), old and new rule:
+
+| Carrier off by | half of the cases, ms | 99 %, ms | longest, ms | over 100 ms, % | over 450 ms, of 600 |
 |---|---|---|---|---|---|
-| 0 Hz | 0 | 30 | 50 | 90 | 0 |
-| 500 Hz | 0 | 30 | 30 | 40 | 0 |
-| 1000 Hz | 90 | 90 | 130 | 190 | 90 |
-| 1125 to 1750 Hz | 90 | 90 | 181 to 450 | 420 to 870, now limited to 750 | 90 |
+| 0 Hz | 0, 0 | 30, 20 | 60, 40 | 0, 0 | 0, 0 |
+| 1000 Hz | 90, 90 | 90, 90 | 180, 180 | 0.7, 0.3 | 0, 0 |
+| 1250 Hz | 90, 90 | 110, 150 | 140, 190 | 1.7, 1.8 | 0, 0 |
+| 1375 Hz | 90, 90 | 150, 222 | 450, 710 | 2.0, 3.3 | 0, 1 |
+| 1500 Hz | 90, 90 | 161, 400 | 620, 620 | 5.2, 3.8 | 2, 2 |
+| 1625 Hz | 90, 90 | 170, 200 | 440, 440 | 4.5, 2.7 | 0, 0 |
+| 1750 Hz | 90, 90 | 160, 130 | 250, 190 | 4.8, 1.5 | 0, 0 |
+| -1000 Hz | 90, 90 | 140, 100 | 170, 210 | 3.3, 1.0 | 0, 0 |
+| -1250 Hz | 90, 90 | 140, 160 | 200, 250 | 4.2, 2.8 | 0, 0 |
+| -1500 Hz | 90, 90 | 210, 201 | 650, 650 | 4.5, 2.7 | 2, 2 |
+| -1750 Hz | 90, 90 | 100, 90 | 450, 450 | 0.8, 0.8 | 0, 0 |
 
-840 long-range messages of random length, carrier up to 300 Hz off, S/N 8 to 40 dB: none taken for voice. On the radio, strong: 8 of 8
-received with the speaker silent; legacy, fast and plain carriers 0 to 30 ms.
+All offsets from 1 kHz on together: over 100 ms 3.0 % before, 1.9 % now; over 450 ms 4 and 5 of 6600, both near 1.4 to 1.5 kHz.
 
 A steady carrier 1.25 to 1.5 kHz off also passed for the start of a message, through its side lobes, and the receiver
 stayed with it for up to 15 s. Now a tone that clearly stands out must be the expected one in at least 10 of the 12 sync symbols;
