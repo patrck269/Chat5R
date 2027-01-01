@@ -724,6 +724,11 @@ void c5r_link_tick(uint16_t ms)
 static void respond(uint8_t type, const c5r_hdr_t *rx, uint8_t bcast, uint8_t speed)
 {
     (void)speed;
+#ifdef C5R_STRD
+    /* an ACK or PONG in STRD carries no time: the TIME it replaces follows, as when one is due */
+    if (type != C5R_TIME && speed == C5R_SPD_STRD && resp.pending && resp.h.type == C5R_TIME)
+        time_gap = 0;
+#endif
     memset(&resp.h, 0, sizeof resp.h);
     resp.h.type = type;
     resp.h.id = rx->id;

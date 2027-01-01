@@ -265,7 +265,7 @@ day and starts from no particular epoch; it gives every station the same time ba
   `T` = its own shared time at the reference instant + `d16` exactly like a TIME frame,
   except that it answers a sender behind only beyond 50 ms (`d < −50 ms`); an ACK or PONG it
   sends for the same frame takes the place of that answer. In LEGACY and FAST it carries the station's own
-  time. In STRD it does not, and the sender learns the time from a later frame. Beyond ±2000 ms the header time is ignored: 16 bits cannot tell clocks whole periods
+  time. In STRD it does not, so a TIME follows it, as when one is due (below). Beyond ±2000 ms the header time is ignored: 16 bits cannot tell clocks whole periods
   of 65.536 s apart; TIME frames (power-on, `!CLOCK SYNC`) bring such clocks together.
 
   Before applying `d`, the station re-anchors: offset becomes its current shared time at the
@@ -470,7 +470,7 @@ well. It needs about as strong a signal as LEGACY. The user chooses the mode a s
 needs nothing of this section.
 
 - **Physical layer**: binary FSK of the carrier itself, not of an audio tone: 4800 baud, bit 1 = the
-  higher frequency, tone spacing 4.7 kHz (±0.5 kHz) centred on the channel, 8 kHz wide. Preamble,
+  higher frequency, tone spacing 4.7 kHz (±0.5 kHz) between steady tones, centred on the channel, 8 kHz wide. Preamble,
   sync, frame and fill are those of section 1 and take 1/4 of the time (preamble and sync 33.3 ms).
   Lead-in: 40 ms of unmodulated carrier.
 - **What is sent in the chosen mode**: the TEXT and PING a station starts itself, to a station or to `CQ`. ACK and PONG go back in

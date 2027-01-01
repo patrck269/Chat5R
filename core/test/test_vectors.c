@@ -1561,6 +1561,21 @@ static void test_strd_link(void)
         CHECK(t.t - c5r_clock_at(local_ms - 7000) < 7100u && h.time == (uint16_t)t.t, "its shared time");
         CHECK(t.tod >= 43200000u && t.tod < 43210000u && t.age == C5R_NO_AUTH, "its time of day %u", (unsigned)t.tod);
     }
+    /* the ACK takes the place of that answer, but in STRD it carries no time: a TIME follows it. None for a sender in step. */
+    c5r_time_off = 0;
+    c5r_speed = C5R_SPD_STRD;
+    for (k = 0; k < 2; k++) {
+        tx_count = 0;
+        c5r_rx_ref_ms = local_ms;
+        h.time = (uint16_t)c5r_clock_at(local_ms);
+        strd_from(C5R_TEXT, peer, (uint8_t)(30 + k), me, 1, "late", (uint16_t)(h.time - (k ? 0u : 900u)));
+        ticks(20);
+        CHECK(tx_count == 1 && c5r_strd_unpack(last_tx, (uint8_t)last_tx_len, &h) && h.type == C5R_ACK, "ACK to a sender behind first");
+        ticks(7000);
+        CHECK(tx_count == (k ? 1 : 2) && (k || (last_speed == C5R_SPD_STRD && last_tx_len <= 19)), "then %d TIME", tx_count - 1);
+    }
+    c5r_time_off = 1;
+    c5r_speed = C5R_SPD_LEGACY;
 
 #ifdef C5R_XTAL
     /* a computer's time is followed, then the local clock goes 117 ms wrong in 30 s (3900 ppm) before the crystal is heard: the
