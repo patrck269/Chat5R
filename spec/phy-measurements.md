@@ -580,6 +580,27 @@ Every fast frame lost at 100 ms had been noticed 5 to 7 dB above the noise, at t
 power ramp, so the time ran out before the sync. With the message beep switched on 95/100, off 93/100.
 A release image with 140 ms and the beep of the DAC: 48/50.
 
+### Where the time goes in fast mode, and what was cut, 2026-12-31
+
+A directed text of 40 characters between two K1, stamped by both radios (test builds, `!TL`), medians in ms:
+
+| | before | now |
+|---|---|---|
+| command to channel free: 100 ms clear and a random slot of 0 to 350 ms, now none if clear for 500 ms | 349 | 7 |
+| to carrier on (18 of it for the screen) | 47 | 47 |
+| lead-in 40 ms, register writes | 48 | 48 |
+| preamble, sync, frame, fill | 219 | 219 |
+| text at the other computer, from the command | 682 | 337 |
+| decoding | 10 | 10 |
+| wait before the ACK | 30 | 10 |
+| ACK on the air, with the way to the carrier | 200 | 180 |
+| end of a transmission to receiving again | 26 | 10 |
+| ACK at the sender's computer, from the command | 914 | 521, 546 with the lead-in below |
+
+Lead-in of the text and of the ACK, 40 texts each in random turns, both ways, first try only: 40/40 ms: 40 texts and 40 ACKs of 40; 40/30: 40, 40;
+40/20: 39, 39 of 39; 40/10: 39, 38 of 39; 30/30: 40, 38 of 40; 25/25: 40, 39 of 40; 20/20: 39, 39 of 39; before the cuts: 40, 40. So 40 ms stays
+for both.
+
 ### Two units compared
 
 Fast frames of two other K1s, recorded with the RTL-SDR: tone spacing 4078 and 4076 Hz, carriers 27 Hz
@@ -714,7 +735,7 @@ C/N0 of the real signal on PA4, where both sides of the channel fold together (o
 | Carrier up to 200 Hz off, symbol clock 0.34 % off | | 46/60 | 60/60 | 60/60 |
 
 Fading of 1 Hz: 33/60 at 26, 43/60 at 28, 55/60 at 30, 58/60 at 32, 60/60 at 34. ACK (17 bytes): 54/60 at 23, 60/60 at 24. The longest
-message (105 bytes, 15.1 s): 58/60 at 24. Not measured yet: the same on the air.
+message (105 bytes, 15.1 s): 58/60 at 24.
 
 A false start is recognized by the length field (best match over the sum of the soft bits: at least 0.71
 for real starts at 23 dB-Hz, at most 0.64 in 121 false ones; limit 0.65) or by 2 s of symbols in which the
@@ -737,5 +758,37 @@ largest value:
 | Recorded legacy frames | 0 to 44 |
 | Carrier 1.2 to 1.8 kHz off, either side | 97 to 99: taken for LR |
 
-The limit is 60. Offline only; not yet tried on a radio.
+The limit is 60. So that a carrier that is 1 to 1.8 kHz off is not muted, the strongest frequency must also have moved by
+100 Hz or more within 87 ms, which the sync of a long-range message does and a steady carrier does not (`c5r_lr_hold`).
+Offline, 30 dB S/N, both signs, 2.5 and 4.5 kHz deviation, two synthetic voices; delay of the speaker in ms, counted from the squelch:
 
+| Carrier off by | speech, half of the cases | 90 % | 99 % | longest of 200 | plain carrier |
+|---|---|---|---|---|---|
+| 0 Hz | 0 | 30 | 50 | 90 | 0 |
+| 500 Hz | 0 | 30 | 30 | 40 | 0 |
+| 1000 Hz | 90 | 90 | 130 | 190 | 90 |
+| 1125 to 1750 Hz | 90 | 90 | 181 to 450 | 420 to 870, now limited to 750 | 90 |
+
+840 long-range messages of random length, carrier up to 300 Hz off, S/N 8 to 40 dB: none taken for voice. On the radio, strong: 8 of 8
+received with the speaker silent; legacy, fast and plain carriers 0 to 30 ms.
+
+A steady carrier 1.25 to 1.5 kHz off also passed for the start of a message, through its side lobes, and the receiver
+stayed with it for up to 15 s. Now a tone that clearly stands out must be the expected one in at least 10 of the 12 sync symbols;
+the sensitivity is the same.
+
+### Reach on the air, 2026-12-31
+
+145.570 MHz, 40-character CQs, the sender's drive reduced, the receiver at its normal gain or a little below. C/N0 as the
+decoder itself measures it (how far the strongest tone stands out, calibrated in simulation):
+
+| C/N0, dB-Hz | LEGACY | FAST | LR |
+|---|---|---|---|
+| 49 | 20/20 | 17/20 | 4/4 |
+| 47 | 16/20 | 16/20 | 4/4 |
+| 44 to 45 | 33/40 | 33/40 | 8/8 |
+| 29 | 0/20 | 0/20 | 22/22 |
+| 25.4 to 27.4 | | | 48/48 |
+| about 18 | | | 0/43 |
+
+So at least 20 dB more, 23 dB with the limit from the simulation. Strong: 20/20 texts of 40 characters with ACK, 11.5 s from the
+command to the ACK; 5/5 with 100 characters, 15.2 s; CQ 12/12; broadcast PING 8 of 10 answers.

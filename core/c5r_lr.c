@@ -288,6 +288,7 @@ static uint16_t amp(int16_t x[128][2], int8_t bin)
 enum { SEARCH, LENGTH, DATA };
 #define STEP (C5R_LR_N / 4)
 #define SCORE_MIN 380u              /* noise: 12 x 16, sigma about 30 */
+#define CLEAR_TONE 66u              /* 8.5 times the mean of the line; a steady carrier has 74 */
 /* Give up when 2 s of a message look like noise, or a false start would make the receiver deaf for up to
  * 15 s. The strongest of 8 amplitudes is 1.84 times the mean in noise, at least 2.08 at the limit. */
 #define CHECK 80u
@@ -313,26 +314,55 @@ uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r)
     return r->state == DATA;
 }
 
-uint8_t c5r_lr_share(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n)
+/* The last n x 12.5 ms: how much of the power lay between 1000 and 1880 Hz above the channel's centre,
+ * 0-100, in the weakest of the n - 1 windows of 25 ms; and how far the strongest frequency moved, in 20 Hz.
+ * n = 2 to 7. */
+static uint8_t share(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t n, uint8_t *moved)
 {
     uint8_t low = 100;
+    int8_t lo = 127, hi = -128;
     uint16_t at = (uint16_t)(in->wr - n * (C5R_LR_N / 2u));
     while (--n) {
         uint32_t all = 0, mid = 0;
-        int8_t b;
+        uint16_t top = 0;
+        int8_t b, at_top = 0;
         spectrum(r->x, in, at, 0);
         for (b = -64; b < 63; b++) {
             const uint32_t a = amp(r->x, b);        /* 13 bits at most: the sum of 127 squares fits */
             all += a * a >> 2;
+            if (a > top) {
+                top = (uint16_t)a;
+                at_top = b;
+            }
             if (b >= -22 && b <= 22)
                 mid += a * a >> 2;
         }
         mid = mid / (all / 100u + 1u);
         if (mid < low)
             low = (uint8_t)mid;
+        if (at_top < lo)
+            lo = at_top;
+        if (at_top > hi)
+            hi = at_top;
         at = (uint16_t)(at + C5R_LR_N / 2u);
     }
+    *moved = (uint8_t)(hi - lo);
     return low;
+}
+
+/* A strong long-range message has nearly all its power in that range, and its sync jumps by 80 Hz or more
+ * every 25 ms. Carriers with voice or data are centred on the channel; a carrier that is 1 to 1.8 kHz off
+ * lies there too, but it stays where it is, and speech on it is wide. */
+uint8_t c5r_lr_hold(c5r_lr_rx_t *r, const c5r_lr_in_t *in, uint8_t t, uint8_t *part)
+{
+    uint8_t moved, s;
+    if (r->state == DATA)                       /* the length field fits: a message */
+        return 1;
+    if (t >= (r->state == SEARCH ? 40 : 75))    /* a start is recognized after 0.4 s at most, the length 0.3 s later */
+        return 0;
+    s = share(r, in, t < 3 ? 2 : t < 9 ? 4 : 7, &moved);
+    *part = s;
+    return s >= (t < 3 ? 30 : 60) && (t < 9 || moved >= 5 || r->state != SEARCH);     /* the length field may repeat a tone */
 }
 
 /* offset of the peak between its neighbours a and c, in 1/64 of their distance */
@@ -352,6 +382,24 @@ static uint16_t score(const c5r_lr_rx_t *r, uint8_t off)
         l = l >= 4 ? (uint8_t)(l - 4u) : (uint8_t)(l + C5R_LR_HIST - 4u);
     }
     return s;
+}
+
+/* Where one tone clearly stands out it must be the one the sync has there: the side lobes of a steady
+ * carrier, or speech on a carrier that is off, reach the score too. */
+static uint8_t fits(const c5r_lr_rx_t *r, uint8_t off)
+{
+    uint8_t k, b, bad = 0, l = r->slot;
+    for (k = C5R_LR_SYNC; k--;) {
+        const uint8_t *const line = r->u.hist[l];
+        uint8_t top = 0;
+        for (b = 0; b < C5R_LR_BINS; b++)
+            if (line[b] > top)
+                top = line[b];
+        if (top >= CLEAR_TONE && line[2u * SYNC[k] + off] + 12u < top)
+            bad++;
+        l = l >= 4 ? (uint8_t)(l - 4u) : (uint8_t)(l + C5R_LR_HIST - 4u);
+    }
+    return bad < 3;
 }
 
 static void search_step(c5r_lr_rx_t *r, const c5r_lr_in_t *in)
@@ -383,7 +431,7 @@ static void search_step(c5r_lr_rx_t *r, const c5r_lr_in_t *in)
         }
         if (r->best && r->best_age == 0)
             r->side[3] = score(r, r->best_off);
-        if (s >= SCORE_MIN && s > r->best) {
+        if (s >= SCORE_MIN && s > r->best && fits(r, top)) {
             r->side[2] = r->side[3];
             r->best = s;
             r->best_off = top;

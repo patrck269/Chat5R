@@ -15,6 +15,9 @@ significant bit of a byte.
 
 ## 1. Physical layer
 
+This is the **legacy** speed. It is deprecated on simplex channels, where section 7 (fast) and section 8 (long range)
+replace it, and stays for repeaters and satellites, which pass audio but not a shifted carrier.
+
 - FM voice channel, wide (25 kHz) setting. FFSK, 1200 baud, tones 1200 Hz and 1800 Hz,
   continuous phase.
 - A transmission is: lead-in, preamble, sync, coded bytes, fill.
@@ -338,6 +341,7 @@ section 2.1.1 (a name of up to 10 characters).
 | `!INFO` | `!INFO Chat5R 2 <K5V1\|K1\|ESP32\|PC> <version> <CALL-ssid>` | |
 | `!ME <CALL-ssid>` | `!OK` or `!ERR BADCALL` | |
 | `!TXD <ms>` | `!OK` | |
+| | `!LOST <n>` (UV-K1) | the computer took nothing for a while: n texts did not get to it; the radio's screen shows them |
 | `!SEND <CALL-ssid> <text>` | `!QUEUED <id>` | `!ACK <id>` or `!FAIL <id> NOACK\|BUSY` |
 | `!CQ <text>` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!PING <CALL-ssid>` | `!QUEUED <id>` | `!PONG <id> <CALL-ssid>` or `!FAIL <id> NOACK\|BUSY` |
@@ -387,14 +391,15 @@ fast mode. A station without fast mode needs nothing of this section.
   answer, whatever the answering station's own choice.
 - **Repeater mode** (section 4.2) is always legacy, because repeaters pass audio. The user's choice
   applies again on the next simplex channel.
-- **Answer to one station**: 30 ms after the frame ends, without listening first.
-- **Fallback**: the sender of a TEXT or PING to one station waits 400 ms after its transmission. With no
-  answer it sends the same frame (same id) again in legacy, with the channel access of section 4 and
-  without a back-off first, and from there on the rules of section 4 apply: 3 retries for a TEXT, none
-  for a PING. So a station without fast mode, or too far away for it, gets the message about 2 s later.
-  A receiver that had the fast frame but whose ACK was lost sees a duplicate and acknowledges it again.
-- **No fallback for `CQ`**: nobody confirms a broadcast, so it is sent once, in the chosen speed. Stations
-  without fast mode do not get a fast one.
+- **TIME** is always sent fast, whatever the user's choice, except in repeater mode.
+- **Channel access**: a TEXT or PING goes out at once when the channel has been clear for 500 ms, without the
+  wait and the random slot of section 4; otherwise as there. TIME always waits as in section 4.
+- **Answer to one station**: 10 ms after the frame ends, without listening first.
+- **Repeats**: the sender of a TEXT to one station waits 400 ms after its transmission. Without an ACK it sends the
+  same frame (same id) again after a random 200 to 1000 ms, twice at most, always fast. A PING is not repeated.
+  There is no change to another speed. A receiver whose ACK was lost sees a duplicate and
+  acknowledges it again.
+- **`CQ`**: nobody confirms a broadcast, so it is sent once, in the chosen speed.
 - **Broadcast PING**: answers are spread out as in section 4, and the sender listens for 8 s.
 - **Beeps**: a radio whose chip makes the beep is deaf meanwhile. The K1 beeps with its processor instead; the
   K5 waits 1 s after a fast message. `BEEP` off in the K1's menu also silences messages.
@@ -405,10 +410,10 @@ fast mode. A station without fast mode needs nothing of this section.
   listens for fast frames all the time, and for legacy ones when a carrier has lasted 140 ms without a
   fast frame.
 
-## 8. Long range (experimental)
+## 8. Long range
 
 For stations too far apart for legacy frames: the same messages, sent slowly with 8 tones and a stronger
-code, received in software. No released firmware sends or receives it yet.
+code, received in software.
 
 **Signal.** FSK of the carrier with 8 tones, 40 symbols per second (25 ms each), 40 Hz between tones,
 the phase need not be continuous. Tone t (0-7) lies at 1440 + (t - 3.5) x 40 Hz above the channel's
@@ -448,8 +453,7 @@ for an ACK.
 
 **Link rules.** Channel access as in section 4, by carrier only: long-range signals are usually too weak
 to be noticed. An ACK or PONG goes out 250 ms after the message, in long range. The sender waits 6 s after its
-transmission. With no answer it sends the same message once in legacy (section 4, wait 2.5 s), which also reaches
-stations without long range, and a TEXT then once more in long range before it reports failure. Every station
+transmission. With no answer it sends a TEXT once more, also in long range, after a random 0.5 to 4.5 s. Every station
 that hears a PING to `CQ` answers in one of 8 slots, 250 ms + k x 4 s after it (k random), and the
 sender listens for 36 s.
 

@@ -1,8 +1,8 @@
 # Chat5R
 
-Text chat over FM handheld radios: 1200-baud FFSK (1200/1800 Hz), Golay(24,12) error
-correction with interleaving, optional Huffman compression. A 44-character message takes
-0.76 s of airtime after the lead-in.
+Text chat over FM handheld radios, today mainly the Quansheng UV-K1: a fast mode (4800 baud), a long-range
+mode (8 tones, received in software) and, for repeaters and satellites, 1200-baud FFSK audio. Golay(24,12) error
+correction with interleaving, or a convolutional code in long range; optional Huffman compression.
 
 The protocol is published in [`spec/PROTOCOL.md`](spec/PROTOCOL.md) with reference frames in
 [`spec/vectors.json`](spec/vectors.json). Nothing is encrypted; every frame carries the
@@ -13,9 +13,9 @@ sender's callsign in the clear.
 | `spec/` | protocol specification, test vectors, on-air measurements |
 | `core/` | shared C99 core (frame, Golay, text, link layer, host line protocol) used by all firmware |
 | `py/` | Python reference + Windows program: soundcard modem (Digirig), serial link to radios, CLI, web chat |
-| `fw-k5/` | Quansheng UV-K5 V1 firmware (fork of F4HWN v4.3) |
+| `fw-k5/` | Quansheng UV-K5 V1 firmware (fork of F4HWN v4.3), deprecated |
 | `fw-k1/` | Quansheng UV-K1 firmware (fork of F4HWN Fusion v7.0.0) |
-| `esp32/` | ESP32-C3 audio modem with USB and Bluetooth LE serial |
+| `esp32/` | ESP32-C3 audio modem with USB and Bluetooth LE serial, deprecated |
 | `android/` | Android app that chats through a UV-K1 on the phone's USB-C port |
 
 ## Your callsign
@@ -71,20 +71,28 @@ last status. A message arriving while the radio is idle on the main screen opens
 
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 
-**Speeds**: hold `MENU` with nothing typed to change between `FAST` and `LEGACY`; the speed in use
-is shown at the left of the input line, `FAST` in white on black. The UV-K1 starts in `FAST`.
+**Speeds (K1)**: hold `MENU` with nothing typed to change between `FAST`, `LR` and `LEGACY`; the speed in
+use is shown at the left of the input line, `FAST` and `LR` in white on black. The radio starts in `FAST`.
 
-**The UV-K5 V1 is deprecated and has `LEGACY` only.** It neither sends nor hears `FAST`, shows no speed, and has no
-speed key. Set a UV-K1 to `LEGACY` to reach it.
+| Speed | For | 40 characters |
+|---|---|---|
+| `FAST` | everyday use | shown after about half a second |
+| `LR` | long range: still readable about 20 dB below the point where the others stop | 8 s, confirmed after 11.5 s |
+| `LEGACY` | **repeaters and satellites**, which pass audio and nothing else, and the older devices below | 1.5 s |
 
-- `FAST` (4800 baud): messages to one station are confirmed in about a second instead of 2.6. If no
-  answer comes, the radio repeats the message in legacy by itself, so the PC and older firmware still
-  get it, about 2 s later.
-- `LEGACY` (1200 baud): understood by every Chat5R station.
-- **Messages and pings to `CQ` go out once, in the chosen speed.** Nobody confirms them, so they are not
-  repeated: a fast one reaches only radios with this firmware. Choose `LEGACY` to reach everyone.
-- Received messages do not depend on the setting. On a repeater channel the radio always uses
-  `LEGACY` and shows it.
+- A K1 receives all three at any time, whatever it is set to, and answers in the speed of the message.
+- A message to one station that is not confirmed is repeated in the same speed: twice in `FAST`, once in `LR`,
+  three times in `LEGACY`. After that it counts as not delivered. A message to a station out of reach of
+  `FAST` does not switch to another speed by itself: choose `LR`.
+- Messages and pings to `CQ` go out once, in the chosen speed.
+- On a repeater channel the radio always uses `LEGACY` and shows it.
+- `LR` is heard while the speaker is off: not during a voice transmission, on a repeater channel, while scanning or
+  in an app. On a channel with voice the speaker may open up to 0.1 s later than before when the other station's
+  frequency is 1 to 1.8 kHz off.
+
+**Deprecated**: `LEGACY` on simplex channels, and the devices that know nothing else: the UV-K5, the PC with a sound
+card, the ESP32-C3 modem and K1 firmware from before 2026-12-31. They go on working with each other, and with a
+K1 set to `LEGACY`, but nothing new is built for them. The UV-K5 shows no speed and has no speed key. `LEGACY` itself stays for repeaters and satellites.
 
 A ping shows as `>CALL:(ping)` and each answer as `CALL-ssid:(pong)`.
 
