@@ -935,7 +935,7 @@ so that a loss shows ten times as large. Weak: receive amplifier off.
 | | with looks | without | 95 % range of the difference |
 |---|---|---|---|
 | STRD weak, the decoders hear the tone (first version) | 96/150 | 142/150 | -39 to -22 % |
-| STRD weak, the decoders get silence | 637/660 | 652/660 | -3.9 to -0.7 % |
+| STRD weak, the decoders get silence | 637/660 | 652/660 | -3.9 to -0.6 % |
 | FAST weak | 223/260 | 215/260 | -3 to +9 % |
 | LEGACY weak | 257/260 | 254/260 | -1 to +4 % |
 | LR weak, 29 to 32 dB-Hz | 100/100 | 99/100 | -2 to +4 % |
