@@ -5,6 +5,14 @@
 
 #include <stdint.h>
 
+/* Buffers nobody needs while an overlay app of the UV-K1 runs: the linker script puts them next to the stack, which
+ * grows into them under the larger apps. Nothing in them may be relied on afterwards. */
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+#define C5R_SCRATCH __attribute__((section(".sbss.c5r")))
+#else
+#define C5R_SCRATCH
+#endif
+
 #define C5R_MAX_TEXT 100
 #define C5R_MAX_PAYLOAD 100
 #define C5R_NAME_LEN 10              /* station name: callsign or username, base-40 */
@@ -100,6 +108,7 @@ extern uint16_t c5r_txd_ms;          /* lead-in, 100-1000 ms, read by the port *
 void c5r_link_init(c5r_call_t call, uint8_t ssid);
 void c5r_link_tick(uint16_t ms);
 /* A complete frame (bytes after sync, whitened; buffer may be modified). */
+void c5r_link_scratch_lost(void);    /* C5R_SCRATCH was overwritten */
 void c5r_link_on_frame(uint8_t *frame, uint16_t len);
 #ifdef C5R_LR
 /* A long-range message (bytes from c5r_lr_rx). Sets c5r_rx_speed. */

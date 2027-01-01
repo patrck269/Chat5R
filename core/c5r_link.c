@@ -170,7 +170,7 @@ static struct {
     c5r_call_t call;
     uint16_t words[C5R_MAX_WORDS];
     uint8_t fail[(C5R_MAX_WORDS + 7) / 8];
-} comb;
+} comb C5R_SCRATCH;
 #endif
 
 static uint8_t due(uint32_t t)
@@ -1004,15 +1004,22 @@ void c5r_link_on_strd(uint8_t *msg, uint8_t n)
 #endif
 #endif
 
+void c5r_link_scratch_lost(void)
+{
+#ifdef C5R_COMBINE
+    comb.valid = 0;
+#endif
+}
+
 void c5r_link_on_frame(uint8_t *frame, uint16_t len)
 {
     c5r_hdr_t h;
     uint8_t hb[C5R_HDR_BYTES];
     uint8_t directed;
-    static uint16_t words[C5R_MAX_WORDS];
-    static uint8_t fail[(C5R_MAX_WORDS + 7) / 8];
-    static uint8_t payload[C5R_MAX_PAYLOAD];
-    static char text[C5R_MAX_TEXT + 2];
+    static uint16_t words[C5R_MAX_WORDS] C5R_SCRATCH;
+    static uint8_t fail[(C5R_MAX_WORDS + 7) / 8] C5R_SCRATCH;
+    static uint8_t payload[C5R_MAX_PAYLOAD] C5R_SCRATCH;
+    static char text[C5R_MAX_TEXT + 2] C5R_SCRATCH;
 
 #ifdef C5R_LR
     if (lr_msg) {

@@ -8,11 +8,11 @@
 
 #define LINE_MAX 160
 
-static char lbuf[LINE_MAX + 1];
+static char lbuf[LINE_MAX + 1] C5R_SCRATCH;
 static uint8_t llen;
 static uint8_t state; /* 0 = outside a line, 1 = collecting, 2 = discarding an over-long line */
 
-static char obuf[LINE_MAX + 40];
+static char obuf[LINE_MAX + 40] C5R_SCRATCH;
 static uint8_t olen;
 
 void c5r_o_str(const char *s)
