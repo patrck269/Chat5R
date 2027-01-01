@@ -785,8 +785,8 @@ steady for that: carriers between two K1s on PA4 scatter by 4 to 6 degrees, the 
 ### Strong long-range signal or voice?
 
 A signal opens the squelch before the start of a long-range message is recognized (0.35 s). The speaker waits as long as the signal
-may be one (`c5r_lr_hold`): the strongest 20 Hz lie within 440 Hz of the tones' centre in every 25 ms window of the last 50 ms (87 ms
-after 90 ms), they and their neighbours have at least 15 % of the power on average (12 % in the first 30 ms), and they moved by 340 Hz at most.
+may be one (`c5r_lr_hold`): the strongest 20 Hz lie within 440 Hz of the tones' centre in every 25 ms window but one of the last 50 ms (87 ms
+after 90 ms; what is left of the ADC's mean at 0 Hz does not count), they and their neighbours have at least 15 % of the power on average (12 % in the first 30 ms), and they moved by 340 Hz at most.
 From 90 ms on they must also have moved by 140 Hz or more in the last 87 ms, at some moment of the last 40 ms.
 
 | Signal (simulation, decoder's own windows) | Strongest tone in the range, % of the windows | its part of the power there, % (5th, 50th, 95th percentile) |
@@ -800,28 +800,44 @@ From 90 ms on they must also have moved by 140 Hz or more in the last 87 ms, at 
 
 Until 2026-12-31 the share of the power between 1000 and 1880 Hz decided (limit 60 %). Below about 40 dB-Hz noise kept it under the limit
 in LR messages too, and near the end of the sync their tones jump too little for the old condition with some message lengths. Messages lost
-by the speaker opening, 768 of every length for each level: old rule 234 at 32 dB-Hz, 62 at 34, 40 at 36, 0 at 50; new rule 3, 0, 0, 0.
+by the speaker opening, 768 of every length for each level: old rule 234 at 32 dB-Hz, 62 at 34, 40 at 36, 0 at 50; new rule 3, 0, 0, 0 (simulation).
 A steady signal opens the squelch only from about 42 dB-Hz on, so this matters for signals that swing. Squelch taken as open all the time,
-random lengths, lost of 300, old and new: swings of 10 Hz at 42 dB-Hz 53 and 18 %, at 44 27 and 9 %, at 46 13 and 3 %; of 1 Hz 28 and 19, 22 and
-12, 18 and 13 %.
+random lengths, 300 messages each, lost with the old and the new rule (simulation): swings of 10 Hz at 42 53 and 15 %, at 44 27 and 7 %, at 46 13 and 3 %; of 1 Hz at 42 28 and 18 %, at 44 22 and 12 %, at 46 18 and 13 %.
+
+On the air between two K1s, the rules taking turns, CQs of random length. Levels below 44 dB-Hz only with the receive amplifier off: the signal is
+then 2 to 4 ADC steps high, the squelch opens about 10 dB too early, and disturbances inside the radio count, so this is worse than real use
+(first row: before one window was allowed to differ):
+
+| C/N0 by the decoder, dB-Hz | squelch | old rule | new rule |
+|---|---|---|---|
+| 24.5 / 25 / 27 (squelch closed) | 3 | 20/20, 20/20, 16/20 | 20/20, 20/20, 19/20 |
+| 32 | 3 | 3/20 | 12/20 |
+| 33 | 3 | 3/20 | 16/20 |
+| 36.5 | 3 | 16/20 | 13/20 |
+| 41 | 3 | 15/20 | 19/20 |
+| 35 | 1 | 13/20 | 17/20 |
+| 32.5 | 6 | 1/20 | 11/20 |
+| 36.7 | 6 | 15/20 | 18/20 |
+| 48 and 50 (amplifier on) | 3 | 12/12 | 12/12 |
 
 Delay of the speaker for speech (two synthetic voices, 2.5 and 4.5 kHz deviation, 36 to 60 dB-Hz, 600 cases per offset), old and new rule:
 
 | Carrier off by | half of the cases, ms | 99 %, ms | longest, ms | over 100 ms, % | over 450 ms, of 600 |
 |---|---|---|---|---|---|
-| 0 Hz | 0, 0 | 30, 20 | 60, 40 | 0, 0 | 0, 0 |
-| 1000 Hz | 90, 90 | 90, 90 | 180, 180 | 0.7, 0.3 | 0, 0 |
-| 1250 Hz | 90, 90 | 110, 150 | 140, 190 | 1.7, 1.8 | 0, 0 |
-| 1375 Hz | 90, 90 | 150, 222 | 450, 710 | 2.0, 3.3 | 0, 1 |
+| 0 Hz | 0, 0 | 30, 50 | 60, 100 | 0.0, 0.0 | 0, 0 |
+| 1000 Hz | 90, 90 | 90, 100 | 180, 180 | 0.7, 0.7 | 0, 0 |
+| 1125 Hz | 90, 90 | 100, 90 | 160, 180 | 0.8, 0.8 | 0, 0 |
+| 1250 Hz | 90, 90 | 110, 150 | 140, 200 | 1.7, 2.3 | 0, 0 |
+| 1375 Hz | 90, 90 | 150, 450 | 450, 710 | 2.0, 4.0 | 0, 1 |
 | 1500 Hz | 90, 90 | 161, 400 | 620, 620 | 5.2, 3.8 | 2, 2 |
-| 1625 Hz | 90, 90 | 170, 200 | 440, 440 | 4.5, 2.7 | 0, 0 |
-| 1750 Hz | 90, 90 | 160, 130 | 250, 190 | 4.8, 1.5 | 0, 0 |
-| -1000 Hz | 90, 90 | 140, 100 | 170, 210 | 3.3, 1.0 | 0, 0 |
-| -1250 Hz | 90, 90 | 140, 160 | 200, 250 | 4.2, 2.8 | 0, 0 |
-| -1500 Hz | 90, 90 | 210, 201 | 650, 650 | 4.5, 2.7 | 2, 2 |
-| -1750 Hz | 90, 90 | 100, 90 | 450, 450 | 0.8, 0.8 | 0, 0 |
+| 1625 Hz | 90, 90 | 170, 230 | 440, 440 | 4.5, 2.8 | 0, 0 |
+| 1750 Hz | 90, 90 | 160, 140 | 250, 220 | 4.8, 2.3 | 0, 0 |
+| -1000 Hz | 90, 90 | 140, 110 | 170, 310 | 3.3, 1.3 | 0, 0 |
+| -1250 Hz | 90, 90 | 140, 160 | 200, 250 | 4.2, 3.0 | 0, 0 |
+| -1500 Hz | 90, 90 | 210, 230 | 650, 650 | 4.5, 3.0 | 2, 2 |
+| -1750 Hz | 90, 90 | 100, 90 | 450, 450 | 0.8, 1.0 | 0, 0 |
 
-All offsets from 1 kHz on together: over 100 ms 3.0 % before, 1.9 % now; over 450 ms 4 and 5 of 6600, both near 1.4 to 1.5 kHz.
+All offsets from 1 kHz on together: over 100 ms 3.0 % before, 2.3 % now; over 450 ms 4 and 5 of 6600, all near 1.4 to 1.5 kHz.
 
 A steady carrier 1.25 to 1.5 kHz off also passed for the start of a message, through its side lobes, and the receiver
 stayed with it for up to 15 s. Now a tone that clearly stands out must be the expected one in at least 10 of the 12 sync symbols;
