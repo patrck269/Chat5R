@@ -1,22 +1,35 @@
 # Chat5R protocol, version 2
 
-Chat5R is a text-chat protocol for FM voice radios. It is publicly documented so that any
+Chat5R is a text-chat protocol for FM handheld radios. It is publicly documented so that any
 station can decode it. It carries no encryption: every field below is sent in the clear and
 the scrambling step (whitening) is a fixed, published sequence used only to keep the bit
 stream balanced.
 
-Target: a 44-character ASCII message in under 1 s of airtime.
+There are four modes, called speeds on the host line protocol. LEGACY passes through the audio path of any FM
+radio. The other three shift the carrier itself and need firmware in the radio.
 
-Test vectors: `spec/vectors.json` (complete frames). Reference implementations: `py/chat5r`
-(Python) and `core/` (C).
+| Mode | Signal | Rate | Code | Lead-in | Repeats | Section | Test vectors |
+|---|---|---|---|---|---|---|---|
+| STRD | 2-tone FSK of the carrier, 1200 Hz apart, 3200 Hz above the channel's centre | 2400 baud | convolutional, K = 7, rate 1/2 | 15 ms | 2 | [9](#9-strd) | [`vectors-strd.json`](vectors-strd.json) |
+| FAST | 2-tone FSK of the carrier, 4.7 kHz apart, centred | 4800 baud | Golay(24,12) | 40 ms | 2 | [7](#7-fast) | [`vectors.json`](vectors.json) |
+| LR | 8-tone FSK of the carrier, 40 Hz apart, 1440 Hz above the channel's centre | 40 symbols/s, 3 bits each | as STRD | none | 1 | [8](#8-long-range) | [`vectors-longrange.json`](vectors-longrange.json) |
+| LEGACY | FFSK, audio tones 1200 and 1800 Hz on an FM carrier | 1200 baud | Golay(24,12) | 300 ms, 700 ms on a repeater channel | 3 | [1](#1-physical-layer-legacy), [4](#4-link-layer) | [`vectors.json`](vectors.json) |
+
+"Repeats" are for a TEXT to one station that is not acknowledged. The UV-K1 has all four modes and starts in STRD. The
+UV-K5 V1, the PC with a sound card and the ESP32-C3 have LEGACY only. Sections 1 to 4 describe LEGACY; names (2.1), text
+encodings (3), addresses, duplicates and the shared clock (4.1) hold for all modes. Frames of section 2 are also used by FAST.
+Repeater mode (4.2) is LEGACY only.
+
+Reference implementations: `core/` (C, all modes) and `py/chat5r` (Python: LEGACY both ways, reception of LR from an SDR,
+and the STRD and LR signals for the test vectors).
 
 Notation: byte values are hexadecimal; multi-byte integers are big-endian; bit 7 is the most
 significant bit of a byte.
 
-## 1. Physical layer
+## 1. Physical layer (LEGACY)
 
-This is the **legacy** speed. It is deprecated on simplex channels, where section 7 (fast) and section 8 (long range)
-replace it, and stays for repeaters and satellites, which pass audio but not a shifted carrier.
+LEGACY is deprecated on simplex channels, where sections 7 (FAST), 8 (long range) and 9 (STRD) replace it, and stays for
+repeaters and satellites, which pass audio but not a shifted carrier.
 
 - FM voice channel, wide (25 kHz) setting. FFSK, 1200 baud, tones 1200 Hz and 1800 Hz,
   continuous phase.
@@ -172,6 +185,8 @@ the fill of section 1 both take as long on air as in version 1 (110 and 46 bytes
 
 ## 4. Link layer
 
+The delays and repeats here are those of LEGACY. Sections 7 to 9 give the ones of the other modes; the rest holds for all.
+
 - Accept a frame if destination name+SSID equals the station's own, or destination SSID
   is 15 with the station's own name, or the destination name is `CQ`.
 - TEXT to a station sets "ack requested". The receiver sends ACK (same id, source and
@@ -192,7 +207,7 @@ the fill of section 1 both take as long on air as in version 1 (110 and 46 bytes
   TEXT is acknowledged again but not shown again.
 - Channel access: wait until the channel has been clear for 100 ms, then a random 0–7 slots
   of 50 ms; if the channel is busy again, repeat. Give up after 10 s ("BUSY").
-- Retry combining (optional for receivers): when a TEXT arrives whose header matches a
+- Retry combining (optional for receivers, LEGACY and FAST only): when a TEXT arrives whose header matches a
   previously failed TEXT (same source, SSID, id, length), each payload Golay word that
   failed is replaced by the stored copy if that one decoded, before the CRC check. Retries
   carry a new header time but the same payload block (section 2.2).
@@ -224,9 +239,12 @@ day and starts from no particular epoch; it gives every station the same time ba
   it into its own TIME frames from then on. A host can also set it with `!CLOCK TOD` (section 5);
   that changes neither the shared clock nor whether the station is synchronized, and a later
   8-byte TIME frame replaces it. A station that knows the time of day answers a
-  4-byte TIME frame with its TIME, timed like a broadcast PING answer, as it does for a
+  TIME frame without one with its TIME, timed like a broadcast PING answer, as it does for a
   sender behind (below), so a station switched on later learns it within seconds. Displays
   show it as hours and minutes; nothing else depends on it.
+- **A station with STRD sends every TIME in STRD**, answers too, except in repeater mode (section 9). Stations that
+  know only LEGACY do not hear it. They get that station's time from the headers of its LEGACY frames, within the
+  limits below, and never its time of day.
 - **Synchronized**: a station counts as synchronized once it has received a time (a TIME
   frame, or a header time as below) or sent a TIME frame (the others adopt or answer it).
   A station that becomes synchronized by sending takes its own reference instant as the
@@ -246,8 +264,8 @@ day and starts from no particular epoch; it gives every station the same time ba
   the reference instant), as a signed 16-bit number. If |`d16`| ≤ 2000 ms it handles
   `T` = its own shared time at the reference instant + `d16` exactly like a TIME frame,
   except that it answers a sender behind only beyond 50 ms (`d < −50 ms`); an ACK or PONG it
-  sends for the same frame takes the place of that answer, as it carries the station's own
-  time. Beyond ±2000 ms the header time is ignored: 16 bits cannot tell clocks whole periods
+  sends for the same frame takes the place of that answer. In LEGACY and FAST it carries the station's own
+  time. In STRD it does not, and the sender learns the time from a later frame. Beyond ±2000 ms the header time is ignored: 16 bits cannot tell clocks whole periods
   of 65.536 s apart; TIME frames (power-on, `!CLOCK SYNC`) bring such clocks together.
 
   Before applying `d`, the station re-anchors: offset becomes its current shared time at the
@@ -288,8 +306,8 @@ day and starts from no particular epoch; it gives every station the same time ba
   (spec/phy-measurements.md); the rate correction keeps them in step between TIME frames
   once two have been heard.
 - **When to send TIME**: when the host asks (`!CLOCK SYNC`), once after power-on if no
-  TIME frame has been heard within 30 s, and when not synchronized and a synchronized
-  frame is heard (above). Without STRD stations send no periodic TIME: while they exchange any
+  time (TIME frame or usable header time) has been heard within 30 s, and as an answer to a sender that is
+  behind or does not know the time of day (above). Without STRD stations send no periodic TIME: while they exchange any
   frames, the header times keep them in step (spec/phy-measurements.md). With STRD (section 9):
   - at the latest 3 minutes after the last time it sent or heard, TIME or header, a station sends a TIME in STRD: 162 to 172 s
     after it, at random, and then timed like a broadcast PING answer. So chat takes its place, and in a group the first
@@ -407,14 +425,13 @@ section 2.1.1 (a name of up to 10 characters).
 | Host → device | Immediate reply | Later |
 |---|---|---|
 | `!INFO` | `!INFO Chat5R 2 <K5V1\|K1\|ESP32\|PC> <version> <CALL-ssid>` | |
-| `!ME <CALL-ssid>` | `!OK` or `!ERR BADCALL` | |
-| `!TXD <ms>` | `!OK` | |
-| | `!LOST <n>` (UV-K1) | the computer took nothing for a while: n texts did not get to it; the radio's screen shows them |
+| `!ME <CALL-ssid>` | `!OK`, or `!ERR BADCALL`, also for an SSID above 14 | |
+| `!TXD <ms>` | `!OK`; `!ERR BADCMD` outside 100–1000. Lead-in of LEGACY in the current mode (simplex or repeater) | |
 | `!SEND <CALL-ssid> <text>` | `!QUEUED <id>` | `!ACK <id>` or `!FAIL <id> NOACK\|BUSY` |
 | `!CQ <text>` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!PING <CALL-ssid>` | `!QUEUED <id>` | `!PONG <id> <CALL-ssid>` or `!FAIL <id> NOACK\|BUSY` |
 | `!PING CQ` | `!QUEUED <id>` | one `!PONG <id> <CALL-ssid>` per station that answers, then `!SENT <id>` (or `!FAIL <id> BUSY`) |
-| `!SPEED [STRD\|FAST\|LR\|LEGACY]` | `!SPEED <speed>`: the speed in use, after choosing one if given (until power-off, sections 7 to 9). `LEGACY` in repeater mode whatever was chosen. Radios with one speed answer `!SPEED LEGACY` and refuse to choose another (`!ERR BADCMD`) | |
+| `!SPEED [STRD\|FAST\|LR\|LEGACY]` | `!SPEED <mode>`: the mode in use, after choosing one if given (until power-off, sections 7 to 9). `LEGACY` in repeater mode whatever was chosen. Stations with LEGACY only answer `!SPEED LEGACY` and refuse to choose another (`!ERR BADCMD`) | |
 | `!CLOCK` | `!CLOCK <shared ms> <synced 0\|1> [<minute of day, 0–1439>]` (the last field when the time of day is known, section 4.1) | |
 | `!CLOCK SYNC` | `!QUEUED <id>` | `!SENT <id>` or `!FAIL <id> BUSY` |
 | `!CLOCK TOD <ms>` | `!OK`; `!ERR BADCMD` if malformed or above 86399999. Sets the time of day, ms since local midnight, as of now. With STRD other stations follow it (section 4.1), and the station may send a TIME | |
@@ -428,6 +445,7 @@ section 2.1.1 (a name of up to 10 characters).
 
 Unsolicited: `!MSG <FROM-ssid> <TO-ssid or CQ> <id> <text>`. The TIME frame a station sends by
 itself after power-on reports `!SENT <id>` like one the host asked for.
+`!LOST <n>` (UV-K1): the computer took nothing for a while, and n texts did not get to it; the radio's screen shows them.
 With trace on, every received frame whose header decodes also gives
 `!SYNCT <shared ms> <FROM-ssid> <id>`: the receiver's shared time at that frame's reference
 instant (section 4.1). Trace is off at power-on, except in test builds. Devices short of
@@ -445,47 +463,45 @@ clear in every frame header and is decodable with this document. On bands that r
 identification, such as amateur bands, the source name must carry the station's callsign
 (for example `N0CALL` or `N0CALL-PC`); usernames are for bands that need no callsign.
 
-## 7. Speeds: legacy and fast
+## 7. FAST
 
-A station sends in one of two speeds, chosen by its user. **Legacy** is the physical layer of section 1
-and is understood by every station. **Fast** carries the frames of section 2, unchanged, at 4800 baud,
-between stations that have it (the UV-K1) and are close enough to each other; those start up in
-fast mode. A station without fast mode needs nothing of this section.
+FAST carries the frames of section 2, unchanged, at 4800 baud, between stations that have it (the UV-K1) and hear each other
+well. It needs about as strong a signal as LEGACY. The user chooses the mode a station sends in. A station without FAST
+needs nothing of this section.
 
 - **Physical layer**: binary FSK of the carrier itself, not of an audio tone: 4800 baud, bit 1 = the
   higher frequency, tone spacing 4.7 kHz (±0.5 kHz) centred on the channel, 8 kHz wide. Preamble,
   sync, frame and fill are those of section 1 and take 1/4 of the time (preamble and sync 33.3 ms).
   Lead-in: 40 ms of unmodulated carrier.
-- **What is sent fast**: everything a station starts itself in fast mode: TEXT and PING to a station or
-  to `CQ`, and TIME. Answers (ACK, PONG, a TIME that answers) go back in the speed of the frame they
-  answer, whatever the answering station's own choice.
-- **Repeater mode** (section 4.2) is always legacy, because repeaters pass audio. The user's choice
+- **What is sent in the chosen mode**: the TEXT and PING a station starts itself, to a station or to `CQ`. ACK and PONG go back in
+  the mode of the frame they answer, whatever the answering station's own choice.
+- **Repeater mode** (section 4.2) is always LEGACY, because repeaters pass audio. The user's choice
   applies again on the next simplex channel.
-- **TIME** is always sent in STRD (section 9), whatever the user's choice, except in repeater mode; stations without STRD
-  send it fast.
+- **TIME**, also as an answer, is always sent in STRD (section 9), whatever the user's choice, except in repeater mode. A
+  station that has FAST but not STRD sends it in FAST.
 - **Channel access**: a TEXT or PING goes out at once when the channel has been clear for 500 ms, without the
   wait and the random slot of section 4; otherwise as there. TIME always waits as in section 4.
 - **Answer to one station**: 10 ms after the frame ends, without listening first.
-- **Repeats**: the sender of a TEXT to one station waits 400 ms after its transmission. Without an ACK it sends the
-  same frame (same id) again after a random 200 to 1000 ms, twice at most, always fast. A PING is not repeated.
-  There is no change to another speed. A receiver whose ACK was lost sees a duplicate and
+- **Repeats**: the sender of a TEXT or PING to one station waits 400 ms after its transmission. Without an ACK it sends a TEXT
+  (same frame, same id) again after a random 200 to 1000 ms, twice at most, always in FAST. A PING is not repeated.
+  There is no change to another mode. A receiver whose ACK was lost sees a duplicate and
   acknowledges it again.
-- **`CQ`**: nobody confirms a broadcast, so it is sent once, in the chosen speed.
+- **`CQ`**: nobody confirms a broadcast, so it is sent once, in the chosen mode.
 - **Broadcast PING**: answers are spread out as in section 4, and the sender listens for 8 s.
-- **Beeps**: a radio whose chip makes the beep is deaf meanwhile. The K1 beeps with its processor instead, on the pin
+- **Beeps**: a radio whose chip makes the message beep is deaf meanwhile. The K1 beeps with its processor instead, on the pin
   where it hears STRD and long range (sections 8 and 9): its beep starts only on a clear channel and ends when a carrier
-  appears. The K5 waits 1 s after a fast message. `BEEP` off in the K1's menu also silences messages.
-- **Receiving both**: a chip modem hears one modulation at a time. Receivers listen for legacy frames
-  and for fast ones only in the first 150 ms after a carrier appears on a channel that was quiet for
-  80 ms. A legacy frame's lead-in is long enough for that; a station whose `!TXD` is below 250 ms may be
-  missed by them. While a station waits for fast answers (400 ms, or 8 s after a broadcast PING) it
-  listens for fast frames all the time, and for legacy ones when a carrier has lasted 140 ms without a
-  fast frame.
+  appears.
+- **Receiving both**: a chip modem hears one modulation at a time. Receivers listen for LEGACY frames
+  and for FAST ones only in the first 140 ms after a carrier appears on a channel that was quiet for
+  80 ms. A LEGACY frame's lead-in is long enough for that; a station whose `!TXD` is below 250 ms may be
+  missed by them. While a station waits for FAST answers (400 ms, or 8 s after a broadcast PING) it
+  listens for FAST frames all the time, and for LEGACY ones when a carrier has lasted 140 ms without a
+  FAST frame.
 
 ## 8. Long range
 
-For stations too far apart for legacy frames: the same messages, sent slowly with 8 tones and a stronger
-code, received in software.
+For stations too far apart for the other modes (`LR` on the host line protocol): the same messages, sent slowly with 8 tones
+and a stronger code, received in software.
 
 **Signal.** FSK of the carrier with 8 tones, 40 symbols per second (25 ms each), 40 Hz between tones,
 the phase need not be continuous. Tone t (0-7) lies at 1440 + (t - 3.5) x 40 Hz above the channel's
@@ -520,21 +536,23 @@ in long range.
    floor(25033 N / 65536) up that has no common factor with N.
 
 Three bits b2 b1 b0 (b2 taken first) are sent as tone v xor (v >> 1), v = 4 b2 + 2 b1 + b0. A message
-lasts (28 + N/3) x 25 ms: 7 to 8 s for 40 characters to a station, 15.1 s for the longest, 3.35 s
+lasts (28 + N/3) x 25 ms: 6.4 to 8 s for 40 characters to a station, 15.1 s for the longest, 3.35 s
 for an ACK.
 
-**Link rules.** Channel access as in section 4, by carrier only: long-range signals are usually too weak
-to be noticed. An ACK or PONG goes out 250 ms after the message, in long range. The sender waits 6 s after its
+**Link rules.** Channel access as in section 7: at once when the channel has been clear for 500 ms, otherwise as in section 4.
+A long-range signal is usually too weak to open the squelch. A station counts the channel as busy from the moment it has
+recognized the length of a long-range message (0.7 s after its start) to the end of it. An ACK or PONG goes out 250 ms after the
+message, in long range, without listening first. The sender waits 6 s after its
 transmission. With no answer it sends a TEXT once more, also in long range, after a random 0.5 to 4.5 s. Every station
-that hears a PING to `CQ` answers in one of 8 slots, 250 ms + k x 4 s after it (k random), and the
-sender listens for 36 s.
+that hears a PING to `CQ` answers in one of 8 slots, 250 ms + k x 4 s after it (k random), or not at all if the channel
+is busy for the first second of its slot. The sender listens for 36 s.
 
 Test vectors: `spec/vectors-longrange.json` (message bytes and every tone).
 
 ## 9. STRD
 
-The standard speed between stations whose processor receives the carrier's frequency itself (the UV-K1): 2400
-baud, about as quick as fast mode and about 10 dB more sensitive than legacy. Stations that have it start up in it.
+The standard mode between stations whose processor receives the carrier's frequency itself (the UV-K1): 2400
+baud, about as quick as FAST and about 10 dB more sensitive than FAST and LEGACY. Stations that have it start up in it.
 
 **Signal.** Binary FSK of the carrier, continuous phase, 2400 bits per second, bit 1 = the higher frequency. The
 tones are 1200 Hz (±40 Hz) apart, so that every bit turns the phase by a quarter turn up or down. Their middle lies 3200 Hz above the
@@ -549,9 +567,9 @@ if n stays within 105. The reference instant is the end of the sync. ACK, PONG a
 **TIME** has a payload of its own in STRD, 9 bytes: shared time at the reference instant, 32 bits; time of day in ms, 27 bits (all ones: not
 known); stations between, 2 bits; age, 3 bits; SSID of the source, 4 bits; SSID of the sender, 4 bits (section 4.1). Top bit first.
 
-**Short TIME**, n = 9: these 9 bytes alone, without a callsign. It means the same. A station uses it for every TIME it sends by itself
-or as an answer if it ended a transmission with its callsign less than 10 minutes ago; otherwise, and when the host asks, it
-sends the long one. 0.13 s on air with the lead-in instead of 0.20 s. Hosts see it as from `CQ-ssid`, id 0.
+**Short TIME**, n = 9: these 9 bytes alone, without a callsign. It means the same. A station uses it for its periodic TIMEs
+and its answers if it ended a transmission with its callsign less than 10 minutes ago (the UV-K1: 9 minutes 50 s). Otherwise,
+after power-on, and when the host asks, it sends the long one. 0.13 s on air with the lead-in instead of 0.20 s. Hosts see it as from `CQ-ssid`, id 0.
 
 **Bits on air**, in this order:
 
@@ -564,12 +582,12 @@ Of 2 and 3 not the code bits go on air but whether they change: 1 for a code bit
 the opposite. Before the first one a 1 is assumed. The phase after a bit, turned back by a quarter turn per bit,
 then is the code bit itself, and a receiver that follows the phase needs no difference of two noisy bits.
 
-A message lasts (88 + N) / 2400 s: 0.32 to 0.40 s for 40 characters to a station, 0.75 s for the longest, 0.17 s for an ACK.
+A message lasts (88 + N) / 2400 s: 0.32 to 0.42 s for 40 characters to a station, 0.76 s for the longest, 0.17 s for an ACK.
 
 **Link rules.** As in section 7: at once on a channel that has been clear for 500 ms; ACK and PONG 10 ms after the message, in
 STRD; a TEXT without an ACK for 500 ms is repeated twice at most, always in STRD, each time after a random 200 to
-1000 ms; `CQ` once. A station that is receiving a STRD message counts the channel as busy. In repeater mode everything is legacy.
-A station receives STRD, long range and the chip's two speeds at the same time, but not a STRD message that begins while a
-long-range one arrives.
+1000 ms; `CQ` once. A station that is receiving a STRD message counts the channel as busy. In repeater mode everything is LEGACY.
+A station receives STRD, long range and the chip's two modes at the same time, but not a STRD message that begins while a
+long-range one arrives, nor the other way round.
 
 Test vectors: `spec/vectors-strd.json` (message bytes and every bit from the sync on).

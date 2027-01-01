@@ -134,8 +134,8 @@ enum {
 #endif
     C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on without STRD */
 #ifdef C5R_LR
-    C5R_SPD_LR,                      /* 8-tone FSK, 40 symbols per second (c5r_lr.h); TIME goes in
-                                      * legacy. c5r_port_tx gets the bytes of
+    C5R_SPD_LR,                      /* 8-tone FSK, 40 symbols per second (c5r_lr.h); never for TIME.
+                                      * c5r_port_tx gets the bytes of
                                       * c5r_lr_pack() then, in a buffer it may change. */
 #endif
     C5R_SPD_N
