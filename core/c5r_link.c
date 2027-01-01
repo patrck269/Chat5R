@@ -51,6 +51,7 @@
 #define RATE_MIN_MS 20000           /* learn the clock rate over at least this span */
 #define RATE_SPAN_MAX (1UL << 25)   /* 9.3 h: measure from a new base beyond (32-bit math) */
 #define RATE_MAX 8389               /* +-8000 ppm, in units of 2^-20 */
+#define CRYSTAL_RATE_MAX 32         /* +-30 ppm */
 #define RATE_Q_MAX 255900           /* 256 ms steps: rate x q stays within 32 bits (18 h) */
 #define RATE_KEEP_MS 300000UL       /* a rate learned over this span is worth keeping */
 #define RPT_ANSWER_MS 30000UL       /* repeater mode: drop an ACK/PONG busy this long */
@@ -102,6 +103,7 @@ static uint8_t tx_id;               /* id and local reference instant of our las
 static uint32_t tx_ref;
 static uint32_t anchor;             /* local ms of the last TIME received */
 static uint32_t base_local, base_shared; /* local and shared ms the rate is measured from */
+static int32_t rate_max = RATE_MAX;
 static int32_t rate;                /* clock rate correction, units of 2^-20 (0.95 ppm) */
 #ifdef C5R_STRD
 static uint32_t rate_span;          /* following a computer's time: measured over this long, a shorter measurement does not replace it */
@@ -191,6 +193,7 @@ void c5r_link_init(c5r_call_t call, uint8_t ssid)
     c5r_clock_synced = 0;
     c5r_tod_valid = 0;
     rate = 0;
+    rate_max = RATE_MAX;
 #ifdef C5R_STRD
     memset(&auth, 0, sizeof auth);
     peers = 0;
@@ -350,6 +353,16 @@ void c5r_rate_set(int16_t r)
 {
     if (r >= -RATE_MAX && r <= RATE_MAX)
         rate = r;
+}
+
+void c5r_clock_crystal(void)
+{
+    const uint32_t local = c5r_port_ms();
+    c5r_clock_ofs = c5r_clock_at(local) - local;    /* no step, and measured anew from here */
+    anchor = base_local = local;
+    base_shared = local + c5r_clock_ofs;
+    rate = 0;
+    rate_max = CRYSTAL_RATE_MAX;
 }
 
 uint32_t c5r_clock(void)
@@ -757,9 +770,9 @@ static void send_time(void)
 static int32_t rate_of(int32_t err, uint32_t span)
 {
     const uint32_t e = (uint32_t)(err < 0 ? -err : err);
-    int32_t q = e > (span >> 7) ? RATE_MAX : (int32_t)((e << 13) / (span >> 7));
-    if (q > RATE_MAX)
-        q = RATE_MAX;
+    int32_t q = e > (span >> 7) ? rate_max : (int32_t)((e << 13) / (span >> 7));
+    if (q > rate_max)
+        q = rate_max;
     return err < 0 ? -q : q;
 }
 
@@ -783,7 +796,7 @@ static int32_t clock_set(uint32_t t, uint8_t follow, uint8_t fresh)
     } else if (follow && !rebase && since >= RATE_MIN_MS && (uint32_t)(d < 0 ? -d : d) > 20u + (since >> 10)) {
         /* more than 1000 ppm off: our rate is not the one followed any more; the last interval shows by how much */
         rate += rate_of(d, since);
-        rate = rate > RATE_MAX ? RATE_MAX : rate < -RATE_MAX ? -RATE_MAX : rate;
+        rate = rate > rate_max ? rate_max : rate < -rate_max ? -rate_max : rate;
         rate_span = since;
         rebase = 1;
     }

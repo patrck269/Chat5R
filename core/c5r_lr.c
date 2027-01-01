@@ -309,6 +309,11 @@ void c5r_lr_rx_init(c5r_lr_rx_t *r, const c5r_lr_in_t *in)
     r->srd = in->wr;
 }
 
+uint8_t c5r_lr_idle(const c5r_lr_rx_t *r)
+{
+    return r->state == SEARCH && !r->best;
+}
+
 uint8_t c5r_lr_receiving(const c5r_lr_rx_t *r)
 {
     return r->state == DATA;

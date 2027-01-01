@@ -137,6 +137,11 @@ static const int8_t COS[128] = {
 #define COS16(p) (COS[(uint16_t)(p) >> 9])
 #define SIN16(p) (COS[(((uint16_t)(p) >> 9) + 96u) & 127u])          /* cos(a - 90 degrees) */
 
+int8_t c5r_cos(uint16_t a)
+{
+    return COS16(a);
+}
+
 /* |re + j im| within 4 % */
 static uint32_t mag(int32_t re, int32_t im)
 {
@@ -146,7 +151,7 @@ static uint32_t mag(int32_t re, int32_t im)
 }
 
 /* angle in 1/65536 turn, within 0.3 degrees */
-static uint16_t angle(int32_t re, int32_t im)
+uint16_t c5r_angle(int32_t re, int32_t im)
 {
     const int32_t a = re < 0 ? -re : re, b = im < 0 ? -im : im, hi = a > b ? a : b, lo = a > b ? b : a;
     int32_t q = hi ? (lo << 12) / hi : 0, v;            /* 0..4096 = 0..45 degrees */
@@ -322,7 +327,7 @@ static int32_t peak(uint32_t l, uint32_t mid, uint32_t h, int32_t step)
 static uint8_t confirm(c5r_strd_t *r, c5r_strd_msg_t *m, uint32_t n, const int16_t c[2])
 {
     /* a phase step over 2 samples is 15/16 bit; without a carrier error the sum points to +90 degrees */
-    const int16_t a = (int16_t)(angle(c[0], c[1]) - 16384u);
+    const int16_t a = (int16_t)(c5r_angle(c[0], c[1]) - 16384u);
     int32_t turn = (int32_t)a * 16 / 15, top = -1;
     uint32_t side[5] = {0, 0, 0, 0, 0}, before = 0, after = 0;
     uint32_t beste = 0;
@@ -374,7 +379,7 @@ static uint8_t confirm(c5r_strd_t *r, c5r_strd_msg_t *m, uint32_t n, const int16
                 top = (int32_t)st;
                 tb = (int8_t)d;
                 fb = f;
-                phb = angle(x, y);
+                phb = c5r_angle(x, y);
                 beste = e;
             }
             prev = st;

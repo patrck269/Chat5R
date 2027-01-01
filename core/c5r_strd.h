@@ -17,6 +17,10 @@
 #define C5R_STRD_TIME 9             /* bytes of a short TIME, without the callsign: the payload of every TIME in STRD */
 #define C5R_STRD_BUF ((C5R_STRD_SYNC + C5R_STRD_LENBITS + ((C5R_STRD_MAX + 2) * 8 + 6) * 2 + 7) / 8)
 
+/* ---- numbers, also for c5r_xtal.c ---- */
+int8_t c5r_cos(uint16_t a);                     /* x 127, of a / 65536 turn */
+uint16_t c5r_angle(int32_t re, int32_t im);     /* 1/65536 turn */
+
 /* ---- message bytes ---- */
 /* As c5r_lr_pack; a TEXT or PING of a synchronized station also carries the header time where it fits. */
 uint8_t c5r_strd_pack(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out);
