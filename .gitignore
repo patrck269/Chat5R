@@ -17,3 +17,5 @@ android/.kotlin/
 android/**/build/
 android/local.properties
 *.apk
+core/test/time_sim
+core/test/time_station.so

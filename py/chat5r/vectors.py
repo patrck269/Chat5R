@@ -123,10 +123,10 @@ def make_strd():
         out.append({"type": f.TYPE_NAMES[typ], "src": src, "src_ssid": ss, "dst": dst, "dst_ssid": ds, "id": mid,
                     "time": hdr.time, "text": text, "message": m.hex().upper(), "nbits": len(b),
                     "bits": np.packbits(b).tobytes().hex().upper()})
-    for t, tod in ((0x12345678, 45296789), (70000, None)):      # short TIME
-        m = strd.pack_time(t, tod, 6)
+    for t, tod, src, age, hops in ((0x12345678, 45296789, 0, 7, 0), (70000, None, 0, 7, 0), (3600000, 86399999, 12, 3, 2)):      # short TIME
+        m = strd.pack_time(t, tod, 6, src, age, hops)
         b = strd.bits(m)
-        out.append({"type": "TIME", "src": None, "src_ssid": 6, "dst": "CQ", "dst_ssid": 0, "id": 0, "time": t, "tod": tod,
+        out.append({"type": "TIME", "src": None, "src_ssid": 6, "dst": "CQ", "dst_ssid": 0, "id": 0, "time": t, "tod": tod, "source": src, "age": age, "hops": hops,
                     "text": None, "message": m.hex().upper(), "nbits": len(b), "bits": np.packbits(b).tobytes().hex().upper()})
     return out
 

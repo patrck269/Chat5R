@@ -71,9 +71,9 @@ for v in st:
                  f" {cstr(v['src'])}, {cstr(v['dst'])}, {text}, {m}, {mlen}, {v['nbits']}, {b}}},")
 lines.append("};")
 lines.append(f"#define NSTRDVECTORS {len(st) - len(short)}")
-lines.append("static const struct { uint32_t t, tod; uint8_t ssid, msg[8], bits[40]; uint16_t nbits; } STRD_TIMES[] = {")
+lines.append("static const struct { c5r_time_t m; uint8_t ssid, msg[9], bits[40]; uint16_t nbits; } STRD_TIMES[] = {")
 for v in short:
-    lines.append(f"  {{{v['time']}u, {'C5R_STRD_NO_TOD' if v['tod'] is None else v['tod']}, {v['src_ssid']}, {carr(v['message'])[0]}, {carr(v['bits'])[0]}, {v['nbits']}}},")
+    lines.append(f"  {{{{{v['time']}u, {'C5R_NO_TOD' if v['tod'] is None else v['tod']}, {v['source']}, {v['age']}, {v['hops']}}}, {v['src_ssid']}, {carr(v['message'])[0]}, {carr(v['bits'])[0]}, {v['nbits']}}},")
 lines.append("};")
 dst.write_text("\n".join(lines) + "\n")
 print(f"wrote {dst}")

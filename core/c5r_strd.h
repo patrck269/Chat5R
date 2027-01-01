@@ -14,16 +14,22 @@
 #define C5R_STRD_LENBITS 24
 #define C5R_STRD_MIN C5R_LR_MIN     /* message bytes as in long range (c5r_lr_pack), before the CRC */
 #define C5R_STRD_MAX C5R_LR_MAX
-#define C5R_STRD_TIME 8             /* bytes of a short TIME, without the callsign */
+#define C5R_STRD_TIME 9             /* bytes of a short TIME, without the callsign: the payload of every TIME in STRD */
 #define C5R_STRD_BUF ((C5R_STRD_SYNC + C5R_STRD_LENBITS + ((C5R_STRD_MAX + 2) * 8 + 6) * 2 + 7) / 8)
 
 /* ---- message bytes ---- */
 /* As c5r_lr_pack; a TEXT or PING of a synchronized station also carries the header time where it fits. */
 uint8_t c5r_strd_pack(const c5r_hdr_t *h, const uint8_t *payload, uint8_t *out);
-/* Short TIME: shared time t, time of day (ms, C5R_STRD_NO_TOD: unknown), SSID. Returns C5R_STRD_TIME. */
-#define C5R_STRD_NO_TOD 0xFFFFFFFu
-uint8_t c5r_strd_pack_time(uint32_t t, uint32_t tod, uint8_t ssid, uint8_t *out);
-/* As c5r_lr_unpack; changes in, which has room for 9 bytes. A short TIME looks like a long one from "CQ". */
+/* A TIME (spec 4.1, 9): shared time, time of day in ms, and whose that is */
+#define C5R_NO_TOD 0x7FFFFFFu
+#define C5R_NO_AUTH 7               /* age: set by nobody's computer, or too long ago */
+typedef struct {
+    uint32_t t, tod;
+    uint8_t src, age, hops;         /* SSID of the station with the computer, 90 s since it set the time, stations between */
+} c5r_time_t;
+void c5r_time_pack(const c5r_time_t *m, uint8_t ssid, uint8_t *out);    /* C5R_STRD_TIME bytes */
+void c5r_time_unpack(const uint8_t *in, c5r_time_t *m);
+/* As c5r_lr_unpack; changes in, which has room for 10 bytes. A short TIME looks like a long one from "CQ". */
 uint8_t c5r_strd_unpack(uint8_t *in, uint8_t n, c5r_hdr_t *h);
 
 /* ---- sending ---- */

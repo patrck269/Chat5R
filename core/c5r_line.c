@@ -2,6 +2,9 @@
  * SPDX-License-Identifier: Apache-2.0 */
 #include <string.h>
 #include "c5r.h"
+#ifdef C5R_STRD
+#include "c5r_strd.h"
+#endif
 
 #define LINE_MAX 160
 
@@ -234,8 +237,43 @@ static void dispatch(char *line)
             c5r_o_end();
         } else if (cmd_is(args, "SYNC") && !*v) {
             reply_queued(c5r_link_time());
+#ifdef C5R_STRD
+        } else if (cmd_is(args, "TOD") && !*v) {       /* "!CLOCK TOD <ms or -> <age, x 90 s, or -> <SSID> <hops>" */
+            uint8_t age, src, hops;
+            const uint32_t tod = c5r_tod_ms(&age, &src, &hops);
+            c5r_o_begin("!CLOCK TOD ");
+            if (tod == C5R_NO_TOD)
+                c5r_o_str("-");
+            else
+                c5r_o_num(tod);
+            c5r_o_str(" ");
+            if (age == C5R_NO_AUTH) {
+                c5r_o_str("-");
+            } else {
+                c5r_o_num(age);
+                c5r_o_str(" ");
+                c5r_o_num(src);
+                c5r_o_str(" ");
+                c5r_o_num(hops);
+            }
+            c5r_o_end();
+        } else if (cmd_is(args, "BY") && num(v + (*v == '-')) <= 43200000u) {
+            uint8_t a, b, h;
+            const uint32_t n = num(v + (*v == '-')), tod = c5r_tod_ms(&a, &b, &h);
+            if (tod == C5R_NO_TOD) {
+                reply_err("BADCMD");
+                return;
+            }
+            c5r_tod_host((tod + (*v == '-' ? 86400000u - n : n)) % 86400000u);
+            c5r_o_begin("!OK");
+            c5r_o_end();
+#endif
         } else if (cmd_is(args, "TOD") && num(v) < 86400000u) {
+#ifdef C5R_STRD
+            c5r_tod_host(num(v));
+#else
             c5r_tod_set(num(v), c5r_clock());
+#endif
             c5r_port_config_changed();
             c5r_o_begin("!OK");
             c5r_o_end();

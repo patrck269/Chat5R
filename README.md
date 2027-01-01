@@ -184,7 +184,16 @@ learn it, keep it running with the shared clock and pass it on in their own TIME
 a radio switched on later gets it within seconds (it sends a TIME 30 s after power-on, and
 any station that knows the time answers). The chat screen then shows `HH:MM` in the header
 and before every message; until then it shows neither. `!CLOCK` adds the minute of the day.
-The time is lost at power-off and comes back with the next TIME from the PC. To make room
+The time is lost at power-off and comes back with the next TIME from the PC.
+
+**UV-K1 with STRD.** The stations send a short TIME in STRD at the latest 3 minutes after the last frame, as long as another
+one was heard on the channel in the last 30 minutes, so their clocks also stay together when nobody writes. A radio
+connected to the PC program gets the PC's time of day, corrected for the delay of USB, and **this time counts for all
+stations in reach**, also where it lies behind theirs; with more than one computer the radio with the lowest SSID leads.
+About 10 minutes after the last setting the fastest clock leads again. Above low power the radio sends no TIME by itself while
+a program uses its USB, because the transmission can end that link.
+
+To make room
 on the UV-K5 V1 its release build leaves out F4HWN's more sensitive squelch table and the
 inverted display option.
 

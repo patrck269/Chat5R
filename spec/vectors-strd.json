@@ -112,10 +112,13 @@
   "id": 0,
   "time": 305419896,
   "tod": 45296789,
+  "source": 0,
+  "age": 7,
+  "hops": 0,
   "text": null,
-  "message": "123456782B32C956",
-  "nbits": 260,
-  "bits": "F60CD24E8F8AD670763813F16583FD9D5DD0EA7DD20D514B5D10023ABC5A047E20"
+  "message": "12345678566592A706",
+  "nbits": 276,
+  "bits": "F60CD24E8F8AD6706780D3FAD1193B7716A7A72A497324E1B5F64624EBB174EBD24080"
  },
  {
   "type": "TIME",
@@ -126,9 +129,29 @@
   "id": 0,
   "time": 70000,
   "tod": null,
+  "source": 0,
+  "age": 7,
+  "hops": 0,
   "text": null,
-  "message": "00011170FFFFFFF6",
-  "nbits": 260,
-  "bits": "F60CD24E8F8AD6707638139747093909213BBAEC446C5C445C23AF0E2ED4717840"
+  "message": "00011170FFFFFFE706",
+  "nbits": 276,
+  "bits": "F60CD24E8F8AD6706780D390F1273EBE8C0A11F45049EC29A3A222E8218E7B7D144B70"
+ },
+ {
+  "type": "TIME",
+  "src": null,
+  "src_ssid": 6,
+  "dst": "CQ",
+  "dst_ssid": 0,
+  "id": 0,
+  "time": 3600000,
+  "tod": 86399999,
+  "source": 12,
+  "age": 3,
+  "hops": 2,
+  "text": null,
+  "message": "0036EE80A4CB7FF3C6",
+  "nbits": 276,
+  "bits": "F60CD24E8F8AD6706780D3B7AFEB8791E21F18B728B51402E843B1DB10148222FFBAA0"
  }
 ]

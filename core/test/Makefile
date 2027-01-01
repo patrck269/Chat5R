@@ -21,7 +21,12 @@ test_vectors_nohuff: test_vectors.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h .
 	$(CC) $(CFLAGS) -DC5R_NO_HUFF_ENC -c -o /dev/null ../c5r_huff.c
 	touch $@
 
+# clocks of several stations, a few seconds for some days of simulated time
+time_sim: time_sim.c time_station.c $(CORE) ../c5r.h ../c5r_lr.h ../c5r_strd.h ../c5r_port.h
+	$(CC) $(CFLAGS) -DC5R_STRD -DC5R_TEST_BUILD -fPIC -shared -o time_station.so time_station.c $(CORE)
+	$(CC) -O2 -Wall -Wextra -Werror -o $@ time_sim.c -ldl -lm
+
 clean:
-	rm -f test_vectors test_vectors_combine test_vectors_strd test_vectors_nohuff vectors.h
+	rm -f time_sim time_station.so test_vectors test_vectors_combine test_vectors_strd test_vectors_nohuff vectors.h
 
 .PHONY: all clean

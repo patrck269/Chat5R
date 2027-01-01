@@ -21,7 +21,11 @@ def rows(path):
 def connect(monkeypatch, tmp_path):
     """Starts the program's link with --range-log; returns its event input, the events shown, the file."""
     path = tmp_path / "range.csv"
-    monkeypatch.setattr(links, "SerialLink", lambda port, baud, on_event, call: on_event)
+    def link(port, baud, on_event, call):
+        on_event.keep_time = lambda: None
+        return on_event
+
+    monkeypatch.setattr(links, "SerialLink", link)
 
     def start():
         ap = argparse.ArgumentParser()
