@@ -1,12 +1,77 @@
 # Chat5R physical-layer measurements
 
-On-air characterisation for `spec/PROTOCOL.md` section 1, 2026-12-19, N0CALL.
+The summary says what is believed today. Below it is the lab log, in the order of time. Entries that a later result replaced
+are marked there and listed at the end of the summary.
+
+## Summary
+
+Between two UV-K1s, messages of about 40 characters. C/N0 is the carrier's power over the noise in 1 Hz; subtract 41 dB for the
+signal-to-noise ratio in 12.5 kHz. "Simulated" means the radio's own decoder on computed samples, "on the air" two radios on the bench
+with the sender's drive reduced. Range in the field, fading on the air and moving stations have not been measured.
+
+### Signal needed
+
+| Mode | About 90 % of the messages at | How it is known |
+|---|---|---|
+| STRD | 35 to 36 dB-Hz | [simulated](#strd-2400-baud-decoded-by-the-processor-simulation-2026-12-31): 84 % at 34 and 96 % at 35 for a perfect signal; 81 % at 35 and 94 % at 36 with the carrier 300 Hz and the clock 0.45 % off. Not measured on the air at a known weak level |
+| LR | 26 dB-Hz | [on the air](#reach-on-the-air-2026-12-31): 48 of 48 at 25.4 to 27.4, 0 of 43 at about 18. [Simulated](#sensitivity-in-simulation): 87 % at 23, 100 % at 24 |
+| LEGACY | 47 dB-Hz | [SDR recordings](#rates-received-by-the-sdr) with noise added: 8 of 20 at 46, 19 of 20 at 47. [On the air](#reach-on-the-air-2026-12-31): 16 of 20 at 47, 33 of 40 at 44 to 45, 0 of 20 at 29 |
+| FAST | 47 dB-Hz | [on the air](#reach-on-the-air-2026-12-31): 16 of 20 at 47, 33 of 40 at 44 to 45, 0 of 20 at 29. A `CQ` [reaches 1 to 2 dB less far](#broadcasts-in-fast-mode-2026-12-31) than LEGACY |
+
+So LR is about 20 dB better than LEGACY and FAST, and about 10 dB better than STRD; STRD is about 10 dB better than LEGACY and FAST.
+Fading costs much more (simulated): STRD at walking speed gets 74 % at 40 dB-Hz and 89 % at 44; LR with fading of 1 Hz gets 55 of 60
+at 30.
+
+### Time
+
+Medians, seconds from the command to send.
+
+| Mode | Text at the other station | ACK at the sender | Source |
+|---|---|---|---|
+| STRD | 0.46 on a quiet channel, 0.59 with waiting | 0.85 with waiting | [on the air](#strd-between-two-uv-k1s-on-the-air-2027-01-01) |
+| FAST | 0.34 on a quiet channel, 0.41 with waiting | 0.55 on a quiet channel, 0.62 with waiting | [where the time goes](#where-the-time-goes-in-fast-mode-and-what-was-cut-2026-12-31), [all modes](#strd-between-two-uv-k1s-on-the-air-2027-01-01) |
+| LR | 7.6 | 11.3 to 11.5 | [all modes](#strd-between-two-uv-k1s-on-the-air-2027-01-01), [reach](#reach-on-the-air-2026-12-31) |
+| LEGACY | 1.5 | 2.6 | [all modes](#strd-between-two-uv-k1s-on-the-air-2027-01-01) |
+
+### Messages received at the first try
+
+| Mode | Strong signal | Weak signal |
+|---|---|---|
+| STRD | [200 of 200](#strd-between-two-uv-k1s-on-the-air-2027-01-01) `CQ`, [420 of 420](#the-release-image-and-the-message-beep-again-2027-01-01) with the message beep on | [150 of 150](#strd-between-two-uv-k1s-on-the-air-2027-01-01) at 47 to 49 dB-Hz; [652 of 660](#what-the-looks-cost-2027-01-01) with the amplifier off, level not known |
+| FAST | [100 of 100](#strd-between-two-uv-k1s-on-the-air-2027-01-01), [466 of 469 and 469 of 469](#broadcasts-in-fast-mode-2026-12-31) `CQ` | [128 of 150](#strd-between-two-uv-k1s-on-the-air-2027-01-01) at 47 to 49 |
+| LR | [80 of 80](#the-release-image-and-the-message-beep-again-2027-01-01) with the message beep on, [35 of 60](#the-release-image-and-the-message-beep-again-2027-01-01) while somebody types on the receiver | [70 of 70](#reach-on-the-air-2026-12-31) at 25.4 to 29 |
+| LEGACY | [100 of 100](#strd-between-two-uv-k1s-on-the-air-2027-01-01) | [149 of 150](#strd-between-two-uv-k1s-on-the-air-2027-01-01) at 47 to 49 |
+
+### Other results in use
+
+- [Weak tests with the receive amplifier off](#weak-signals-with-the-receive-amplifier-off) compare STRD with LR, and LEGACY with FAST. They do
+  not compare one pair with the other, and their levels are not C/N0 at the antenna.
+- [Clock](#the-radio-chips-crystal-as-the-uv-k1s-clock-2027-01-01): the K1 counts by the crystal of its radio chip. Two radios with a TIME every
+  3 minutes stayed [within 3 ms in an hour](#joint-version-on-two-uv-k1s-2027-01-01).
+- [USB](#joint-version-on-two-uv-k1s-2027-01-01): each of 20 texts at power 7 ended the K1's USB link, which came back by itself within 12 s. None
+  of 23 TIMEs at low power did.
+- The message beep [ends when a carrier appears](#the-release-image-and-the-message-beep-again-2027-01-01), so the next message is not lost.
+- The UV-K5 V1 has [no FAST](#fast-mode-on-the-uv-k5-v1-bk4819-2026-12-31): reception of it was not reliable, and the cause was not found.
+
+### Results that later ones replaced
+
+| Entry | What it says | Replaced by |
+|---|---|---|
+| [Shared clock](#shared-clock-spec-41) | the K1's clock runs up to 1100 ppm slow and wanders | [the chip's crystal](#the-radio-chips-crystal-as-the-uv-k1s-clock-2027-01-01); still true for the K5 |
+| [Shared clock](#shared-clock-spec-41), time of day | the K5's release leaves out wide receive and the Huffman encoder | both are in the release |
+| [What a K1 can receive](#what-a-k1-can-receive) | normal frames stop at about 38 dB-Hz, slow tones gain 15 to 17 dB | [47 dB-Hz and at least 20 dB](#reach-on-the-air-2026-12-31) |
+| [Fast against legacy](#fast-against-legacy) | text after 0.63 s; repetition in LEGACY | [0.34 s](#where-the-time-goes-in-fast-mode-and-what-was-cut-2026-12-31); repeats stay in the mode chosen |
+| [Broadcasts in fast mode](#broadcasts-in-fast-mode-2026-12-31) and [The message beep](#the-message-beep-2026-12-31) | the beep makes the radio deaf for 0.34 s, then: a beep from the processor costs nothing | that beep blocked STRD and LR; [a carrier ends it](#the-release-image-and-the-message-beep-again-2027-01-01) |
+| [All three speeds at once](#all-three-speeds-at-once) | the "weakest level" row | [amplifier off](#weak-signals-with-the-receive-amplifier-off): LR was at a disadvantage there |
+| [The release image](#the-release-image-and-the-message-beep-again-2027-01-01) | starts in FAST | the release starts in STRD; nothing else differs |
 
 ## Setup
 
+On-air characterisation for `spec/PROTOCOL.md` section 1, 2026-12-19, N0CALL.
+
 - 146.580 MHz simplex, wide FM, lowest power, radios a few metres apart.
-- UV-K5 V1 (BK4819, F4HWN v4.3 + Chat5R probe build) on COM8; UV-K1 (BK4829, F4HWN Fusion
-  v7.0.0 + Chat5R probe build) on COM7. Probe builds add `!PTX <hex>` (send raw bytes after
+- UV-K5 V1 (BK4819, F4HWN v4.3 + Chat5R probe build); UV-K1 (BK4829, F4HWN Fusion
+  v7.0.0 + Chat5R probe build). Probe builds add `!PTX <hex>` (send raw bytes after
   the sync, no coding) and print `!PRX <hex>` for every received sync.
 - PC receive: RTL-SDR (R820T) through `rtl_fm -M fm -s 48000`, no de-emphasis, into the
   Chat5R soundcard demodulator (`py/chat5r/sdr.py`).
@@ -101,6 +166,9 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
 
 ## Shared clock (spec 4.1)
 
+> **Replaced for the UV-K1:** it counts by the [crystal of its radio chip](#the-radio-chips-crystal-as-the-uv-k1s-clock-2027-01-01) now. Its rates
+> below are those of the processor's oscillator. The K5 and the PC are as described.
+
 - The K1's processor clock (PY32F071 internal RC oscillator) runs about 700–1100 ppm slow
   against the PC (about 1 ms/s): one TIME frame keeps two stations within 20 ms for only
   about 20 s. Hence the rate correction in spec 4.1.
@@ -168,7 +236,8 @@ Final values: BK4819 `REG_58=0x3F03`, RX `REG_59=0x0000`; BK4829 `REG_58=0x3F43`
   and message times on the UV-K5 V1, 332 over. The release fits by leaving out wide RX, the
   more sensitive squelch table, the inverted display option and the Huffman encoder (no
   smaller set measured to fit; 76 bytes free). On air at 144.930 MHz the PC sent one TIME and
-  both radios' `!CLOCK` then gave the PC's minute of the day.
+  both radios' `!CLOCK` then gave the PC's minute of the day. **Replaced:** the K5's release has wide RX and the Huffman
+  encoder again; what it leaves out today is in the README.
 
 ## Repeater mode (spec 4.2)
 
@@ -454,6 +523,8 @@ where normal frames need 47); chip modem 50 baud 2/2, 300 baud 3/3 at 31, 1200 b
   | 22 | | 0/2 | 2/2 |
   | 18-20 | | 0/2 | 1/2 |
 
+  **Replaced:** the 38 dB-Hz and the gains in the next paragraph. See [Reach on the air](#reach-on-the-air-2026-12-31): 47 dB-Hz, at least 20 dB.
+
   Normal frames stop at (S+N)/N = 7.5 dB, about 38 dB-Hz on this scale (converted through
   the RSSI, which read 17 dB at 47-49.5 dB-Hz; +-2 dB). **Doubtful**: that level was found with the receive amplifier off, where
   PA4 is at a disadvantage (see "Weak signals with the receive amplifier off" below); 47 was measured twice without that. The gain of 50 baud between two K1s is
@@ -494,6 +565,10 @@ the legacy receiver itself: after a false sync in noise it waited for a whole he
 about 0.3 s. Now the first 8 bytes decide, after 53 ms.
 
 ### Fast against legacy
+
+> **Replaced:** the times, by [what was cut](#where-the-time-goes-in-fast-mode-and-what-was-cut-2026-12-31); and the repetition in legacy, as
+> repeats stay in the mode of the message. The weak rows compare these two modes only
+> ([amplifier off](#weak-signals-with-the-receive-amplifier-off)).
 
 | | Fast | Legacy |
 |---|---|---|
@@ -553,7 +628,8 @@ receiver to listen for a fast frame, which hid the next point).
   A legacy CQ during those 8 s: 10/10.
 - Narrow channel, 10 each way: 20/20 fast (18 at the first try), 10/10 legacy. Longest message (96
   characters): 40/40 fast at the first try, wide and narrow; `!ACK` after 0.96 to 1.00 s, legacy 3.0 to 3.1 s.
-- The message beep makes the radio deaf for 0.34 s, and a fast frame's lead-in is too short to
+- **Replaced** by a beep that [a carrier ends](#the-release-image-and-the-message-beep-again-2027-01-01):
+  The message beep makes the radio deaf for 0.34 s, and a fast frame's lead-in is too short to
   survive that. Beeping 0.4 s after a fast message cost the second of two CQs in 4 to 9 of 10 cases and
   5 of 20 messages sent right after an ACK. Now it comes 1 s after the last fast message, later while the
   channel is busy: 10/10 and 20/20. A fast CQ that starts 1.0 to 1.3 s after another can still be lost.
@@ -562,6 +638,9 @@ receiver to listen for a fast frame, which hid the next point).
 Not measured: real distance, moving stations, more than two stations.
 
 ### The message beep, 2026-12-31
+
+> **Replaced:** the processor's beep does not disturb FAST and LEGACY, but it blocked STRD and LR. See
+> [the message beep again](#the-release-image-and-the-message-beep-again-2027-01-01).
 
 A beep of the radio chip makes the radio deaf for 0.34 s, then up to 0.1 s until the modem is switched on
 again, and 0.08 s of quiet are needed before a fast frame is noticed. In a run with a frame every 0.9 to 1.6 s
@@ -987,7 +1066,7 @@ no longer wins, because a computer's setting expires after 10.5 minutes.
 
 ### The release image, and the message beep again, 2027-01-01
 
-The release image (starts in FAST) on two UV-K1s, 145.570 MHz, power 1. The test images of the joint test do not beep for messages, so only this
+The release image on two UV-K1s, 145.570 MHz, power 1. (That image started in FAST; the release starts in STRD, and nothing else differs.) The test images of the joint test do not beep for messages, so only this
 run showed it: the beep holds the pin where STRD and long range are heard, 0.30 to 0.57 s after every message. CQs, each sent the given time after
 the last one was shown, both ways:
 
