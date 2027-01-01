@@ -128,11 +128,11 @@ int c5r_link_ping(c5r_call_t dst, uint8_t dst_ssid);
 enum {
     C5R_SPD_LEGACY,                  /* FFSK 1200/1800, every station */
 #ifdef C5R_STRD
-    C5R_SPD_STRD,                    /* direct FSK of the carrier, 2400 baud (c5r_strd.h); always for TIME.
+    C5R_SPD_STRD,                    /* direct FSK of the carrier, 2400 baud (c5r_strd.h); at power-on.
                                       * c5r_port_tx gets the bytes of c5r_strd_pack() then, in a
                                       * buffer it may change. */
 #endif
-    C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on */
+    C5R_SPD_FAST,                    /* direct FSK of the carrier, 4800 baud; at power-on without STRD */
 #ifdef C5R_LR
     C5R_SPD_LR,                      /* 8-tone FSK, 40 symbols per second (c5r_lr.h); TIME goes in
                                       * legacy. c5r_port_tx gets the bytes of

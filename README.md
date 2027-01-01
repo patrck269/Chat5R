@@ -72,7 +72,7 @@ last status. A message arriving while the radio is idle on the main screen opens
 A station that writes to you directly becomes the destination, so `MENU` replies to it.
 
 **Speeds (K1)**: hold `MENU` with nothing typed to change between `STRD`, `FAST`, `LR` and `LEGACY`; the speed in
-use is shown at the left of the input line, all but `LEGACY` in white on black. The radio starts in `FAST`.
+use is shown at the left of the input line, all but `LEGACY` in white on black. The radio starts in `STRD`.
 
 | Speed | For | 40 characters |
 |---|---|---|

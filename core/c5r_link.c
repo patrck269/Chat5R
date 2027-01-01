@@ -75,11 +75,11 @@ uint16_t c5r_busylim_s[2] = {10, 60};
 uint16_t c5r_txd_mode[2] = {300, 700};
 #ifdef C5R_FAST
 #ifdef C5R_STRD
-#define SPD_FIRST C5R_SPD_STRD      /* always for TIME */
+#define SPD_FIRST C5R_SPD_STRD      /* at power-on, and always for TIME */
 #else
 #define SPD_FIRST C5R_SPD_FAST
 #endif
-uint8_t c5r_speed = C5R_SPD_FAST, c5r_tx_speed, c5r_rx_speed;
+uint8_t c5r_speed = SPD_FIRST, c5r_tx_speed, c5r_rx_speed;
 const char *const C5R_SPD_NAMES[C5R_SPD_N] = {
     "LEGACY",
 #ifdef C5R_STRD
