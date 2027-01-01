@@ -1045,6 +1045,53 @@ and goes on learning. Frames of 255 bytes, 16 of them a Reed-Solomon code that p
 | decoded in the radio, data streaming over USB at both ends | 40/40 and 40/40 |
 | 10000 bytes, three times, one direction | 129/129, every byte right, 5.11 s with the lead-in: 15.7 kbit/s |
 
+### Files, the computers decoding, 2027-01-01
+
+The release firmware with `ENABLE_C5R_DATA` (two messages in STRD, a command that starts an app), the apps DATA TX and DATA RX, and `tools/fm_transfer.py`
+on one computer for both radios. The receiving radio streams its samples over USB (77 KB/s), the computer decodes them. Power 1, strong signal. Time from the
+first question to the last confirmation:
+
+| Transfer, 4 levels | Time | Net rate | Blocks of 235 bytes right at the first try |
+|---|---|---|---|
+| 10240 bytes, 5 times | 6.96 to 7.20 s | 11.4 to 11.8 kbit/s | 220/220 |
+| 102400 bytes, one direction | 60.8 s | 13.5 kbit/s | 436/437, one sent again |
+| 102400 bytes, the other | 60.8 s | 13.5 kbit/s | 436/436 |
+| 10240 bytes, 15 % of blocks and messages thrown away by the computer | 10.8 s | 7.6 kbit/s | |
+| 10240 bytes, the sending computer hangs in the middle of a burst | 11.9 s | 6.9 kbit/s | |
+| 10240 bytes, 2 levels, each direction | 13.7, 13.5 s | 6.0, 6.1 kbit/s | 88/88 |
+
+Random bytes, and of the five 10240-byte ones three with only zeros, only ones and text. Every byte compared, all equal. All runs together, 4 levels at the first try: 638/639 and 807/809. During 102400 bytes the
+battery went from 8.54 to 8.50 V, the mean error of a symbol stayed at 0.050 to 0.053 of the outer level. No radio lost USB.
+The apps are ready 0.03 s (sending) and 0.09 s (receiving) after the command. Simulated before: 6.5 and 59.5 s. Chat in STRD right after a transfer: 6/6 with ACK; in FAST
+5/5, the first one only after a repeat.
+
+**Signal needed.** C/N0 from the noise during the unmodulated lead-in, 1.8 to 4.5 kHz. Three ways, blocks right at the first try:
+
+| dB-Hz | 4 levels, noise added to good recordings (872 blocks each) | 4 levels, signal weakened on the bench (24 each) | 2 levels, noise added (240 each) | 2 levels, weakened (12 each) |
+|---|---|---|---|---|
+| 62 | 99.4 % | 24, 23, 24 of 24 (61.5 to 62.2) | | |
+| 61 | | 20 of 24 | | |
+| 60 | 99.0 % | | | |
+| 59 | 98.2 % | 16 of 24 (58.6) | | |
+| 58 | 94.7 % | 9 of 24 (58.1) | | 12 of 12 |
+| 57 | 94.3 % | 5 of 24 (57.2) | | |
+| 56 | 83.8 % | | 100 % | 24 of 24 (56.4, 56.5) |
+| 55 | 56.8 % | | 100 % | 12 of 12 (55.5) |
+| 54 | 26.5 % | | 100 % | 12 of 12 (54.2) |
+| 52 to 53 | 2.2 % | | 100 % | 12 of 12 (52.6) |
+| 51 | | | 100 % | 3 of 12 (50.7) |
+| 49 | | | 100 % | 0 of 12 (49.4) |
+| 48 | | | 66.7 % | 0 of 12 (47.5) |
+
+- Weakened: the sender's drive at its lowest working step, the receiver's amplifier off, its gain fixed at 9 steps. In this state the noise during the data was 1 to 4 dB
+  more than in the lead-in, where it was measured. Compared by the noise during the data, weakened and added noise cost about equally many blocks (54.3 to 54.7 dB-Hz: 5, 9 and 16 of 24
+  weakened, 27 to 57 % with added noise). So the weakening makes the signal look better than it is; that it also loses blocks in another way does not show, with 24 blocks a step.
+- Added noise is steady. A real weak signal below about 53 dB-Hz also makes clicks in an FM receiver this wide, which this column leaves out: too good for 2 levels.
+- To be used: 98 % at **59 to 62 dB-Hz with 4 levels, 52 to 54 with 2**. Simulated were 56 and 52. FAST is at 47 for 80 to 85 % of texts ("Reach on the air"), measured on another
+  scale; 98 % of FAST was never measured.
+- One weakened burst lost all 24 blocks although its signal was good: the radios' clocks wander by several hundred ppm within a second, and the decoder followed only about 700.
+  The computer now runs three decoders 1000 ppm apart until one reads a block: at least 1500 ppm, that recording 23 to 24 of 24, 1600 times faster than real time on one core.
+
 What went wrong on the way, for whoever does this again:
 
 - The receiver follows the sender's clock by changing its sampling rate. When the main loop was busy for longer than some 60 symbols (Reed-Solomon, USB), these
@@ -1053,3 +1100,7 @@ What went wrong on the way, for whoever does this again:
   after 10 frames. With a table for each half of a byte it keeps up.
 - Filling a buffer before the transmitter is on must stop when the buffer is full. With 2 levels it did not, and with the watchdog stopped for the time of the
   transfer the radio had to be switched off by hand. Since then every wait has a limit and the watchdog stays on.
+- The chat's receiver for FAST and LEGACY keeps the second tone generator for itself: with the chip's data modem on (REG_58, REG_59), half of the levels are missing. With it off a gain
+  gives 1.32 times the deviation.
+- More than 256 bytes at once to a radio that is busy drawing its screen are lost: the app asks for every 64.
+- What was lost must not be repeated as the first block of a burst.
