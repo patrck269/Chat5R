@@ -684,7 +684,9 @@ for both.
 ### Two units compared
 
 Fast frames of two other K1s, recorded with the RTL-SDR: tone spacing 4078 and 4076 Hz, carriers 27 Hz
-apart, bit edges 11 us rms on both, no wrong bit in 45,312 and 34,320 (`tools/fast_look.py`).
+apart, bit edges 11 us rms on both, no wrong bit in 45,312 and 34,320 (`tools/fast_look.py`). The spacing is that of
+data after the program's filters, which take the mean over half a bit: a calculated signal with the chip's pulse and tones
+4684 Hz apart gives 4084 to 4105 Hz there. So it agrees with the 4684 Hz between steady tones above.
 
 ## Fast mode on the UV-K5 V1 (BK4819), 2026-12-31
 
