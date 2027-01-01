@@ -188,7 +188,7 @@ uint8_t c5r_tod_host(uint32_t tod);
 uint32_t c5r_tod_ms(uint8_t *age, uint8_t *src, uint8_t *hops);
 void c5r_link_retuned(void);            /* call when the channel has changed */
 extern uint8_t c5r_time_off;            /* 1: no TIME every 3 minutes, for measurements */
-extern uint8_t c5r_tx_time;             /* what is being sent is a TIME nobody asked for: no light, no sound */
+extern uint8_t c5r_tx_time;             /* what is being sent is a TIME: 1 nobody here asked for it, no light, no sound; 2 the host did, or the one after power-on */
 #endif
 /* Queue a TIME frame to CQ. Returns id or C5R_ERR_QFULL. */
 int c5r_link_time(void);

@@ -289,10 +289,14 @@ day and starts from no particular epoch; it gives every station the same time ba
     after it, at random, and then timed like a broadcast PING answer. So chat takes its place, and in a group the first
     one to send does it for all.
   - only where it has heard another station since it was tuned to this channel, and less than 30 minutes ago; not in repeater
-    mode, with LEGACY chosen, or where it may not transmit. No sound, light or message on either side. The UV-K1 does not do
-    it while a program uses its USB and the power is above low, as the transmission can end that link; it still answers.
+    mode, with LEGACY chosen, or where it may not transmit. No sound, light or message on either side.
     A TIME that is not allowed when it is due is left out, not sent later: the next one is due 3 minutes on. The same conditions hold for
     the TIME a station sends because its computer has set the time (below), not for answers and for passing on.
+  - **TIMEs at low power**: a transmission above low power can end the UV-K1's USB link. While a program uses it and the chosen power
+    is above low, every TIME in STRD goes out at the lowest step, everything else at the chosen power. Far stations then
+    hear its messages but not its TIMEs. So its messages carry no header time, in any speed: the far ones could not place it and would leave
+    the time they have in common. And it answers a TIME or header time 7 s later than others would, not at all if one that follows the same source has
+    answered: that one may be heard farther away.
   - a station whose shared clock just jumped by more than 2 s, or that begins to follow a computer's time (below), passes it on
     with a TIME, and drops it if another station says the same first.
 - TIME frames are not acknowledged, not retried and not passed through the duplicate filter.
@@ -317,7 +321,8 @@ it lies behind theirs. Only TIME in STRD says so (section 9); legacy and fast TI
 - **A TIME that counts more** is followed: shared time and time of day are taken, forward or back, and source, setting and stations
   between + 1 are kept. The rate is measured anew when the source is a new one. Later, if the received time is off by more than 20 ms
   and 1000 ppm of the time since the last one, the rate is corrected by what that interval shows, else measured from the
-  base as above, over no shorter a span than before (up to 10 minutes).
+  base as above, over no shorter a span than before (up to 10 minutes). "That interval" is the one between the last two TIMEs followed, by their own
+  shared times: the station's clock may have gone by others in between.
 - **The shared clock never goes back by more than 2 s.** Its value has no meaning, only that it is the same everywhere. A station
   whose shared time is further ahead takes the time of day, keeps its shared clock and answers; every station, the source too, that hears a shared time more
   than 2 s ahead takes it and keeps its time of day.
@@ -331,6 +336,7 @@ it lies behind theirs. Only TIME in STRD says so (section 9); legacy and fast TI
   it by more than 20 ms, it also sends one at once, if it may send by itself (section 4.1). If not, the others get the computer's
   time with its answers: to their TIME, at the latest every 3 minutes, and to header times more than 50 ms off. Its own header times
   count only for stations that have had a TIME from it.
+- **Rate**: a source first followed, or not heard for 10.5 minutes, is measured from a new base.
 
 **What the computer does**, over USB or the phone's cable:
 

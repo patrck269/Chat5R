@@ -190,9 +190,9 @@ The time is lost at power-off and comes back with the next TIME from the PC.
 one was heard on the channel in the last 30 minutes, so their clocks also stay together when nobody writes. A radio
 connected to the PC program gets the PC's time of day, corrected for the delay of USB, and **this time counts for all
 stations in reach**, also where it lies behind theirs; with more than one computer the radio with the lowest SSID leads.
-About 10 minutes after the last setting the fastest clock leads again. Above low power the radio sends no TIME by itself while
-a program uses its USB, because the transmission can end that link. The others then get the computer's time only with its
-answers, after 1 to 3 minutes instead of a few seconds: choose low power for the radio at the computer.
+About 10 minutes after the last setting the fastest clock leads again. Above low power a transmission can end the radio's USB
+link. So while a program uses it, TIMEs go out at the lowest power, whatever is chosen, and everything else at the chosen one: stations
+nearby follow the computer, far ones keep their own time in common, or get the computer's from one in between.
 
 To make room
 on the UV-K5 V1 its release build leaves out F4HWN's more sensitive squelch table and the

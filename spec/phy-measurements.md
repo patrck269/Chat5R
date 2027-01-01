@@ -815,17 +815,22 @@ stations' clocks after the first 20 minutes.
 With a computer at one station, up to 30 % lost: all within 23 ms of each other and 20 ms of the computer. A computer 30 s behind everybody is followed after
 its first TIME. Until the oscillator of its station is known, the first 2 minutes, up to 125 ms.
 
-A station that may not send a TIME by itself (USB in use above low power) only answers. Computer 30 s behind, no chat, 30 runs each
-(`time_sim 30`): seconds until all stations are within 100 ms of it for the first time, half of the runs / 90 %.
+The source's TIMEs at low power (spec 4.1), everything else at full power: a source with a computer 30 s behind, one station near it, two far ones that hear
+its messages but not its TIMEs. Oscillators at random up to 4000 ppm off, 60 runs of two hours after 20 minutes (`time_sim far 60`). Largest error
+in the run, half of the runs / 90 %, ms:
 
-| Stations | may send | only answers | only answers, 30 % lost | its transmissions per hour, only answers |
-|---|---|---|---|---|
-| 2 | 4 / 23 | 78 / 136 | 232 / 981 | 16 |
-| 4 | 4 / 34 | 112 / 159 | 120 / 460 | 16 |
-| 6 | 5 / 6 | 108 / 162 | 108 / 171 | 18 |
+| | The near two from the computer | The far two from each other | TIMEs per hour: source, near, far, far |
+|---|---|---|---|
+| Near and far ones do not hear each other, no chat: no computer | | 11 / 14 | 8, 17, 10, 10 |
+| TIMEs at full power | 11 / 13 | 10 / 12 | 22, 7, 5, 5 |
+| TIMEs at low power | 11 / 15 | 10 / 14 | 28, 6, 12, 12 |
+| Same with a CQ every 2 minutes, low power | 10 / 12 | 10 / 13 | 31, 4, 9, 8 |
+| The near one hears the far ones, no chat: no computer | | 11 / 15 | 7, 7, 7, 7 |
+| TIMEs at full power | 11 / 15 | 11 / 13 | 22, 4, 4, 4 |
+| TIMEs at low power | 11 / 14 | 11 / 13 | 24, 19, 15, 15 |
+| Same with a CQ every 2 minutes, low power | 13 / 18 | 12 / 18 | 11, 16, 8, 8 |
 
-It is not steady then: with 4 stations whose oscillators differ by up to 0.7 %, somebody was further off again for 12 % of the hour, by up to 0.7 s,
-until the rates were learned.
+With the header time left in the source's messages, the far two were 250 to 530 ms apart in one run of ten.
 
 ### Strong long-range signal or voice?
 

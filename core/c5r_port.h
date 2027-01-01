@@ -23,6 +23,8 @@ uint8_t c5r_port_line_cmd(const char *cmd, const char *args);
 #ifdef C5R_STRD
 /* 1 if the station may send its TIME by itself now (spec 4.1). */
 uint8_t c5r_port_time_ok(void);
+/* STRD: TIMEs go out at low power now, whatever the user chose. */
+uint8_t c5r_port_time_low(void);
 #endif
 /* Free-running local clock in ms since power-on (wraps at 2^32). */
 uint32_t c5r_port_ms(void);

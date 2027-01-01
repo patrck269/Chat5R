@@ -24,6 +24,9 @@ static int failures;
 static uint8_t last_tx[C5R_MAX_FRAME + 6];
 static uint8_t last_speed;              /* c5r_tx_speed during the last transmission */
 static uint16_t last_tx_len;
+#ifdef C5R_STRD
+static uint8_t last_is_time;            /* c5r_tx_time then */
+#endif
 static int tx_count, msg_count, status_count, last_status, busy;
 static char last_text[128];
 static char host_out[4096];
@@ -37,6 +40,9 @@ void c5r_port_tx(const uint8_t *f, uint16_t n)
     if (stamp_ref)
         c5r_link_tx_stamp(stamp_ref);   /* rebuilds the frame f points to */
     last_speed = c5r_tx_speed;
+#ifdef C5R_STRD
+    last_is_time = c5r_tx_time;
+#endif
     memcpy(last_tx, f, n); last_tx_len = n; tx_count++; c5r_link_tx_done();
 }
 uint8_t c5r_port_channel_busy(void) { return (uint8_t)busy; }
@@ -50,6 +56,8 @@ uint32_t c5r_port_ms(void) { return local_ms; }
 #ifdef C5R_STRD
 static uint8_t time_ok = 1;
 uint8_t c5r_port_time_ok(void) { return time_ok; }
+static uint8_t time_low;
+uint8_t c5r_port_time_low(void) { return time_low; }
 #endif
 
 /* Independent of the core's parser: 27-bit fields at header bit offset `at`, MSB first. */
@@ -1640,6 +1648,52 @@ static void test_strd_link(void)
     host("!CLOCK BY 900\n");
     ticks(300);
     CHECK(tx_count == 1 && c5r_strd_unpack((memcpy(m, last_tx, last_tx_len), m), (uint8_t)last_tx_len, &h) && h.type == C5R_ACK, "ACK: %d, type %d", tx_count, h.type);
+    ticks(7000);
+
+    /* TIMEs at low power: our texts carry no header time, our answers come after those of the others; via a repeater neither.
+     * The port is told which transmissions are TIMEs. */
+    for (k = 0; k < 2; k++) {
+        time_low = (uint8_t)k;
+        c5r_speed = C5R_SPD_STRD;
+        tx_count = 0;
+        c5r_link_send(C5R_CALL_CQ, 0, "text");
+        ticks(1500);
+        memcpy(m, last_tx, last_tx_len);
+        CHECK(tx_count == 1 && !last_is_time && c5r_strd_unpack(m, (uint8_t)last_tx_len, &h) && h.tvalid == !k && (!k || !h.time), "low %d, header time %d", k, h.tvalid);
+        ticks(7000);
+        tx_count = 0;
+        host("!CLOCK BY 900\n");
+        ticks(7000);
+        CHECK(tx_count == 1 && last_is_time == 1, "low %d, its own TIME is not delayed: %d", k, tx_count);
+        tx_count = 0;
+        time_from(3, c5r_clock_at(local_ms) - 900u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+        ticks(k ? 6900 : 7000);
+        CHECK(tx_count == !k, "low %d, answers within 7 s: %d", k, tx_count);
+        ticks(7100);
+        CHECK(tx_count == 1 && last_is_time == 1, "low %d, answers: %d", k, tx_count);
+        /* unless somebody else, who follows us, has said it */
+        tx_count = 0;
+        time_from(3, c5r_clock_at(local_ms) - 900u, C5R_NO_TOD, 0, C5R_NO_AUTH, 0);
+        if (k) {
+            uint8_t age, src, hops;
+            uint32_t tod = (ticks(3000), c5r_tod_ms(&age, &src, &hops));
+            time_from(4, c5r_clock_at(local_ms), tod, src, age, 1);
+            ticks(14000);
+            CHECK(tx_count == 0, "another one has answered: %d", tx_count);
+        }
+        ticks(14000);
+    }
+    tx_count = 0;
+    host("!CLOCK SYNC\n");
+    ticks(7000);
+    CHECK(tx_count == 1 && last_is_time == 2, "a TIME the host asked for: %d, %d", tx_count, last_is_time);
+    c5r_link_set_rpt(1);
+    c5r_link_send(C5R_CALL_CQ, 0, "text");
+    ticks(3000);
+    CHECK(!c5r_parse_header(last_tx, &h, m) && h.tvalid, "via a repeater with header time");
+    c5r_link_set_rpt(0);
+    time_low = 0;
+    c5r_speed = C5R_SPD_FAST;
     c5r_time_off = 1;
     ticks(7000);
 

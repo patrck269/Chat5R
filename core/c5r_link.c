@@ -105,6 +105,7 @@ static uint32_t base_local, base_shared; /* local and shared ms the rate is meas
 static int32_t rate;                /* clock rate correction, units of 2^-20 (0.95 ppm) */
 #ifdef C5R_STRD
 static uint32_t rate_span;          /* following a computer's time: measured over this long, a shorter measurement does not replace it */
+static uint32_t follow_at, follow_t;    /* the last TIME followed: our clock, its shared time */
 #define RATE_SPAN rate_span
 #else
 #define RATE_SPAN RATE_MIN_MS
@@ -441,7 +442,12 @@ static uint16_t build_tx(uint32_t ref)
     }
     ref = c5r_clock_at(ref) + (c5r_rpt ? c5r_rpt_delay_ms : 0u);
     h->tvalid = c5r_clock_synced;
-    h->time = c5r_clock_synced ? (uint16_t)ref : 0;
+#ifdef C5R_STRD
+    /* our TIMEs reach only those nearby: the others would follow a header time they cannot place */
+    if (h->type != C5R_TIME && !c5r_rpt && c5r_port_time_low())
+        h->tvalid = 0;
+#endif
+    h->time = h->tvalid ? (uint16_t)ref : 0;
 #ifdef C5R_STRD
     if (h->type == C5R_TIME && c5r_tx_speed == C5R_SPD_STRD) {
         c5r_time_t m;
@@ -506,8 +512,8 @@ static void transmit(uint8_t which)
     c5r_tx_speed = which == TX_OUT ? out.speed : resp.speed;
 #endif
 #ifdef C5R_STRD
-    c5r_tx_time = which == TX_RESP && resp.h.type == C5R_TIME;
-    tx_short = c5r_tx_time && c5r_tx_speed == C5R_SPD_STRD && named && now - named_ms < NAMED_MS;
+    c5r_tx_time = which == TX_RESP ? resp.h.type == C5R_TIME : out.h.type == C5R_TIME ? 2u : 0u;
+    tx_short = c5r_tx_time == 1u && c5r_tx_speed == C5R_SPD_STRD && named && now - named_ms < NAMED_MS;
 #endif
     n = build_tx(c5r_port_ms() + c5r_txd_ms + C5R_PRE_SYNC_MS);
     if (which == TX_OUT)
@@ -740,6 +746,12 @@ static void answer_time(const c5r_hdr_t *h)
     respond(C5R_TIME, h, 1, TIME_SPEED);
     resp.h.dst = C5R_CALL_CQ;
     resp.h.dst_ssid = 0;
+#ifdef C5R_STRD
+    if (h->src.hi && !c5r_rpt && c5r_port_time_low()) {     /* not everybody hears ours: after those of the others */
+        resp.due += BCAST_ANSWER_MS;
+        resp.limit += BCAST_ANSWER_MS;
+    }
+#endif
 }
 
 #ifdef C5R_STRD
@@ -783,14 +795,20 @@ static int32_t clock_set(uint32_t t, uint8_t follow, uint8_t fresh)
     c5r_clock_ofs = c5r_clock_at(ref) - ref;
     anchor = ref;
 #ifdef C5R_STRD
-    if (fresh) {
-        rate_span = 0;
-    } else if (follow && !rebase && since >= RATE_MIN_MS && (uint32_t)(d < 0 ? -d : d) > 20u + (since >> 10)) {
-        /* more than 1000 ppm off: our rate is not the one followed any more; the last interval shows by how much */
-        rate += rate_of(d, since);
-        rate = rate > RATE_MAX ? RATE_MAX : rate < -RATE_MAX ? -RATE_MAX : rate;
-        rate_span = since;
-        rebase = 1;
+    if (follow) {
+        const uint32_t s = ref - follow_at;
+        const int32_t e = (int32_t)(t - follow_t - s);
+        if (fresh) {
+            rate_span = 0;
+        } else if (s >= RATE_MIN_MS && (uint32_t)(d < 0 ? -d : d) > 20u + (s >> 10) && (uint32_t)(e < 0 ? -e : e) < 20u + (s >> 7)) {
+            /* more than 1000 ppm off: our rate is not the one followed any more, its last two TIMEs show it. (Not our own clock since:
+             * that may have gone by others.) */
+            rate = rate_of(e, s);
+            rate_span = s;
+            rebase = 1;
+        }
+        follow_at = ref;
+        follow_t = t;
     }
 #endif
     /* rate = the sender's time against our local clock since the base. A sender behind by
@@ -894,7 +912,8 @@ static void time_rx(const c5r_time_t *m, const c5r_hdr_t *h)
             c5r_tod_set(m->tod, c5r_clock_at(ref));
             answer_time(h);
         } else {
-            clock_set(m->t, 1, !auth.since || m->src != auth.src);      /* another clock to follow: its rate */
+            /* another clock to follow, or one not heard for long: its rate anew */
+            clock_set(m->t, 1, !auth.since || m->src != auth.src || ref - follow_at >= C5R_NO_AUTH * AUTH_STEP_MS);
             c5r_tod_set(m->tod, m->t);
             if (!mine || m->src != auth.src || d > FAR_MS)
                 answer_time(h);                 /* pass it on */

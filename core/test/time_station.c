@@ -25,6 +25,9 @@ void c5r_port_config_changed(void) {}
 uint8_t c5r_port_line_cmd(const char *c, const char *a) { (void)c; (void)a; return 0; }
 uint32_t c5r_port_ms(void) { return ms; }
 uint8_t c5r_port_time_ok(void) { return allowed; }
+static uint8_t low;
+uint8_t c5r_port_time_low(void) { return low; }
+void st_low(uint8_t yes) { low = yes; }
 
 void st_init(uint8_t ssid, uint32_t local, uint16_t seed)
 {
@@ -80,14 +83,14 @@ const char *st_cmd(uint32_t local, const char *line)
     return said;
 }
 
-/* 0 shared clock, 1 time of day, 2 age, 3 source, 4 hops */
+/* 0 shared clock, 1 time of day, 2 age, 3 source, 4 hops, 5 a TIME is being sent */
 uint32_t st_get(uint32_t local, int what)
 {
     uint8_t a, s, h;
     uint32_t t;
     ms = local;
     t = c5r_tod_ms(&a, &s, &h);
-    return what == 0 ? c5r_clock() : what == 1 ? t : what == 2 ? a : what == 3 ? s : h;
+    return what == 5 ? c5r_tx_time : what == 0 ? c5r_clock() : what == 1 ? t : what == 2 ? a : what == 3 ? s : h;
 }
 void st_allow(uint8_t yes) { allowed = yes; }
 void st_retune(void) { c5r_link_retuned(); }

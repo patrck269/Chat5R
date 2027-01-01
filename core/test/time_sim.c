@@ -21,19 +21,20 @@ typedef struct {
     uint32_t (*get)(uint32_t, int);
     void (*allow)(uint8_t);
     void (*retune)(void);
+    void (*low)(uint8_t);
     /* the world's view */
     double ppm, wander, boot;       /* oscillator; slow change of it over an hour; local ms at 0 */
     uint8_t ssid, on, ch;
     double tx_end, ref;
     uint8_t f[300];
-    int n, speed;
+    int n, speed, is_time;
     double host_off, host_next;     /* the computer's error against true time; next time it speaks; < 0: none */
     uint8_t host_met;
     int sent, sent_time;
     double air;
 } st_t;
 static st_t S[MAX];
-static int N, link_ok[MAX][MAX], failures;
+static int N, link_ok[MAX][MAX], failures;      /* link_ok: 1 hears everything, 2 all but TIMEs, which go out at low power */
 static double now, loss;
 static int watch;                   /* look at the first so many stations only; 0: all */
 
@@ -59,7 +60,7 @@ static void load(st_t *s, int i)
     }
     remove(so);
 #define GET(x) *(void **)&s->x = dlsym(h, "st_" #x)
-    GET(init); GET(tick); GET(frame); GET(done); GET(rx); GET(cmd); GET(get); GET(allow); GET(retune);
+    GET(init); GET(tick); GET(frame); GET(done); GET(rx); GET(cmd); GET(get); GET(allow); GET(retune); GET(low);
 }
 
 static void begin(int n, const double *ppm, double lost)
@@ -84,6 +85,7 @@ static void begin(int n, const double *ppm, double lost)
         s->air = 0;
         s->init(s->ssid, local(s, 0), (uint16_t)rand());
         s->allow(1);
+        s->low(0);
         for (j = 0; j < n; j++)
             link_ok[i][j] = i != j;
     }
@@ -128,7 +130,7 @@ static void step(void)
             s->done(local(s, now));
             for (j = 0; j < N; j++) {
                 st_t *r = &S[j];
-                if (j == i || !r->on || r->ch != s->ch || !link_ok[i][j] || r->tx_end >= 0 || frand() < loss)
+                if (j == i || !r->on || r->ch != s->ch || !link_ok[i][j] || (link_ok[i][j] == 2 && s->is_time) || r->tx_end >= 0 || frand() < loss)
                     continue;
                 if (getenv("TRACE"))
                     printf("%9.1f s: %d -> %d, %d bytes, clocks %u %u, age %u %u\n", now / 1e3, i + 1, j + 1, s->n, s->get(local(s, now), 0), r->get(local(r, now), 0),
@@ -150,6 +152,8 @@ static void step(void)
             s->ref = now + 48;
             s->n = s->frame(local(s, s->ref), s->f, &s->speed);
             s->tx_end = now + 18 + (88 + 16 * s->n + 44) / 2.4;
+            s->is_time = s->get(local(s, now), 5) != 0;
+            s->sent_time += s->is_time;
             s->sent++;
             s->air += s->tx_end - now;
         }
@@ -237,6 +241,38 @@ static double settle(int n, const double *ppm, double lost, int may, double off,
     *out = good < 0 ? 100 : 100. * bad / (3601 - good);
     return good;
 }
+/* Station 0 with a computer 30 s behind, 1 near it, 2 and 3 far: they hear what station 0 says; `mode` 2: but not its TIMEs,
+ * 1: those too, 0: there is no computer. 1 and the far ones hear each other only if `meet`. Results from 20 minutes after it on, two hours long. */
+typedef struct { double near_off, far_apart, far_tod, times[4], jumps; } far_t;
+static far_t far_run(int mode, int meet, int chat)
+{
+    far_t r = {0, 0, 0, {0, 0, 0, 0}, 0};
+    double ppm[4], last = 0;
+    int i, k, before[4] = {0, 0, 0, 0};
+    for (i = 0; i < 4; i++) ppm[i] = 8000 * (frand() - .5);
+    begin(4, ppm, 0);
+    for (i = 2; i < 4; i++) { link_ok[1][i] = link_ok[i][1] = meet; link_ok[0][i] = mode == 2 ? 2 : 1; }
+    S[0].low(mode == 2);
+    for (i = 0; i < 4; i++) S[i].cmd(local(&S[i], 0), "!CLOCK TOD 36000000");
+    run(1, 1); S[0].cmd(local(&S[0], now), "!CQ hello"); run(2, 2); S[2].cmd(local(&S[2], now), "!CQ hello"); run(3, 3); S[1].cmd(local(&S[1], now), "!CQ hello");
+    run(6, 6); S[0].cmd(local(&S[0], now), "!CQ hello"); run(20, 20);
+    if (mode) { S[0].host_off = -30000; S[0].host_next = now; }
+    for (k = 1; k <= 140 * 60; k++) {
+        double d;
+        if (chat && k % 120 == 0) { i = k / 120 % 4; S[i].cmd(local(&S[i], now), "!CQ hi"); }
+        run(20 + k / 60., 1e9);
+        d = fmod(S[0].get(local(&S[0], now), 0) - now + 8589934592.0, 4294967296.0);
+        if (k > 1200 && fabs(d - last) > 1000) r.jumps++;
+        last = d;
+        if (k == 1200) for (i = 0; i < 4; i++) before[i] = S[i].sent_time;
+        if (k < 1200) continue;
+        for (i = 0; i < 2 && mode; i++) r.near_off = fmax(r.near_off, fabs(wrap(S[i].get(local(&S[i], now), 1) - tod_true(now) + 30000, DAY)));
+        r.far_apart = fmax(r.far_apart, fabs((double)(int32_t)(S[2].get(local(&S[2], now), 0) - S[3].get(local(&S[3], now), 0))));
+        r.far_tod = fmax(r.far_tod, fabs(wrap((double)S[2].get(local(&S[2], now), 1) - S[3].get(local(&S[3], now), 1), DAY)));
+    }
+    for (i = 0; i < 4; i++) r.times[i] = (S[i].sent_time - before[i]) / 2.;
+    return r;
+}
 static int up(const void *a, const void *b) { const double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
 
 static void greet(void) { S[0].cmd(local(&S[0], now), "!CQ hello"); }
@@ -250,7 +286,7 @@ int main(int argc, char **argv)
     for (i = 0; i < MAX; i++)
         load(&S[i], i);
 
-    if (argc > 2) {                                     /* time_sim <stations> <% lost> [1: chain]: every 10 s, each one's time of day against the true one */
+    if (argc > 2 && strcmp(argv[1], "far")) {                                     /* time_sim <stations> <% lost> [1: chain]: every 10 s, each one's time of day against the true one */
         n = atoi(argv[1]);
         begin(n, n == 2 ? P2 : n == 4 ? P4 : P6, atoi(argv[2]) / 100.0);
         if (argc > 3) { int j; for (i = 0; i < n; i++) for (j = 0; j < n; j++) link_ok[i][j] = abs(i - j) == 1; }
@@ -265,6 +301,25 @@ int main(int argc, char **argv)
             if (getenv("NOPC"))
                 for (i = 0; i < n; i++) printf(" %7d", (int)(S[i].get(local(&S[i], now), 0) - S[0].get(local(&S[0], now), 0)));
             printf("\n");
+        }
+        return 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "far")) {          /* time_sim far <runs> */
+        static const char *const M[] = {"no computer", "TIMEs at full power", "TIMEs at low power"};
+        const int runs = atoi(argv[2]);
+        int meet, chat, mode;
+        for (meet = 0; meet < 2; meet++) for (chat = 0; chat < 2; chat++) for (mode = 0; mode < 3; mode++) {
+            double a[500], b[500], c[500], t[4] = {0, 0, 0, 0}, j = 0;
+            for (k = 0; k < runs && k < 500; k++) {
+                const far_t r = far_run(mode, meet, chat);
+                a[k] = r.near_off; b[k] = r.far_apart; c[k] = r.far_tod; j += r.jumps;
+                for (i = 0; i < 4; i++) t[i] += r.times[i];
+            }
+            qsort(a, (size_t)runs, sizeof *a, up); qsort(b, (size_t)runs, sizeof *b, up); qsort(c, (size_t)runs, sizeof *c, up);
+            printf("%s, %s, %-19s: near two from the computer %5.0f ms (half) %5.0f (90 %%) | far two apart %4.0f, %5.0f, time of day %4.0f, %5.0f | TIMEs an hour: source %4.1f near %4.1f far %4.1f %4.1f | shared clock of the source jumps %4.1f an hour\n",
+                   meet ? "near hears far " : "near, far apart", chat ? "CQ every 2 min" : "no chat       ", M[mode], a[runs / 2], a[runs * 9 / 10], b[runs / 2], b[runs * 9 / 10], c[runs / 2], c[runs * 9 / 10],
+                   t[0] / runs, t[1] / runs, t[2] / runs, t[3] / runs, j / runs / 2);
+            fflush(stdout);
         }
         return 0;
     }
