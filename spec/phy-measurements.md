@@ -909,3 +909,45 @@ decoder itself measures it (how far the strongest tone stands out, calibrated in
 
 So at least 20 dB more, 23 dB with the limit from the simulation. Strong: 20/20 texts of 40 characters with ACK, 11.5 s from the
 command to the ACK; 5/5 with 100 characters, 15.2 s; CQ 12/12; broadcast PING 8 of 10 answers.
+
+## The radio chip's crystal as the UV-K1's clock, 2027-01-01
+
+The processor has only its RC oscillator. It is 0.1 to 0.44 % slow, and the rate jumps by about 100 ppm from one second to the
+next, at times by 500 (`tools/xtal_probe.py`; the chip's tone and the USB frames show the same jumps, correlation 0.98). One K1 indoors against
+the USB frames, 107 minutes: -1122 ppm on average, -1421 to -892 in windows of 60 s. With the rate of the last 5 minutes held the clock was 100 ms off after
+7 minutes at the earliest and 16 in the median, and up to 788 ms after an hour.
+
+- Tone 1 of the BK4829 (`REG_70<15>`, `REG_71`) comes out on PA4 with `REG_47` = `0x6242` (audio output 2, "tone out for RX") while the receiver
+  runs: amplitude 67 steps at 500 Hz and gain 28, noise 1 step, clean 0.7 ms after switching. At 100 Hz it is too weak.
+- **Its phase goes on while the output carries something else**: 100 looks 3 s apart fitted one frequency, 3.8 ppm from the PC's crystal. So its periods can
+  be counted with short looks. The count is safe while the forecast is less than half a period (1 ms) wrong; the largest surprise
+  with a look every second was 0.3 to 0.4 ms.
+- The tone in other audio outputs with the generator on, averaged in phase over 250 captures: 0.44 steps in FM voice (error of the mean 0.56), 0.14 in the
+  baseband that long range and STRD use (0.27).
+- After a break the last rate goes on. Error after a gap, same log, median / 95 % / largest: 60 s 4 / 11 / 20 ms, 180 s 15 / 42 / 67, 300 s 27 / 71 / 121, 600 s 67 / 155 /
+  241, 1800 s 209 / 490 / 744.
+
+### What the looks cost, 2027-01-01
+
+Two UV-K1s on 145.570 MHz, CQs of 40 characters, looks and no looks in random turns from message to message, **ten looks a second** instead of one,
+so that a loss shows ten times as large. Weak: receive amplifier off.
+
+| | with looks | without | 95 % range of the difference |
+|---|---|---|---|
+| STRD weak, the decoders hear the tone (first version) | 96/150 | 142/150 | -39 to -22 % |
+| STRD weak, the decoders get silence | 637/660 | 652/660 | -3.9 to -0.7 % |
+| FAST weak | 223/260 | 215/260 | -3 to +9 % |
+| LEGACY weak | 257/260 | 254/260 | -1 to +4 % |
+| LR weak, 29 to 32 dB-Hz | 100/100 | 99/100 | -2 to +4 % |
+| STRD strong, amplifier on | 150/150 | 150/150 | -1 to +1 % |
+| FAST strong | 150/150 | 150/150 | -1 to +1 % |
+| LEGACY strong | 147/150 | 148/150 | -4 to +3 % |
+
+With one look a second that is 0.2 % of the weak STRD messages, 0.4 % at most. The first version lost every message whose sync a look met: with the
+amplifier off the receiver's noise is 8 steps and the tone 67. (With the amplifier on the noise is 118, and in the simulation the tone costs next to nothing.)
+Now the decoders get a constant level for three halves of the sample buffer, 4.7 ms. In the simulation with such a gap in the sync of every message 1871 of
+2000 arrived against 1883 at 38 dB-Hz, 1663 against 1703 at 36.
+
+On the air nothing of the tone: `REG_70` is 0 in every voice transmission, with roger beep, CTCSS, DCS, DTMF and scrambler too (1750 Hz sets its own tone),
+and the SDR sees nothing at 500 Hz above the noise of the demodulated signal, about 50 Hz of deviation, against 3900 Hz for the 1750 Hz tone. FAST, STRD, LR and LEGACY
+have the same level and length. The chip's VOX detector with its threshold just above the noise did not respond to 20 looks a second (19834 readings).
