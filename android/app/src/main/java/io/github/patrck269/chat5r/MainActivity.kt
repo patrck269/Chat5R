@@ -22,6 +22,8 @@ class MainActivity : RadioActivity() {
 
     private var rows = emptyList<Row>()
 
+    override val showsTime = true
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)

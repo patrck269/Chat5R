@@ -14,11 +14,13 @@ import android.util.Log
  *   adb shell am broadcast -n io.github.patrck269.chat5r/.SimReceiver --es do plug
  *
  * do = plug | other | unplug | stock | locked | refuse | silent | busy | off | msg | cq |
- *      drops | restarts | steady | older | newer | fast | legacy | stuck
+ *      drops | restarts | steady | older | settable | newer | mute | lead | fast | legacy | stuck
  * other plugs in a second radio with another address.
  * drops: from now on every transmission interrupts USB for 1.3 s, as a K1's own signal does;
  * restarts: the radio also restarts then; steady ends both.
- * older: firmware that does not know !CLOCK TOD and !SPEED; newer ends that.
+ * older: firmware that does not know !CLOCK TOD and !SPEED; settable: it only takes the time of day;
+ * newer: it also tells and adjusts it; mute: it gives no answer when asked for it.
+ * lead: the station --es from has a computer's time, which this radio follows if its number is lower.
  * fast, legacy: the speed is chosen on the radio's keypad; stuck: it stays fast whatever the app says.
  * msg and cq make a station write: --es from N0CALL-5 --es text "hello"
  */
@@ -67,7 +69,12 @@ class DebugApp : App() {
                 ports.restarts = action == "restarts"
             }
             "steady" -> ports.drops = false
-            "older", "newer" -> ports.radio.older = action == "older"
+            "older", "settable", "newer", "mute" -> {
+                ports.radio.older = action == "older"
+                ports.radio.settable = action == "settable"
+                ports.radio.mute = action == "mute"
+            }
+            "lead" -> ports.radio.follow(from.substringAfterLast('-').toInt())
             "fast", "legacy", "stuck" -> {
                 ports.radio.speed = if (action == "legacy") LEGACY else SimRadio.FAST
                 ports.radio.speedStuck = action == "stuck"
@@ -123,9 +130,13 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
     private var nextId = FIRST_ID
     private var nextReceived = 0
     private var starts = 0
-    private var startedAt = SystemClock.elapsedRealtime()
+    private var startedAt = clock()
     private var midnightAt: Long? = null        // null: does not know the time of day
+    private var timeSource: Int? = null
+    private var timeSetAt = 0L
     var older = false
+    var settable = false
+    var mute = false
     var speed = FAST
     var speedStuck = false
 
@@ -142,8 +153,9 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
     /** Forgets what it was sending and numbers messages from the start again. */
     fun restart() {
         starts++
-        startedAt = SystemClock.elapsedRealtime()
+        startedAt = clock()
         midnightAt = null
+        timeSource = null
         speed = FAST
         busy = false
         nextId = FIRST_ID
@@ -201,18 +213,46 @@ class SimRadio(private val handler: Handler, private val onTransmit: () -> Unit)
         }
     }
 
+    /** Runs 0.03 % fast, as a radio's may. */
+    private fun clock() = SystemClock.elapsedRealtime().let { it + it * 3 / 10_000 }
+
+    fun follow(device: Int) {
+        if (device >= number()) return
+        timeSource = device
+        timeSetAt = clock()
+    }
+
+    private fun number() = address.substringAfterLast('-').toInt()
+
     private fun clock(args: List<String>) {
-        val now = SystemClock.elapsedRealtime()
-        val time = args.getOrNull(1)?.toLongOrNull()
+        val now = clock()
+        val midnight = midnightAt
+        val newer = !older && !settable
+        val value = args.getOrNull(1)?.toLongOrNull()
+        if (timeSource != null && now - timeSetAt >= 630_000) timeSource = null
         if (args.isEmpty()) {
-            val minute = midnightAt?.let { " ${(now - it).mod(DAY_MS) / 60_000}" } ?: ""
+            val minute = midnight?.let { " ${(now - it).mod(DAY_MS) / 60_000}" } ?: ""
             emit("!CLOCK ${now - startedAt} 0$minute")
-        } else if (!older && args[0] == "TOD" && time != null && time in 0 until DAY_MS) {
-            midnightAt = now - time
+        } else if (newer && args == listOf("TOD")) {
+            val source = timeSource?.let { "${(now - timeSetAt + 89_999) / 90_000} $it ${if (it == number()) 0 else 1}" }
+            if (!mute) emit("!CLOCK TOD ${midnight?.let { (now - it).mod(DAY_MS) } ?: "-"} ${source ?: "-"}")
+        } else if (!older && args[0] == "TOD" && value != null && value in 0 until DAY_MS) {
+            setTime(now - value, now)
+            emit("!OK")
+        } else if (newer && args[0] == "BY" && value != null && value in -DAY_MS / 2..DAY_MS / 2 && midnight != null) {
+            setTime(midnight - value, now)
             emit("!OK")
         } else {
             emit("!ERR BADCMD")
         }
+    }
+
+    private fun setTime(midnight: Long, now: Long) {
+        if (timeSource.let { it != null && it < number() }) return
+        midnightAt = midnight
+        if (settable) return
+        timeSource = number()
+        timeSetAt = now
     }
 
     private fun speed(new: String?) {

@@ -17,6 +17,8 @@
     <string name="allow">Allow</string>
     <string name="connecting">Connecting to the radio…</string>
     <string name="connected">Connected as %s</string>
+    <string name="time_from_phone">Time from this phone</string>
+    <string name="time_from_device">Time from device %d</string>
     <string name="not_answering">The radio does not answer</string>
     <string name="not_answering_help">It may be running firmware without Chat5R. If it does have Chat5R, switch it off and on, or pull the cable and plug it in again. The app keeps trying.</string>
     <string name="wrong_version">This radio has an unsuitable Chat5R version</string>

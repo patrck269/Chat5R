@@ -60,6 +60,9 @@ sealed interface Line {
     data class Msg(val from: String, val to: String, val id: Int, val text: String) : Line
     data class Repeater(val on: Boolean) : Line
     data class Clock(val ms: Long, val synced: Boolean) : Line
+
+    /** [ms] null: not known. [source] is the device whose computer set it; null: none, or long ago. */
+    data class TimeOfDay(val ms: Long?, val source: Int?) : Line
     data class Speed(val name: String) : Line
     data object Ok : Line
     data class Other(val text: String) : Line
@@ -82,7 +85,14 @@ sealed interface Line {
                 "!OK" -> Ok
                 "!MSG" -> p.getOrNull(3)?.toIntOrNull()?.let { Msg(p[1], p[2], it, p.getOrElse(4) { "" }) }
                 "!RPT" -> id?.let { Repeater(it != 0) }
-                "!CLOCK" -> p.getOrNull(1)?.toLongOrNull()?.let { Clock(it, p.getOrNull(2) == "1") }
+                "!CLOCK" -> if (p.getOrNull(1) == "TOD" && p.size >= 4) {
+                    TimeOfDay(
+                        p[2].toLongOrNull()?.takeIf { it in 0 until DAY_MS },
+                        p.getOrNull(4)?.substringBefore(' ')?.toIntOrNull(),
+                    )
+                } else {
+                    p.getOrNull(1)?.toLongOrNull()?.let { Clock(it, p.getOrNull(2) == "1") }
+                }
                 else -> null
             } ?: Other(line)
         }

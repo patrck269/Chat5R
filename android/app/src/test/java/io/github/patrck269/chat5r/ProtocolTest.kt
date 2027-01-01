@@ -58,6 +58,11 @@ class ProtocolTest {
         assertEquals(Line.Repeater(true), Line.parse("!RPT 1 250"))
         assertEquals(Line.Clock(4_294_967_295, true), Line.parse("!CLOCK 4294967295 1 1439"))
         assertEquals(Line.Clock(12, false), Line.parse("!CLOCK 12 0"))
+        assertEquals(Line.TimeOfDay(36_000_000, 1), Line.parse("!CLOCK TOD 36000000 0 1 0"))
+        assertEquals(Line.TimeOfDay(0, 14), Line.parse("!CLOCK TOD 0 6 14 3"))
+        assertEquals(Line.TimeOfDay(86_399_999, null), Line.parse("!CLOCK TOD 86399999 -"))
+        assertEquals(Line.TimeOfDay(null, null), Line.parse("!CLOCK TOD - -"))
+        assertEquals(Line.TimeOfDay(null, 3), Line.parse("!CLOCK TOD - 1 3 0"))
         assertEquals(Line.Ok, Line.parse("!OK"))
         assertEquals(Line.Speed("FAST"), Line.parse("!SPEED FAST"))
         assertEquals(

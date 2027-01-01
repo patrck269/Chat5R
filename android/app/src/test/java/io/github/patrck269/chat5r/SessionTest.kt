@@ -14,6 +14,7 @@ class SessionTest {
     private val session = Session(object : Session.Out {
         override fun write(line: String) {
             if (line.isNotEmpty()) written += line
+            if (line == "!RPT" || line.startsWith("!CLOCK ")) unanswered += line
         }
         override fun reopen() { reopened++ }
         override fun ready(info: Line.Info) { events += "ready ${info.address}" }
@@ -23,33 +24,67 @@ class SessionTest {
         }
         override fun pong(row: Long, from: String) { events += "$row pong $from" }
         override fun received(msg: Line.Msg) { events += "msg ${msg.from} ${msg.text}" }
-        override fun timeOfDay() = (now + zone).mod(DAY_MS)
+        override fun timeOfDay(at: Long) = (at + zone).mod(DAY_MS)
+        override fun timeFrom(device: Int?) { timeFrom += device }
         override fun log(event: String) { log += event }
     })
     private val log = ArrayList<String>()
     private var zone = 0L                       // added to the session's time gives the time of day
-    private var timeReply = "!OK"
+    private val timeFrom = ArrayList<Int?>()
+
+    // The radio's side of !RPT and the time of day.
+    private val unanswered = ArrayDeque<String>()
+    private var radioTime: Long? = null         // its time of day minus the session's time
+    private var source: Int? = null             // whose computer it follows
+    private var newer = true                    // it tells and adjusts its time of day
+    private var takesTime = true
+    private var mute = ""                       // gives no answer to commands that begin so, if not empty
+
+    private fun answerTo(line: String): String {
+        val value = line.substringAfterLast(' ').toLongOrNull()
+        return when {
+            line == "!RPT" -> "!RPT 0 0"
+            line == "!CLOCK TOD" && newer ->
+                "!CLOCK TOD ${radioTime?.let { (now + it).mod(DAY_MS) } ?: "-"} ${source?.let { "1 $it 0" } ?: "-"}"
+            line.startsWith("!CLOCK TOD ") && takesTime -> {
+                radioTime = value!! - now
+                "!OK"
+            }
+            line.startsWith("!CLOCK BY ") && newer && radioTime != null -> {
+                radioTime = radioTime!! + value!!
+                "!OK"
+            }
+            else -> "!ERR BADCMD"
+        }
+    }
+
+    /** Every answer comes [trip] ms after the question. */
+    private fun settle(trip: Long = 0) {
+        while (true) {
+            val line = unanswered.removeFirstOrNull() ?: return
+            if (mute.isNotEmpty() && line.startsWith(mute)) continue
+            now += trip
+            radio(answerTo(line))
+        }
+    }
 
     private fun radio(vararg lines: String) = lines.forEach { session.line(it, now) }
 
     private fun send(row: Long, peer: String, text: String?) = session.submit(Outgoing(row, peer, text), now)
 
-    /** Lets time pass in the app's ticks; the radio answers probes and the time of day. */
+    /** Lets time pass in the app's ticks; the radio answers probes and about the time of day. */
     private fun pass(ms: Long) {
         val end = now + ms
         while (now < end) {
             now += 500
-            var next = written.size
             session.tick(now)
-            while (next < written.size) {
-                val line = written[next++]
-                if (line == "!RPT") radio("!RPT 0 0")
-                if (line.startsWith("!CLOCK TOD ")) radio(timeReply)
-            }
+            settle()
         }
     }
 
     private fun times() = written.filter { it.startsWith("!CLOCK TOD ") }
+    private fun adjustments() = written.filter { it.startsWith("!CLOCK BY ") }
+    private fun questions() = written.count { it == "!CLOCK TOD" }
 
     private fun connect(address: String = "N0CALL-1") {
         plugIn(address)
@@ -59,8 +94,10 @@ class SessionTest {
 
     /** [clock] as if the radio had been on all the time. */
     private fun plugIn(address: String = "N0CALL-1", clock: Long = now) {
+        unanswered.clear()
         session.linkUp(now)
-        radio("!INFO Chat5R 2 K1 test $address", "!CLOCK $clock 0", timeReply, "!RPT 0 0")
+        radio("!INFO Chat5R 2 K1 test $address", "!CLOCK $clock 0")
+        settle()
     }
 
     /** What the K1's own signal does to its USB connection. */
@@ -300,7 +337,10 @@ class SessionTest {
 
     @Test fun radioWithoutClockWorks() {
         session.linkUp(now)
-        radio("!INFO Chat5R 2 K1 test N0CALL-1", "!ERR BADCMD", "!ERR BADCMD", "!RPT 0 0")
+        radio("!INFO Chat5R 2 K1 test N0CALL-1", "!ERR BADCMD")
+        newer = false
+        takesTime = false
+        settle()
         send(1, CQ, "one")
         radio("!QUEUED 7", "!SENT 7")
         assertEquals(listOf("ready N0CALL-1", "1 SENDING", "1 SENT"), events)
@@ -309,59 +349,152 @@ class SessionTest {
         assertEquals(0, reopened)
     }
 
-    @Test fun timeOfDayIsSetAfterIdentification() {
+    @Test fun timeOfDayIsGivenThenMeasuredThenAdjusted() {
         zone = 54_244_000
         session.linkUp(now)
         radio("!INFO Chat5R 2 K1 test N0CALL-1", "!CLOCK 5 0")
-        assertEquals(listOf("!INFO", "!CLOCK", "!CLOCK TOD 54245000"), written)
-        radio("!OK")
-        assertEquals("!RPT", written.last())
-        assertEquals("radio's time of day set to 15:04:05", log.last())
+        settle()
+        assertEquals(
+            listOf("!INFO", "!CLOCK", "!RPT", "!CLOCK TOD", "!CLOCK TOD 54245000") +
+                List(8) { "!CLOCK TOD" } + "!CLOCK BY 0",
+            written,
+        )
+        assertTrue("radio's time of day set to 15:04:05" in log)
+        assertEquals(listOf<Int?>(1), timeFrom)
     }
 
-    @Test fun timeOfDayIsSetAgainEvery10Minutes() {
-        connect()
-        val start = now
-        pass(599_500)
+    @Test fun radioThatKnowsTheTimeIsOnlyAdjusted() {
+        radioTime = 250
+        plugIn()
         assertEquals(emptyList<String>(), times())
-        pass(1_300_500)
-        assertEquals((1..3).map { "!CLOCK TOD ${start + it * 600_000}" }, times())
+        assertEquals(8, questions())
+        assertEquals(listOf("!CLOCK BY -250"), adjustments())
+    }
+
+    /** Until the first question of the second round. */
+    private fun startRound() {
+        pass(29_500)
+        now += 500
+        session.tick(now)
+        assertEquals("!RPT", unanswered.removeFirst())      // nothing was heard for a while
+        written.clear()
+        radio("!RPT 0 0")
+        assertEquals(listOf("!CLOCK TOD"), written)
+    }
+
+    /** One round; the radio reads its clock [there] ms after each question and answers [back] ms later. */
+    private fun measure(ways: List<Pair<Long, Long>>, radioAhead: Long) {
+        connect()
+        startRound()
+        for ((there, back) in ways) {
+            assertEquals("!CLOCK TOD", written.last())
+            now += there
+            val time = (now + zone + radioAhead).mod(DAY_MS)
+            now += back
+            radio("!CLOCK TOD $time 1 1 0")
+        }
+    }
+
+    @Test fun quickestOfEightAnswersCounts() {
+        measure(listOf(40L to 3L, 9L to 30L, 6L to 5L, 5L to 6L, 900L to 1L, 12L to 0L, 6L to 6L, 30L to 2L), 100)
+        assertEquals("6 there and 5 back: half a ms too much", listOf("!CLOCK BY -100"), adjustments())
+        assertEquals(8, questions())
+    }
+
+    @Test fun adjustmentAcrossMidnightIsSmall() {
+        for (ahead in listOf(20L, -20L)) {
+            for (toMidnight in listOf(20L, 50L, 80L)) {
+                zone = -now - 30_000 - toMidnight
+                radioTime = null
+                session.linkDown(now)
+                measure(List(8) { 4L to 4L }, ahead)
+                assertEquals(listOf("!CLOCK BY ${-ahead}"), adjustments())
+            }
+        }
+    }
+
+    @Test fun timeOfDayIsPutRightAgainOnSchedule() {
+        plugIn()
+        val at = ArrayList<Long>()
+        val start = now
+        repeat(2 * 1200) {
+            val before = adjustments().size
+            radioTime = radioTime!! + if (it % 10 == 0) 1 else 0      // runs 0.02 % fast
+            pass(500)
+            if (adjustments().size > before) at += (now - start) / 1_000
+        }
+        assertEquals(listOf(30L, 60, 120, 180, 480, 780, 1080), at)
+        assertEquals(listOf("0", "-6", "-6", "-12", "-12", "-60", "-60", "-60"), adjustments().map { it.substring(10) })
+        assertEquals("given once", 1, times().size)
         assertEquals(0, reopened)
+        val harmless = setOf("!INFO", "!CLOCK", "!RPT", "!CLOCK TOD")
+        assertTrue("nothing that transmits", (written - harmless - adjustments().toSet() - times().toSet()).isEmpty())
     }
 
     @Test fun timeOfDayFollowsAJumpOfThePhonesClock() {
         connect()
-        pass(60_000)
-        zone += 900                             // corrected from the network
-        pass(60_000)
-        assertEquals(emptyList<String>(), times())
+        pass(200_000)
+        written.clear()
         for (jump in listOf(3_600_000L, -3_600_000L, -7_200_000L, 5_000L)) {
-            written.clear()
             zone += jump
             pass(500)
-            assertEquals(listOf("!CLOCK TOD ${(now + zone).mod(DAY_MS)}"), times())
-            pass(60_000)
-            assertEquals("once", 1, times().size)
+            assertEquals("!CLOCK BY $jump", adjustments().last())
         }
+        assertEquals("once each", 4, adjustments().size)
+        assertEquals(emptyList<String>(), times())
+        zone += 300                             // corrected from the network: with the next round
+        pass(299_500)
+        assertEquals(4, adjustments().size)
+        pass(500)
+        assertEquals("!CLOCK BY 300", adjustments().last())
+    }
+
+    @Test fun jumpDuringTheMeasurementIsInTheAdjustment() {
+        connect()
+        startRound()
+        repeat(4) { radio(answerTo(unanswered.removeFirst())) }
+        zone -= 3_600_000
+        settle()
+        assertEquals(listOf("!CLOCK BY -3600000"), adjustments())
+        pass(1_000)
+        assertEquals(1, adjustments().size)
     }
 
     @Test fun midnightIsNotAJump() {
         zone = DAY_MS - 1 - now
         plugIn()
         assertEquals(listOf("!CLOCK TOD 86399999"), times())
-        pass(60_000)
-        assertEquals(1, times().size)
-        session.linkDown(now)
-        zone = -now
-        plugIn()
-        assertEquals("!CLOCK TOD 0", times().last())
+        pass(25_000)
+        assertEquals(1, adjustments().size)
+        zone = DAY_MS - now - 1_000
+        pass(5_000)
         zone -= 1_500                           // set back over midnight
         pass(500)
-        assertEquals("!CLOCK TOD 86399000", times().last())
+        assertEquals("!CLOCK BY -1500", adjustments().last())
+        assertEquals(1, times().size)
     }
 
-    @Test fun olderFirmwareIsAskedOncePerConnection() {
-        timeReply = "!ERR BADCMD"
+    @Test fun olderFirmwareIsGivenTheTimeOnce() {
+        newer = false
+        plugIn()
+        pass(1_500_000)
+        assertEquals(listOf("!CLOCK TOD 1000"), times())
+        assertEquals("asked once", 1, questions())
+        assertEquals(emptyList<String>(), adjustments())
+        zone += 3_600_000
+        pass(1_500_000)
+        assertEquals("and when the phone's clock has jumped", 2, times().size)
+        assertEquals(1, questions())
+        session.linkDown(now)
+        plugIn()
+        assertEquals(3, times().size)
+        assertEquals(emptyList<Int?>(), timeFrom)
+        assertEquals(0, reopened)
+    }
+
+    @Test fun firmwareWithoutTimeOfDayIsAskedOncePerConnection() {
+        newer = false
+        takesTime = false
         plugIn()
         send(1, CQ, "one")
         radio("!QUEUED 7", "!SENT 7")
@@ -389,23 +522,159 @@ class SessionTest {
         assertEquals(listOf("!SEND N0CALL-5 one", "!CQ two"), written)
         radio("!ERR QFULL")
         pass(1_000)
-        assertEquals("until the retry", emptyList<String>(), times())
+        assertEquals("until the retry", 0, questions())
         pass(1_000)
         radio("!QUEUED 8", "!SENT 8")
-        assertEquals(listOf("!SEND N0CALL-5 one", "!CQ two", "!CQ two"), written.dropLast(1))
-        assertEquals("!CLOCK TOD ${now + zone}", written.last())
+        assertEquals(listOf("!SEND N0CALL-5 one", "!CQ two", "!CQ two", "!CLOCK TOD"), written)
+        settle()
+        assertEquals("!CLOCK BY 3600000", written.last())
     }
 
-    @Test fun messageDuringTheTimeOfDayFollowsIt() {
+    @Test fun waitingMessagesGoBeforeTheTimeOfDay() {
         connect()
+        send(1, CQ, "one")
+        radio("!QUEUED 7")
+        send(2, CQ, "two")
+        written.clear()
+        drop()
+        assertEquals(listOf("!INFO", "!CLOCK", "!RPT", "!CQ two"), written)
+    }
+
+    @Test fun messageDuringTheMeasurementGoesNextAndItStartsAnew() {
+        connect()
+        startRound()
+        repeat(5) { radio(answerTo(unanswered.removeFirst())) }
+        written.clear()
+        send(1, CQ, "one")
+        assertEquals("one command at a time", emptyList<String>(), written)
+        radio(answerTo(unanswered.removeFirst()))
+        assertEquals(listOf("!CQ one"), written)
+        radio("!MSG N0CALL-6 CQ 1 hi", "!QUEUED 7")
+        pass(3_000)
+        assertEquals("not while it is on air", listOf("!CQ one"), written)
+        radio("!SENT 7")
+        settle()
+        assertEquals(listOf("!CQ one") + List(8) { "!CLOCK TOD" } + "!CLOCK BY 0", written)
+        assertEquals(listOf("msg N0CALL-6 hi", "1 SENDING", "1 SENT"), events)
+    }
+
+    @Test fun messageDuringTheAdjustmentGetsItsOwnAnswer() {
+        connect()
+        startRound()
+        repeat(8) { radio(answerTo(unanswered.removeFirst())) }
+        assertEquals("!CLOCK BY 0", written.last())
+        send(1, CQ, "one")
+        radio("!ERR BADCMD", "!QUEUED 7", "!SENT 7")
+        assertEquals(listOf("1 SENDING", "1 SENT"), events)
+    }
+
+    @Test fun usbLostDuringTheMeasurementStartsItAnew() {
+        connect()
+        startRound()
+        repeat(5) { radio(answerTo(unanswered.removeFirst())) }
+        session.linkDown(now)
+        pass(1_500)
+        written.clear()
+        plugIn()
+        assertEquals(8, questions())
+        assertEquals(1, adjustments().size)
+        pass(30_000)
+        assertEquals("the schedule begins again", 2, adjustments().size)
+    }
+
+    @Test fun radioSilentAboutTheTimeOfDayIsLeftAlone() {
+        for (command in listOf("!CLOCK TOD", "!CLOCK TOD ", "!CLOCK BY")) {
+            mute = command
+            radioTime = null
+            reopened = 0
+            written.clear()
+            plugIn()
+            repeat(5) {
+                pass(5_000)
+                if (session.radio == null) plugIn()     // the app opens the port again
+            }
+            pass(1_500_000)
+            assertEquals(command, 2, reopened)
+            send(1, CQ, "one")
+            radio("!QUEUED 7", "!SENT 7")
+            assertEquals("1 SENT", events.last())
+
+            mute = ""
+            session.linkDown(now)
+            plugIn()
+            assertEquals("after plugging in", "!CLOCK BY 0", adjustments().last())
+            session.linkDown(now)
+        }
+    }
+
+    @Test fun slowAnswersCountAndOnesThatAreTooLateDoNot() {
+        plugIn()
         zone += 3_600_000
         now += 500
         session.tick(now)
+        settle(trip = 4_000)
+        assertEquals("4 s there, at once back", "!CLOCK BY 3598000", adjustments().last())
+        startRound()
+        now += 5_000
+        session.tick(now)
+        assertEquals(1, reopened)
+        val late = answerTo(unanswered.removeFirst())
+        session.linkUp(now)
+        radio(late, "!INFO Chat5R 2 K1 test N0CALL-1", "!CLOCK $now 0")
+        written.clear()
+        settle()
+        assertEquals(8, questions())
+    }
+
+    @Test fun radioThatNeverKeepsTheTimeIsNotAskedForever() {
+        plugIn()
+        written.clear()
+        session.linkDown(now)
+        session.linkUp(now)
+        radio("!INFO Chat5R 2 K1 test N0CALL-1", "!CLOCK $now 0", "!RPT 0 0", "!CLOCK TOD - -", "!OK", "!CLOCK TOD - -")
+        assertEquals(listOf("!INFO", "!CLOCK", "!RPT", "!CLOCK TOD", "!CLOCK TOD $now", "!CLOCK TOD"), written)
+        now += 1_000
+        session.tick(now)
+        assertEquals("only with the next round", 2, questions())
+    }
+
+    @Test fun timeOfDayIsFromTheComputerWithTheLowestNumber() {
+        source = 3
+        connect("N0CALL-5")
+        assertEquals(listOf<Int?>(3), timeFrom)
+        source = 5
+        pass(30_000)
+        assertEquals(listOf<Int?>(3, 5), timeFrom)
+        source = 9
+        pass(30_000)
+        assertEquals("the same is not repeated", listOf<Int?>(3, 5), timeFrom)
+    }
+
+    @Test fun timeOfDayIsNobodysAfterTooLongWithoutAdjustment() {
+        connect()
+        pass(180_000)
         send(1, CQ, "one")
-        assertEquals(1, written.size)
-        radio("!OK", "!RPT 0 0", "!QUEUED 7", "!SENT 7")
-        assertEquals(listOf("!CQ one"), sends())
-        assertEquals(listOf("1 SENDING", "1 SENT"), events)
+        repeat(70) {
+            radio("!QUEUED 7")
+            pass(10_000)
+            send(it + 2L, CQ, "more")
+            radio("!SENT 7")
+        }
+        assertEquals(listOf<Int?>(1, null), timeFrom)
+        radio("!QUEUED 7", "!SENT 7")
+        settle()
+        assertEquals(listOf<Int?>(1, null, 1), timeFrom)
+    }
+
+    @Test fun adjustingTheClockIsNoRestart() {
+        connect()
+        send(1, "N0CALL-5", "one")
+        radio("!QUEUED 7")
+        session.linkDown(now)
+        plugIn(clock = now - 2_000)
+        assertTrue(log.none { it.endsWith("radio has restarted") })
+        radio("!ACK 7")
+        assertEquals("1 DELIVERED", events.last())
     }
 
     @Test fun timeOfDayIsWhatAWallClockShows() {

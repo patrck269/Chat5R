@@ -15,6 +15,13 @@ fun Radio.State.title(context: Context): String = when (phase) {
     Phase.WRONG_VERSION -> context.getString(R.string.wrong_version)
 }
 
+/** Whose time of day the radio has; null when nobody's. */
+fun Radio.State.time(context: Context): String? = when {
+    timeFrom == null -> null
+    address?.endsWith("-$timeFrom") == true -> context.getString(R.string.time_from_phone)
+    else -> context.getString(R.string.time_from_device, timeFrom)
+}
+
 /** What to do about it; null when there is nothing to do. */
 fun Radio.State.help(context: Context): String? = when (phase) {
     Phase.NO_RADIO -> R.string.no_radio_help

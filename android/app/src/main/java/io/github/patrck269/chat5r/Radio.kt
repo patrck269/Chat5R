@@ -20,7 +20,8 @@ data class RangeRunning(val peer: String, val count: Int, val lastText: String)
 
 /** Keeps the connection to the radio and moves messages between it and the [Store]. */
 class Radio(private val app: App, private val store: Store) : Session.Out {
-    data class State(val phase: Phase, val address: String? = null)
+    /** [timeFrom]: the device whose computer or phone gives the radio its time of day, if any. */
+    data class State(val phase: Phase, val address: String? = null, val timeFrom: Int? = null)
 
     private val thread = HandlerThread("radio").apply { start() }
     val handler = Handler(thread.looper)
@@ -363,7 +364,12 @@ class Radio(private val app: App, private val store: Store) : Session.Out {
         changed()
     }
 
-    override fun timeOfDay() = timeOfDay(System.currentTimeMillis(), TimeZone.getDefault())
+    override fun timeOfDay(at: Long) = timeOfDay(System.currentTimeMillis() - now() + at, TimeZone.getDefault())
+
+    override fun timeFrom(device: Int?) {
+        state = state.copy(timeFrom = device)
+        changed()
+    }
 
     override fun log(event: String) {
         Log.i(TAG, event)

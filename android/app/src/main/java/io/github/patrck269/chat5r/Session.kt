@@ -1,5 +1,7 @@
 package io.github.patrck269.chat5r
 
+import kotlin.math.roundToLong
+
 enum class Status { QUEUED, SENDING, SENT, DELIVERED, FAILED }
 
 enum class Failure {
@@ -57,8 +59,15 @@ class Session(private val out: Out) {
         fun pong(row: Long, from: String)
         fun received(msg: Line.Msg)
 
-        /** The phone's local time at this moment, in ms since midnight. */
-        fun timeOfDay(): Long
+        /** The phone's local time when the session's clock shows [at], in ms since midnight. */
+        fun timeOfDay(at: Long): Long
+
+        /**
+         * Number of the device whose computer or phone gives the radio its time of day; the
+         * radio's own number when it is this phone. Null: nobody any more. Not repeated while the
+         * same, and forgotten when the link goes down.
+         */
+        fun timeFrom(device: Int?)
 
         /** For diagnosis; never contains texts or positions. */
         fun log(event: String)
@@ -68,7 +77,9 @@ class Session(private val out: Out) {
     private data object Identify : Command
     private data object Probe : Command
     private data object AskClock : Command
+    private data object AskTime : Command
     private class SetTime(val timeOfDay: Long) : Command
+    private class AdjustTime(val ms: Long, val trip: Long) : Command
     private data object AskSpeed : Command
     private class SetSpeed(val speed: String) : Command
     private class Send(val message: Outgoing) : Command
@@ -86,9 +97,23 @@ class Session(private val out: Out) {
     private var clock: Line.Clock? = null       // the radio's last answer to !CLOCK
     private var clockAt = 0L
 
+    /** The radio said [radio] as its time of day, [trip] ms after it was asked at [askedAt]. */
+    private class Reading(val askedAt: Long, val trip: Long, val radio: Long)
+
+    // The radio's time of day, kept on the phone's as in section 4.1 of the protocol.
+    private var timeDueAt = 0L
+    private var timeRounds = 0                  // completed in this connection
+    private var timeOlder = false               // the radio takes the time, but does not tell or adjust it
+    private var timeOff = false                 // leave it alone until the next connection
+    private var timeUnanswered = 0              // commands for it, since the cable was last plugged in
+    private var timeMissing = false             // the radio does not know the time of day
+    private var timeGiven = false               // in this round
+    private var readings = 0
+    private var bestReading: Reading? = null
     private var timeSetAt = 0L
     private var timeOffset = 0L                 // time of day minus session time when it was set
-    private var timeRefused = false             // older firmware, until the next connection
+    private var timeSource: Int? = null         // in the radio's last answer
+    private var timeFrom: Int? = null           // as last reported
 
     private enum class Legacy { UNSURE, CONFIRMED, FAILED }
 
@@ -154,9 +179,15 @@ class Session(private val out: Out) {
     }
 
     fun linkDown(now: Long) {
+        if (up) timeUnanswered = 0
+        down(now)
+    }
+
+    private fun down(now: Long) {
         if (ready) lostAt = now
         up = false
         ready = false
+        timeFrom = null
         speed = null                // it may restart meanwhile, and then has its own again
         if (legacy == Legacy.CONFIRMED) legacy = Legacy.UNSURE
         if (!legacyWanted) speedBefore = null
@@ -187,13 +218,31 @@ class Session(private val out: Out) {
             }
             is Line.Clock -> if (current == AskClock) {
                 compareClock(line, now)
-                setTime(now)
-            }
-            is Line.Ok -> if (current is SetTime) {
-                val s = current.timeOfDay / 1000
-                val shown = listOf(s / 3600, s / 60 % 60, s % 60).joinToString(":") { "$it".padStart(2, '0') }
-                out.log("radio's time of day set to $shown")
                 probe(now)              // tells whether it is on a repeater channel
+            }
+            is Line.TimeOfDay -> if (current == AskTime) {
+                command = null
+                timeRead(line, now)
+            }
+            is Line.Ok -> when (current) {
+                is SetTime -> {
+                    command = null
+                    val s = current.timeOfDay / 1000
+                    val shown = listOf(s / 3600, s / 60 % 60, s % 60).joinToString(":") { "$it".padStart(2, '0') }
+                    out.log("radio's time of day set to $shown")
+                    timeMissing = false
+                    timeGiven = true
+                    if (timeOlder) endTimeRound(now)
+                }
+                is AdjustTime -> {
+                    command = null
+                    out.log("radio's time of day put right by ${current.ms} ms, round trip ${current.trip} ms")
+                    // Of two computers the one with the lower device number counts; the radio says OK all the same.
+                    val own = address?.substringAfterLast('-')?.toIntOrNull()
+                    reportTimeFrom(timeSource?.takeIf { own != null && it < own } ?: own)
+                    endTimeRound(now)
+                }
+                else -> {}
             }
             is Line.Speed -> if (current == AskSpeed || current is SetSpeed) {
                 command = null
@@ -223,12 +272,21 @@ class Session(private val out: Out) {
                 Probe -> command = null         // too old for !RPT, but it answers
                 AskClock -> {
                     out.log("no clock: ${line.reason}")
-                    setTime(now)
+                    probe(now)
+                }
+                AskTime -> {
+                    command = null
+                    timeOlder = true
                 }
                 is SetTime -> {
+                    command = null
                     out.log("radio does not take the time of day: ${line.reason}")
-                    timeRefused = true
-                    probe(now)
+                    timeOff = true
+                }
+                is AdjustTime -> {
+                    command = null
+                    out.log("radio does not adjust its time of day: ${line.reason}")
+                    endTimeRound(now)
                 }
                 AskSpeed, is SetSpeed -> {
                     command = null
@@ -263,7 +321,8 @@ class Session(private val out: Out) {
             abandon(Failure.DISCONNECTED, Failure.DISCONNECTED_SENT)
         }
         if (!up) return
-        when (command) {
+        if (timeFrom != null && now - timeSetAt >= TIME_VALID_MS) reportTimeFrom(null)
+        when (val current = command) {
             null -> {}
             Identify -> if (now - commandAt >= IDENTIFY_MS) {
                 if (identifyTries < IDENTIFY_TRIES) identify(now) else restart(now)
@@ -274,6 +333,7 @@ class Session(private val out: Out) {
                     out.log("radio does not answer the speed command")
                     legacy = Legacy.FAILED
                 }
+                if (current == AskTime || current is SetTime || current is AdjustTime) timeUnanswered++
                 restart(now)
                 return
             }
@@ -322,16 +382,26 @@ class Session(private val out: Out) {
         ready = true
         refusedSince = null
         retryAt = 0
-        timeRefused = false
+        timeDueAt = now
+        timeRounds = 0
+        timeOlder = false
+        timeOff = timeUnanswered >= TIME_TRIES
+        if (timeOff) out.log("radio does not answer about its time of day, left alone until it is plugged in again")
+        timeGiven = false
+        timeMissing = false
+        dropReadings()
         out.ready(info)
         run(AskClock, now)
         out.write("!CLOCK")
     }
 
-    /** The shared clock never steps back, so one that did belongs to a radio that has restarted. */
+    /**
+     * The shared clock never steps back by more than 2 s, the most it is adjusted at once. One that
+     * did belongs to a radio that has restarted.
+     */
     private fun compareClock(new: Line.Clock, now: Long) {
         val passed = now - clockAt
-        val restarted = clock.let { it != null && new.ms < it.ms + passed - passed / 100 - 1_000 }
+        val restarted = clock.let { it != null && new.ms < it.ms + passed - passed / 100 - 3_000 }
         out.log("radio clock ${new.ms} synced ${new.synced}" + if (restarted) ", radio has restarted" else "")
         // Its results are gone, and it numbers messages anew, also ones that are not from here.
         if (restarted) overdue.clear()
@@ -339,20 +409,85 @@ class Session(private val out: Out) {
         clockAt = now
     }
 
+    /**
+     * The next command of a round that puts the radio's time of day right: give it the time if it
+     * has none, ask for its time [READINGS] times, adjust it. Only while no message is there.
+     */
+    private fun keepTime(now: Long) {
+        if (!timeDue(now)) return
+        val best = bestReading
+        if (timeOlder || timeMissing) {
+            setTime(now)
+        } else if (best == null || readings < READINGS) {
+            run(AskTime, now)
+            out.write("!CLOCK TOD")
+        } else {
+            adjustTime(best, now)
+        }
+    }
+
+    /** The radio's clock drifts, and the phone's jumps: set by hand, another time zone, daylight saving. */
+    private fun timeDue(now: Long): Boolean {
+        if (timeOff) return false
+        if (now >= timeDueAt) return true
+        val jump = (out.timeOfDay(now) - now - timeOffset).mod(DAY_MS)
+        if (jump !in TIME_JUMP_MS..DAY_MS - TIME_JUMP_MS) return false
+        timeDueAt = now
+        return true
+    }
+
     private fun setTime(now: Long) {
-        val time = out.timeOfDay()
+        val time = out.timeOfDay(now)
         run(SetTime(time), now)
         out.write("!CLOCK TOD $time")
         timeSetAt = now
         timeOffset = time - now
     }
 
-    /** The radio's clock drifts, and the phone's jumps: set by hand, another time zone, daylight saving. */
-    private fun timeDue(now: Long): Boolean {
-        if (timeRefused) return false
-        if (now - timeSetAt >= TIME_REPEAT_MS) return true
-        val jump = (out.timeOfDay() - now - timeOffset).mod(DAY_MS)
-        return jump in TIME_JUMP_MS..DAY_MS - TIME_JUMP_MS
+    private fun timeRead(line: Line.TimeOfDay, now: Long) {
+        timeSource = line.source
+        if (line.ms == null) {
+            dropReadings()
+            timeMissing = true
+            if (timeGiven) {
+                out.log("radio does not keep the time of day")
+                endTimeRound(now)
+            }
+            return
+        }
+        readings++
+        val trip = now - commandAt
+        if (bestReading.let { it == null || trip < it.trip }) bestReading = Reading(commandAt, trip, line.ms)
+    }
+
+    /** The radio read its clock about halfway between question and answer. */
+    private fun adjustTime(best: Reading, now: Long) {
+        timeSetAt = now
+        timeOffset = out.timeOfDay(now) - now       // the phone's clock may have jumped since the reading
+        val half = DAY_MS / 2
+        val behind = timeOffset + best.askedAt + best.trip / 2.0 - best.radio
+        val ms = ((behind + half).mod(DAY_MS.toDouble()) - half).roundToLong()
+        run(AdjustTime(ms, best.trip), now)
+        out.write("!CLOCK BY $ms")
+    }
+
+    private fun endTimeRound(now: Long) {
+        timeDueAt = if (timeOlder) Long.MAX_VALUE else now + TIME_WAITS.getOrElse(timeRounds) { TIME_REPEAT_MS }
+        timeRounds++
+        timeUnanswered = 0
+        timeGiven = false
+        dropReadings()
+    }
+
+    private fun dropReadings() {
+        readings = 0
+        bestReading = null
+    }
+
+    private fun reportTimeFrom(device: Int?) {
+        if (device == timeFrom) return
+        timeFrom = device
+        out.timeFrom(device)
     }
 
     private fun askSpeed(now: Long) {
@@ -382,16 +517,17 @@ class Session(private val out: Out) {
     }
 
     private fun restart(now: Long) {
-        linkDown(now)
+        down(now)
         out.reopen()
     }
 
     private fun pump(now: Long) {
         if (!ready || command != null || !speedSettled(now) || onAir != null || now < retryAt) return
         if (queue.isEmpty()) {
-            if (timeDue(now)) setTime(now)
+            keepTime(now)
             return
         }
+        dropReadings()              // too old once the message is done
         val message = queue.removeFirst()
         message.renew(now)
         run(Send(message), now)
@@ -474,8 +610,12 @@ class Session(private val out: Out) {
         const val PROBE_MS = 15_000L
         const val QFULL_RETRY_MS = 2_000L
         const val DISCONNECT_MS = 60_000L
-        const val TIME_REPEAT_MS = 10 * 60_000L
+        const val READINGS = 8
+        const val TIME_REPEAT_MS = 5 * 60_000L
         const val TIME_JUMP_MS = 1_000L
+        const val TIME_VALID_MS = 630_000L      // the radio takes a setting for nobody's after that
+        const val TIME_TRIES = 2
+        private val TIME_WAITS = listOf(30_000L, 30_000L, 60_000L, 60_000L)     // the radio learns its clock's rate
         const val SPEED_TRIES = 2
     }
 }

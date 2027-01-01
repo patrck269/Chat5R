@@ -29,7 +29,7 @@ class RangeTestTest {
                 asked = line
             }
             if (message || line.startsWith("!SPEED")) talk += line.split(' ').take(4).joinToString(" ")
-            if (line.startsWith("!CLOCK TOD ")) timesSet += now
+            if (line.startsWith("!CLOCK BY ")) timesSet += now
         }
         override fun reopen() { reopened++ }
         override fun ready(info: Line.Info) = Unit
@@ -39,7 +39,8 @@ class RangeTestTest {
         }
         override fun pong(row: Long, from: String) = Unit
         override fun received(msg: Line.Msg) = Unit
-        override fun timeOfDay() = (now + zone).mod(DAY_MS)
+        override fun timeOfDay(at: Long) = (at + zone).mod(DAY_MS)
+        override fun timeFrom(device: Int?) = Unit
         override fun log(event: String) = Unit
     })
     private var asked: String? = null                       // any other command without an answer yet
@@ -70,6 +71,7 @@ class RangeTestTest {
             if (line != null) {
                 when {
                     line == "!CLOCK" -> radio("!CLOCK $now 0")
+                    line == "!CLOCK TOD" -> radio("!CLOCK TOD ${now.mod(DAY_MS)} -")
                     line == "!RPT" -> radio("!RPT 0 0")
                     line.startsWith("!SPEED") -> radio(speedAnswer(line.substringAfter(' ', "").ifEmpty { null }) ?: return)
                     else -> radio("!OK")
@@ -143,17 +145,18 @@ class RangeTestTest {
         assertEquals(setOf("SENT"), status.values.toSet())
     }
 
-    @Test fun settingTheTimeOfDayDoesNotChangeTheRhythm() {
+    @Test fun keepingTheTimeOfDayDoesNotChangeTheRhythm() {
         answer = { listOf("!QUEUED $it") }      // on air until the next tick
         begin("N0CALL-5")
         repeat(2 * 1300) {
-            if (it == 119) zone += 3_600_000    // half a second before a turn
+            if (it == 179) zone += 3_600_000    // half a second before a turn
             radio("!ACK $id")
             pass(500)
         }
         assertEquals((0..43).map { it * 30_000L }, times())
         assertEquals((1..44).map { "RANGE $it 12.34567,-98.76543 8m" }, rows)
-        assertEquals("at the start, after the jump, and twice as a repeat", 4, timesSet.size)
+        val rounds = timesSet.zipWithNext { a, b -> (b - a) / 1_000 }
+        assertEquals("the fourth after the jump", listOf(30L, 30L, 30L, 60L, 300L, 300L, 300L), rounds)
     }
 
     @Test fun lateTicksDoNotShiftOrPileUpTheTurns() {

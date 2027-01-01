@@ -216,8 +216,10 @@ off. It needs the precise location permission, asked for at the first test. Andr
 may turn GPS off with the screen. Record the messages on a PC with `--range-log` (see above).
 
 The app takes its address from the radio. Text typed on the radio's own keypad does not show up
-in the app. While connected, the app keeps the radio's time of day set to the phone's local time, if
-the radio's firmware knows `!CLOCK TOD`. The K5 is not supported.
+in the app. While connected, the app keeps the radio's time of day on the phone's local time, to a few
+milliseconds if the firmware knows `!CLOCK BY`: then the other stations follow this radio, unless one
+with a lower device number has a computer's time too. Older firmware gets the time once per
+connection and when the phone's clock jumps. The K5 is not supported.
 
 Building needs JDK 17 and the Android SDK (platform 35, build-tools 35.0.0). With `JAVA_HOME` and
 `ANDROID_HOME` pointing at them, in `android/`:

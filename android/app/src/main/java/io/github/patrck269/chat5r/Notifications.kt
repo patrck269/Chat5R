@@ -55,7 +55,7 @@ class Notifications(private val context: Context) {
             .setContentIntent(openApp())
             .setOngoing(true)
             .setGroup(RADIO)
-        if (range == null) return builder.setContentTitle(state.title(context)).build()
+        if (range == null) return builder.setContentTitle(state.title(context)).setContentText(state.time(context)).build()
         val stop = PendingIntent.getService(
             context, 0, Intent(context, RadioService::class.java).setAction(RadioService.STOP_RANGE),
             PendingIntent.FLAG_IMMUTABLE,

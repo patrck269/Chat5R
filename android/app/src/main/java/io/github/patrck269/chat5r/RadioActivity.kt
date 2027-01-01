@@ -15,6 +15,9 @@ abstract class RadioActivity : Activity() {
         show()
     }
 
+    /** Whether the title has room for it beside the connection. */
+    protected open val showsTime = false
+
     /** Draw the current history and state. */
     protected abstract fun show()
 
@@ -54,7 +57,9 @@ abstract class RadioActivity : Activity() {
     private fun showState() {
         showRange()
         val state = radio.state
-        actionBar?.subtitle = if (connected) state.title(this) else null
+        actionBar?.subtitle =
+            if (!connected) null
+            else listOfNotNull(state.title(this), if (showsTime) state.time(this) else null).joinToString(" · ")
         findViewById<View>(R.id.strip).visibility = if (connected) View.GONE else View.VISIBLE
         findViewById<TextView>(R.id.strip_title).text = state.title(this)
         findViewById<TextView>(R.id.strip_help).apply {
