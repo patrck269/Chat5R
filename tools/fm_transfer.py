@@ -157,7 +157,7 @@ def send(io, data, no, levels=4, name=b""):
     no &= 127
     start = heard = io.now()
     met, quick = False, True
-    asked = sent = turns = wrong = empty = 0
+    asked = sent = turns = wrong = empty = tried = 0
     while True:
         r = None
         try:
@@ -198,7 +198,7 @@ def send(io, data, no, levels=4, name=b""):
             wrong += 1
             if wrong == 2:
                 return "wrong checksum twice", turns, sent
-            missing, base = list(range(count)), 0
+            missing, base, tried = list(range(count)), 0, 0
         else:
             have = {base + 1 + i for i in range(8 * (len(r) - 3)) if r[3 + (i >> 3)] >> (i & 7) & 1}
             left = [i for i in range(base, count) if i not in have]
@@ -213,3 +213,7 @@ def send(io, data, no, levels=4, name=b""):
         quick, met = not met, True                              # the first burst follows at once, as an answer does
         heard, asked = io.now(), 0
         now = [i for i in missing if i < base + WINDOW][:most(levels)]
+        new = [i for i in now if i >= tried]                    # what was lost goes into the middle: the first block is the one lost most often
+        old = [i for i in now if i < tried]
+        now = new[:len(new) // 2] + old + new[len(new) // 2:]
+        tried = max([tried] + [i + 1 for i in new])

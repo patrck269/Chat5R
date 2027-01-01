@@ -2,6 +2,8 @@
 Both radios are on this computer; what each side knows comes over the air only.
 
   python tools/fm_file.py send 7 10240 [3] [levels=4] [lead=350] [record=1]      7 sends, 6 receives: random bytes, so many times
+       kind=zeros|ones|text; drop=0.1: the computers throw away that share of the blocks, HEADs and REPORTs; cut=2: the sending computer
+       stops in the middle of transmission 2
   python tools/fm_file.py start 7 [10]                                           how long the two apps take to start and to end
 SPDX-License-Identifier: Apache-2.0 """
 import struct
@@ -18,6 +20,8 @@ import fm_wave as F
 import shift_lib as S
 
 BAUD, BLOCK, CHUNK = 9600, 256, 64
+TURN = [87, 357]                # where the two tone generators stand while they send, degrees
+SCALE = [0.755]                 # with the data modem off a gain gives so much more than in the curves of tools/fm_wave.py
 
 
 class Radio(F.Radio):
@@ -50,11 +54,12 @@ class Radio(F.Radio):
 class Burst:
     """the sender's radio: one burst, in a thread of its own"""
 
-    def __init__(self, r, lib, levels, blocks, lead):
-        g, r40 = F.dev_gains(r.name, {2: 4000, 4: 4800}[levels])
+    def __init__(self, r, lib, levels, blocks, lead, cut=False):
+        self.cut = cut
+        g, r40 = F.dev_gains(r.name, {2: 4000, 4: 4800}[levels] * SCALE[0])
         gain = np.round((g[128:] + g[128:0:-1]) / 2).astype(np.uint8)              # up and down alike
         level = np.resize(F.LEVELS[levels], 4).astype(np.int8)
-        turn = [round(v / 360 / 0.016 * 10.32444) for v in (87, 357)]
+        turn = [round(v / 360 / 0.016 * 10.32444) for v in TURN]
         self.n, self.sym = K.symbols(lib, levels, blocks)
         self.par = gain.tobytes() + F.table(0.5)[:, 1:7].astype(np.int8).tobytes() + level.tobytes() + \
             struct.pack("<IIHHHH", self.n, round(BAUD * 2 ** 32 * 1024 / 78e6), 0x3000 | r40, *turn, lead)
@@ -67,7 +72,7 @@ class Burst:
         try:
             t0 = time.monotonic()
             self.seconds["start"] = r.app(5, b"WT", 0)[0]
-            r.ser.write(self.par)
+            pieces = [self.par[i:i + CHUNK] for i in range(0, len(self.par), CHUNK)] + [self.sym[i:i + CHUNK] for i in range(0, len(self.sym), CHUNK)]
             fed, last, slow = 0, time.monotonic(), 0
             while True:
                 b = bytes(r.raw)
@@ -75,8 +80,13 @@ class Burst:
                 if i >= 0 and len(b) >= i + 6:
                     self.why, self.volts = b[i + 1], struct.unpack("<HH", b[i + 2:i + 6])
                     break
-                if b.count(b"F") > fed:
-                    r.ser.write(self.sym[fed * CHUNK:(fed + 1) * CHUNK])
+                if self.cut and fed > len(pieces) // 2:
+                    time.sleep(0.01)            # the computer hangs: the app must end by itself
+                    if time.monotonic() - last > 4:
+                        self.why = "silent"
+                        break
+                elif b.count(b"F") > fed:
+                    r.ser.write(pieces[fed])
                     fed += 1
                     slow, last = max(slow, time.monotonic() - last), time.monotonic()
                 elif time.monotonic() - last > 4:
@@ -99,7 +109,8 @@ class Pair:
         self.tx, self.rx, self.lib, self.lead = tx, rx, K.library(), lead
         self.receiver = T.Receiver(self.agree)
         self.user_stops, self.record, self.volts, self.errors, self.log = False, record, [], [], []
-        self.end, self.air_seconds = 0.0, 0.0
+        self.end, self.drop, self.cut, self.bursts = 0.0, 0.0, 0, 0
+        self.rng = np.random.default_rng()
 
     def agree(self, station, name, size):
         print(f"   receiver: {station} offers {name!r}, {size} bytes: accepted", flush=True)
@@ -144,6 +155,9 @@ class Pair:
                 if who == a.address:
                     got = bytes.fromhex(h)
             time.sleep(0.001)
+        if got is not None and self.rng.random() < self.drop:
+            print("   thrown away: a message", flush=True)
+            return None
         return got
 
     def air(self, head, blocks):
@@ -159,7 +173,8 @@ class Pair:
         if blocks:
             levels = head[1]
             D.doing[0] = f"{tx.name} sent {len(blocks)} blocks, {levels} levels, {rx.name} received"
-            s = Burst(tx, self.lib, levels, blocks, self.lead)
+            self.bursts += 1
+            s = Burst(tx, self.lib, levels, blocks, self.lead, self.cut and self.bursts == self.cut)
             if n:
                 try:
                     at["rx start"], clock = rx.app(6, b"WR", 4)
@@ -174,9 +189,9 @@ class Pair:
             if s.why == 3:
                 self.user_stops = True
             ok = [g for g in got if g[0]]
-            if ok:
+            if len(ok) > 4:                     # the last block's figure takes in what follows the signal
                 self.errors.append(float(np.median([g[3] for g in ok])))
-            print(f"   {time.strftime('%H:%M:%S')} {len(blocks)} blocks, {len(ok)} readable, wrong bytes {sum(g[1] for g in ok)}, error {self.errors[-1] if ok else 0:.3f}, end {s.why}, "
+            print(f"   {time.strftime('%H:%M:%S')} {len(blocks)} blocks, {len(ok)} readable, lost at place {[(i, round(g[3], 2)) for i, g in enumerate(got[:len(blocks)]) if not g[0]]}, wrong bytes {sum(g[1] for g in ok)}, error {self.errors[-1] if self.errors else 0:.3f}, end {s.why}, "
                   f"battery {s.volts[0] / 100:.2f} {s.volts[1] / 100:.2f} V, app start {s.seconds.get('start', 0):.3f} {at.get('rx start', 0):.3f} s, "
                   f"slowest request {s.seconds.get('slowest request', 0):.3f} s", flush=True)
         r = None
@@ -213,7 +228,7 @@ class Pair:
                 if self.record:
                     keep.append(x & 0xFFF)
                 for g in dec.got[k:]:
-                    if g[0]:
+                    if g[0] and self.rng.random() >= self.drop:
                         self.receiver.on_block(g[0])
             if not asked and (len(dec.got) >= n or time.monotonic() > end or not s.thread.is_alive()):
                 rx.ser.write(b"\n")
@@ -230,6 +245,7 @@ def main():
     o, a = D.options(sys.argv[1:])
     D.watch_usb()
     tx, rx = Radio(a[1]), Radio({"6": "7", "7": "6"}[a[1]])
+    time.sleep(3)               # STRD is not heard right after !RADIO
     before = [(r.cmd("!RADIO", ("!RADIO",)), r.cmd("!SPEED", ("!SPEED",))) for r in (tx, rx)]
     try:
         if a[0] == "start":
@@ -252,8 +268,9 @@ def main():
                     print(f"{r.name} app {number}: start {np.median(up):.3f} s, at most {max(up):.3f}; chat answers {np.median(down):.3f} s after its end, at most {max(down):.3f}", flush=True)
         if a[0] == "send":
             for i in range(int(a[3]) if len(a) > 3 else 1):
-                data = np.random.default_rng().integers(0, 256, int(a[2])).astype(np.uint8).tobytes()
-                p = Pair(tx, rx, int(o.get("lead", 350)), str(F.OUT / f"file{a[1]}-{i}-{{}}.npz") if "record" in o else None)
+                data = D.body(o.get("kind", "random"), int(a[2]), np.random.default_rng())
+                p = Pair(tx, rx, int(o.get("lead", 350)), record=str(F.OUT / f"file{a[1]}-{i}-{{}}.npz") if "record" in o else None)
+                p.drop, p.cut = float(o.get("drop", 0)), int(o.get("cut", 0))
                 t = time.monotonic()
                 what, turns, sent = T.send(p, data, int(time.time()) & 127, int(o.get("levels", 4)), b"test.bin")
                 t = time.monotonic() - t
