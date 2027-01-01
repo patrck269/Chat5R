@@ -86,7 +86,8 @@ between stations that hear each other directly.
 - `LR`: measured between two UV-K1s, 48 of 48 messages at 25.4 to 27.4 dB-Hz. The simulation puts the 90 percent point at 23 to
   24; the table uses the value that was reached on the air.
 - `STRD`: simulated with the radio's own decoder: 90 percent between 34 and 35 dB-Hz for a perfect signal, between 35 and 36 with the
-  frequency and clock errors of real radios. On the air it was tested only with strong signals.
+  frequency and clock errors of real radios. On the air 150 of 150 messages arrived at 47 to 49 dB-Hz, where `LEGACY` is close to
+  its limit. Its own limit has not been measured on the air.
 - AX.25: simulated, a packet with 40 characters, tones of 1200 and 2200 Hz at 3 kHz deviation, the same filter width as for
   `LEGACY`, and a receiver that knows where each bit begins. A real one needs a little more. The script is not part of this
   repository.
