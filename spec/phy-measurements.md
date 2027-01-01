@@ -1010,3 +1010,45 @@ With that fix and `BEEP` on: STRD 420/420 (30 each way at 0.2, 0.3, 0.4, 0.5, 0.
   yet. Valid keys make no sound in the chat.
 - Radios switched on apart kept shared clocks 230 s apart through chat (spec 4.1, known limit).
 
+
+## Fast data for files: 9600 symbols a second with the processor as the modem, 2027-01-01
+
+An experiment (fw-k1 `ENABLE_C5R_WAVE` and `ENABLE_C5R_DATA`, `core/c5r_wave*.c`, `tools/fm_*.py`), not in a release. Two UV-K1s side by side, 145.570 MHz,
+power 1, strong signal.
+
+**Sending.** Both tone generators of the radio chip stand still, a quarter of a turn apart, so each one only shifts the carrier; the processor sets how far by
+writing their gains (REG_70) three times in each 39.4 µs of the chip. The method is that of Paxon-Modem (Apache-2.0).
+
+- The modulator's gain rises for about 250 ms after the chip has started: the lead-in has to be 350 ms.
+- With the generators at 87 and 357 degrees up and down differ by less than 1 %, the same after every start, on both radios.
+- The chip takes a new gain 26 MHz / 1024 = 25391 times a second.
+
+**Width**, seen by the SDR, roll-off 0.5:
+
+| Signal, 9600 symbols a second | 99 % of the power within |
+|---|---|
+| 2 levels, ±4.0 kHz | 15.6 kHz |
+| 4 levels, ±4.8 kHz | 15.1 to 15.7 kHz |
+| 8 levels, ±4.8 kHz | 13.9 to 14.3 kHz |
+
+With 4 levels a 12.5 kHz wide receiver 15 kHz away gets 25 to 28 dB less, one 20 kHz away at least 36 dB less (limit of the SDR; 48 dB in simulation).
+47 CFR 97.307(f)(5) allows 19.6 kilobauds and 20 kHz here.
+
+**Receiving.** The processor samples the FM output (PA4) 4 times a symbol; an equaliser of 13 half-symbol taps and 3 taps of feedback learns from 256 known symbols
+and goes on learning. Frames of 255 bytes, 16 of them a Reed-Solomon code that puts 8 wrong bytes right.
+
+**Signal needed**, simulated with the receiver's own code, 98 % of the frames: 2 levels 52 dB-Hz, 4 levels 56, 6 levels 62 to 63, 8 levels 70 to 72; FAST about 47.
+
+| 4 levels, on the air | Frames right at the first try |
+|---|---|
+| samples recorded, decoded on the computer | 72/72 and 72/72 (one direction, the other) |
+| decoded in the radio, data streaming over USB at both ends | 40/40 and 40/40 |
+| 10000 bytes, three times, one direction | 129/129, every byte right, 5.11 s with the lead-in: 15.7 kbit/s |
+
+What went wrong on the way, for whoever does this again:
+
+- The receiver follows the sender's clock by changing its sampling rate. When the main loop was busy for longer than some 60 symbols (Reed-Solomon, USB), these
+  corrections came too late and the loop ran away. Faster tables and a larger buffer cured it.
+- The sender has 0.1 s for each frame. A Reed-Solomon encoder that took 80 ms of them, with the interrupt taking 70 % of the processor, ran dry after 10 frames.
+- Filling a buffer before the transmitter is on must stop when the buffer is full. With 2 levels it did not, and with the watchdog stopped for the time of the
+  transfer the radio had to be switched off by hand. Since then every wait has a limit and the watchdog stays on.
