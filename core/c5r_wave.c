@@ -306,6 +306,13 @@ enum { SEARCH, PEAK, TRAIN, DATA, MARKS };
 #define SPAN (C5R_WV_SPS * (C5R_WV_SYNC - 1))
 /* To begin with: what the two radios of the measurements learned, x 4096 */
 #include "c5r_wave_taps.h"
+/* learning: error x sample / 2^.. */
+#ifndef MU_TRAIN
+#define MU_TRAIN 6
+#endif
+#ifndef MU_DATA
+#define MU_DATA 8
+#endif
 /* following the sender's clock: how much of (error x slope) moves the instant, / 256, and the rate, / 1024 */
 #ifndef TAU_TRAIN
 #define TAU_TRAIN 20
@@ -355,7 +362,7 @@ static uint8_t symbol(c5r_wv_rx_t *r, uint16_t at, int8_t known)
     int32_t z = r->c >> 12, e, g = 0;
     uint16_t i = (uint16_t)(at - C5R_WV_SPS * C5R_WV_PRE);
     int16_t v[C5R_WV_FF];
-    const uint8_t sh = known >= 0 && r->state == TRAIN ? 6 : 8;
+    const uint8_t sh = known >= 0 && r->state == TRAIN ? MU_TRAIN : MU_DATA;
     uint8_t k, d;
     int16_t want;
     for (k = 0; k < C5R_WV_FF; k++, i = (uint16_t)(i + 2u)) {
@@ -388,8 +395,8 @@ static uint8_t symbol(c5r_wv_rx_t *r, uint16_t at, int8_t known)
         const int32_t slope = (g >> 8) * r->gain >> 8;                 /* x 4096 in two samples */
         const int32_t t = -((e * slope) >> 8);                      /* x 65536 */
         /* slow enough for the converter's answer, which comes 8 to 20 symbols later */
-        r->tau += (t * (sh == 6 ? TAU_TRAIN : TAU_DATA) + 128) >> 8;
-        r->rate += (t * (sh == 6 ? RATE_TRAIN : RATE_DATA) + 512) >> 10;
+        r->tau += (t * (sh == MU_TRAIN ? TAU_TRAIN : TAU_DATA) + 128) >> 8;
+        r->rate += (t * (sh == MU_TRAIN ? RATE_TRAIN : RATE_DATA) + 512) >> 10;
     }
     for (k = C5R_WV_FB - 1; k; k--)
         r->hist[k] = r->hist[k - 1u];
@@ -471,7 +478,14 @@ uint8_t c5r_wv_rx(c5r_wv_rx_t *r)
             at = (uint16_t)(r->rd + C5R_WV_SPS);
             r->rd = at;
             if (r->state == TRAIN) {
-                symbol(r, at, (int8_t)c5r_wv_head(r->m, (uint16_t)(C5R_WV_LEAD + C5R_WV_SYNC + r->k)));
+                {
+                    const int8_t v = (int8_t)c5r_wv_head(r->m, (uint16_t)(C5R_WV_LEAD + C5R_WV_SYNC + r->k));
+#ifdef TRAIN_KNOWN                                              /* test: would fewer do? */
+                    symbol(r, at, r->k < TRAIN_KNOWN ? v : -1);
+#else
+                    symbol(r, at, v);
+#endif
+                }
                 if (++r->k == C5R_WV_TRAIN) {
                     r->k = r->bytes = 0;
                     r->state = DATA;
