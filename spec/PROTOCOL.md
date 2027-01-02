@@ -552,7 +552,7 @@ Test vectors: `spec/vectors-longrange.json` (message bytes and every tone).
 ## 9. STRD
 
 The standard mode between stations whose processor receives the carrier's frequency itself (the UV-K1): 2400
-baud, about as quick as FAST and about 10 dB more sensitive than FAST and LEGACY. Stations that have it start up in it.
+baud, about as quick as FAST and 11 to 15 dB more sensitive than FAST and LEGACY. Stations that have it start up in it.
 
 **Signal.** Binary FSK of the carrier, continuous phase, 2400 bits per second, bit 1 = the higher frequency. The
 tones are 1200 Hz (±40 Hz) apart, so that every bit turns the phase by a quarter turn up or down. Their middle lies 3200 Hz above the

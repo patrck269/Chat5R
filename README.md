@@ -90,9 +90,9 @@ input line shows the mode, all but `LEGACY` in white on black. The radio starts 
 
 | Mode | For | 40 characters on the other screen | confirmed after |
 |---|---|---|---|
-| `STRD` | everyday chat: works with signals about 10 dB weaker than `FAST` and `LEGACY` need | 0.5 s | 0.9 s |
+| `STRD` | everyday chat: works with signals 11 to 15 dB weaker than `FAST` and `LEGACY` need | 0.5 s | 0.9 s |
 | `FAST` | strong signals, close by | 0.35 s | 0.5 s |
-| `LR` | long range: works with signals about 10 dB weaker than `STRD` needs, 20 dB weaker than `FAST` and `LEGACY` need | 8 s | 11.5 s |
+| `LR` | long range: works with signals about 10 dB weaker than `STRD` needs, more than 20 dB weaker than `FAST` and `LEGACY` need | 8 s | 11.5 s |
 | `LEGACY` | **repeaters and satellites**, which pass audio and nothing else, and the [deprecated devices](#deprecated-devices) | 1.5 s | 2.6 s |
 
 Times are rounded and for a clear channel. Where the numbers come from: [`spec/phy-measurements.md`](spec/phy-measurements.md#summary).

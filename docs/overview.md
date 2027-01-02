@@ -16,17 +16,18 @@ Slower sending puts more energy into each bit, so a weaker signal is enough. Tha
 
 | Mode | Use it for | 40 characters appear after | Signal needed (C/N0) |
 |---|---|---|---|
-| `STRD` | everyday chat | about 0.5 s | about 35 to 36 dB-Hz |
-| `FAST` | strong signals, close by | about 0.35 s | about 47 dB-Hz |
-| `LR` | long range | about 8 s | about 26 dB-Hz |
-| `LEGACY` | repeaters and satellites | about 1.5 s | about 47 dB-Hz |
+| `STRD` | everyday chat | about 0.5 s | about 35 dB-Hz |
+| `FAST` | strong signals, close by | about 0.35 s | about 46 dB-Hz, but see below |
+| `LR` | long range | about 8 s | about 24 to 25 dB-Hz |
+| `LEGACY` | repeaters and satellites | about 1.5 s | about 47 to 50 dB-Hz |
 
 **C/N0** is the strength of the carrier compared with the noise in 1 Hz. It does not depend on the width of a filter, so it
 allows a fair comparison of modes. Smaller is better: 10 dB less means that a tenth of the power is enough. The numbers are for
 about 9 of 10 messages arriving at the first try, with a steady signal. A moving station fades in and out and needs more.
 
-So `STRD` gets by with about 10 dB less signal than `FAST` and `LEGACY`, and `LR` with about 10 dB less than `STRD`. How
-many miles that is depends on the terrain.
+So `STRD` gets by with 13 to 15 dB less signal than `LEGACY` and about 11 dB less than `FAST`, and `LR` with about 10 dB less
+than `STRD`. How many miles that is depends on the terrain. `FAST` also lost about 1 message in 7 at signals well above its
+limit, and the reason is not known yet; a message to one station is then repeated.
 
 The radio listens for all four modes at the same time, so two stations need not agree on one beforehand. It answers in the mode
 of the message it received. `LEGACY` uses audio tones and therefore passes through repeaters and satellites. The other three
@@ -56,8 +57,8 @@ check bytes behind it. Old stations still read the packet and take the rest for 
 |---|---|---|---|---|---|
 | Signal on the air | audio tones, 1200 baud | the same | audio tones, 1200 baud | carrier shift, 2400 baud | carrier shift, 8 tones |
 | Repairs | nothing | 8, 16 or 32 bytes per block | 3 bits in every 24 | convolutional code, soft decisions | the same |
-| Signal needed (C/N0), dB-Hz | about 51 | about 48 to 49 | about 47 | about 35 to 36 | about 26 |
-| Where the number comes from | simulated | calculated | measured | simulated | measured |
+| Signal needed (C/N0), dB-Hz | about 51 | about 48 to 49 | about 47 to 50 | about 35 | about 24 to 25 |
+| Where the number comes from | simulated | calculated | measured | measured | measured |
 | Works with packet radio stations | yes | yes | no | no | no |
 | Passes an FM repeater | yes | yes | yes | no | no |
 
@@ -72,7 +73,7 @@ What FX.25 does better:
 What Chat5R does better:
 
 - **Weak signals**, in `STRD` and `LR`. Most of that comes from shifting the carrier itself and from a receiver made for it, not
-  only from the code. At the same 1200 baud with audio tones, `LEGACY` is only 1 to 2 dB ahead of FX.25, which is within the accuracy of
+  only from the code. At the same 1200 baud with audio tones, `LEGACY` and FX.25 need about the same signal, within the accuracy of
   this comparison.
 - **Short chat.** `STRD` shows a line in about half a second, and the sender sees that it arrived less than a second after sending.
 
@@ -81,13 +82,14 @@ between stations that hear each other directly.
 
 ## What is measured and what is calculated
 
-- `LEGACY` and `FAST`: measured. Between two UV-K1s on the air 16 of 20 messages of each arrived at 47 dB-Hz. The project's receiver
-  on the PC decoded 19 of 20 recorded `LEGACY` messages at 47 with noise added.
-- `LR`: measured between two UV-K1s, 48 of 48 messages at 25.4 to 27.4 dB-Hz. The simulation puts the 90 percent point at 23 to
-  24; the table uses the value that was reached on the air.
-- `STRD`: simulated with the radio's own decoder: 90 percent between 34 and 35 dB-Hz for a perfect signal, between 35 and 36 with the
-  frequency and clock errors of real radios. On the air 150 of 150 messages arrived at 47 to 49 dB-Hz, where `LEGACY` is close to
-  its limit. Its own limit has not been measured on the air.
+- All four modes: measured on the air between two UV-K1s in different rooms of a house, with the sender's power reduced step by
+  step. 90 percent of the messages arrived at 35.3 dB-Hz in `STRD`, 24.1 in `LR` and 50.1 in `LEGACY`. `FAST` got half through at
+  about 45 and stayed at 119 of 138 between 48 and 56. The numbers of `LEGACY` and `FAST` are uncertain by another 1 to 2 dB against the
+  other two, because their level was measured in a different way.
+- `LEGACY`: the project's receiver on the PC decoded 19 of 20 recorded messages at 47 dB-Hz with noise added. That is the lower end in
+  the table.
+- `STRD` and `LR`: simulations with the radio's own decoder agree with the measurement within about 1 dB.
+- Not measured: range in the field, fading and moving stations.
 - AX.25: simulated, a packet with 40 characters, tones of 1200 and 2200 Hz at 3 kHz deviation, the same filter width as for
   `LEGACY`, and a receiver that knows where each bit begins. A real one needs a little more. The script is not part of this
   repository.
