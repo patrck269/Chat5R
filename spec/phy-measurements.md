@@ -7,18 +7,18 @@ are marked there and listed at the end of the summary.
 
 Between two UV-K1s, messages of about 40 characters. C/N0 is the carrier's power over the noise in 1 Hz; subtract 41 dB for the
 signal-to-noise ratio in 12.5 kHz. "Simulated" means the radio's own decoder on computed samples, "on the air" two radios on the bench
-with the sender's drive reduced. Range in the field, fading on the air and moving stations have not been measured.
+or two rooms apart with the sender's drive reduced. Range in the field, fading on the air and moving stations have not been measured.
 
 ### Signal needed
 
 | Mode | About 90 % of the messages at | How it is known |
 |---|---|---|
-| STRD | 35 to 36 dB-Hz | [simulated](#strd-2400-baud-decoded-by-the-processor-simulation-2026-12-31): 84 % at 34 and 96 % at 35 for a perfect signal; 81 % at 35 and 94 % at 36 with the carrier 300 Hz and the clock 0.45 % off. Not measured on the air at a known weak level |
-| LR | 26 dB-Hz | [on the air](#reach-on-the-air-2026-12-31): 48 of 48 at 25.4 to 27.4, 0 of 43 at about 18. [Simulated](#sensitivity-in-simulation): 87 % at 23, 100 % at 24 |
-| LEGACY | 47 dB-Hz | [SDR recordings](#rates-received-by-the-sdr) with noise added: 8 of 20 at 46, 19 of 20 at 47. [On the air](#reach-on-the-air-2026-12-31): 16 of 20 at 47, 33 of 40 at 44 to 45, 0 of 20 at 29 |
-| FAST | 47 dB-Hz | [on the air](#reach-on-the-air-2026-12-31): 16 of 20 at 47, 33 of 40 at 44 to 45, 0 of 20 at 29. A `CQ` [reaches 1 to 2 dB less far](#broadcasts-in-fast-mode-2026-12-31) than LEGACY |
+| STRD | 35 dB-Hz | [on the air](#between-two-rooms-with-reduced-drive-2027-01-02): 288 messages, half at 33.6, 90 % at 35.3. [Simulated](#strd-2400-baud-decoded-by-the-processor-simulation-2026-12-31): 84 % at 34 and 96 % at 35 for a perfect signal; 81 % at 35 and 94 % at 36 with the carrier 300 Hz and the clock 0.45 % off |
+| LR | 24 to 25 dB-Hz | [on the air](#between-two-rooms-with-reduced-drive-2027-01-02): 22 of 22 at 24.4, about half at 23.4; [earlier](#reach-on-the-air-2026-12-31) 48 of 48 at 25.4 to 27.4, 0 of 43 at about 18. [Simulated](#sensitivity-in-simulation): 87 % at 23, 100 % at 24 |
+| LEGACY | 47 to 50 dB-Hz | [on the air](#between-two-rooms-with-reduced-drive-2027-01-02): 278 messages, half at 46.6, 90 % at 50. [SDR recordings](#rates-received-by-the-sdr) with noise added: 8 of 20 at 46, 19 of 20 at 47 |
+| FAST | 46 dB-Hz for about 85 % | [on the air](#between-two-rooms-with-reduced-drive-2027-01-02): half at about 45, but single messages get lost up to at least 56. A `CQ` [reaches 1 to 2 dB less far](#broadcasts-in-fast-mode-2026-12-31) than LEGACY |
 
-So LR is about 20 dB better than LEGACY and FAST, and about 10 dB better than STRD; STRD is about 10 dB better than LEGACY and FAST.
+So LR is about 23 to 26 dB better than LEGACY, and about 10 dB better than STRD; STRD is 13 to 15 dB better than LEGACY and about 11 dB better than FAST.
 Fading costs much more (simulated): STRD at walking speed gets 74 % at 40 dB-Hz and 89 % at 44; LR with fading of 1 Hz gets 55 of 60
 at 30.
 
@@ -992,6 +992,42 @@ decoder itself measures it (how far the strongest tone stands out, calibrated in
 
 So at least 20 dB more, 23 dB with the limit from the simulation. Strong: 20/20 texts of 40 characters with ACK, 11.5 s from the
 command to the ACK; 5/5 with 100 characters, 15.2 s; CQ 12/12; broadcast PING 8 of 10 answers.
+
+**Too low at the top:** the decoder's C/N0 levels off below 50. Where it says 44 to 47, the signal strength says about 51, see the next section.
+
+### Between two rooms with reduced drive, 2027-01-02
+
+Radio A in the basement, radio B on a desk upstairs, both on a cable. 145.570 MHz, 40-character CQs without repeats, each counted by the
+receiver's own lines. Test images on the rc8 code; 1345 messages in 75 minutes, no lost link. Each setting's level was measured again in every round.
+
+Two scales. STRD, LR: C/N0 from the LR decoder, good up to about 42. LEGACY, FAST: how far `REG_67` rises above idle, turned into S/N, plus 38.5 dB;
+that number comes from a level at which both scales work (39.5 dB-Hz, 10 messages; single ones gave 37 to 39). So LEGACY and FAST against STRD and LR are uncertain by 1 to 2 dB.
+At normal drive the signal was 40 (B to A) and 43 to 45 dB (A to B) above the noise, roughly 80 dB-Hz.
+
+| Scale | C/N0, dB-Hz | Received |
+|---|---|---|
+| STRD, B to A | 39.4 / 35.2 / 33.3 / 32.8 / 30.8 | 13 of 13 / 24 of 26 / 10 of 18 / 13 of 35 / 0 of 27 |
+| STRD, A to B | 47 / 33.9 / 32.5 / 31.7 | 13 of 13 / 17 of 26 / 0 of 18 / 0 of 27 |
+| LR, A to B | 24.4 / 23.4 / below | 22 of 22 / 10 of 22 / 2 of 18 |
+| LR, B to A | 26.3 and more | 79 of 79 |
+| LEGACY, B to A | 56 / 51.5 / 48.5 / 45.6 / 44.2 / 40.3 | 14 of 14 / 32 of 34 / 26 of 32 / 11 of 32 / 8 of 32 / 0 of 9 |
+| LEGACY, A to B | 56 / 50.8 / 45.5 | 16 of 16 / 32 of 34 / 10 of 43 |
+| FAST, B to A | normal drive / 56 / 51.5 / 48.5 / 45.6 / 44.2 | 10 of 10 / 19 of 21 / 28 of 36 / 17 of 21 / 16 of 21 / 2 of 21 |
+| FAST, A to B | normal drive / 56 / 50.8 / 45.5 | 10 of 10 / 20 of 24 / 35 of 36 / 22 of 24 |
+
+| Both directions, fitted | Half at (95 %) | 90 % at (95 %) |
+|---|---|---|
+| STRD | 33.6 (33.4 to 34.0) | 35.3 (34.8 to 36.0) |
+| LR | about 23.4, rather less: a lost message shows no level | 24.1 (23.8 to 24.7) |
+| LEGACY | 46.6 (46.0 to 47.1) | 50.1 (49.1 to 51.1) |
+| FAST | about 45 | not reached between 48 and 56 dB-Hz: 119 of 138 |
+
+- The drive has no step between 39 and 44 dB-Hz. The LEGACY and FAST levels 40 to 49 and 56 were made with the receive amplifier off.
+- The receive gain (`REG_13`) changed nothing in S/N with the amplifier on: the noise comes from the antenna.
+- **FAST is not heard for a while after the noise has risen**: the receiver listens for a fast frame when a carrier stands 5 dB above its idle level, and that
+  level climbs only 6 dB a second. After switching the amplifier on (64 dB) no FAST message arrived for 10 s, 0 of 17, LEGACY at the same levels did. Those
+  FAST counts are left out above. Not tested: how often noise rises like that in use.
+- Not tested: fading, moving stations, other message lengths, the release image.
 
 ## The radio chip's crystal as the UV-K1's clock, 2027-01-01
 
